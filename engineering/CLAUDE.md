@@ -1,9 +1,9 @@
-# Maquett Demo — Engineering
+# Maquett — Engineering
 
 Rules for any agent touching this codebase.
 
 ## Scope
-This is a **prototype** of the editing experience, not production code. The goal is to prove the UX of select / delete / draw on a pre-generated 3D massing model. Upload, export, and AI are out of scope — flag a requester if they ask.
+This is the engineering base for the **real Maquett app**. It ships with the editing foundation (select / delete / draw on a pre-generated 3D massing model) inherited from the prototype, and is being built out toward upload → terrain generation, export, and AI-assisted edits. When in doubt about whether a feature is in scope, check `../CLAUDE.md` and `../ROADMAP.md`.
 
 ## Tech stack
 | Layer | Choice |

@@ -1,6 +1,6 @@
-# Maquett Demo — Engineering
+# Maquett — Engineering
 
-Vite + React 19 + TypeScript + Three.js prototype of the Maquett editing experience.
+Vite + React 19 + TypeScript + Three.js codebase for the real Maquett app. Editing foundation (select / delete / draw) inherited from the prototype; upload, export, and AI features are the forward work.
 
 ---
 
@@ -26,7 +26,7 @@ npm run dev
 
 | Layer | Choice | Reason |
 |---|---|---|
-| Bundler | Vite 8 | Fastest prototype scaffold, HMR |
+| Bundler | Vite 8 | Fast scaffold, HMR survives Three.js scene edits |
 | UI | React 19 + hooks | Matches reference; smallest translation cost |
 | Language | TypeScript strict | Catches mode/selection/draw-state bugs |
 | 3D | Three.js 0.184 (raw) | Reference uses raw Three.js; R3F would force a rewrite |
@@ -48,7 +48,7 @@ src/
 
 ## Current phase
 
-**Phase 1 — Editing prototype.** Select, delete, and draw-new-building on procedural terrain.
+**Phase 1 — Editing foundation (shipped as the prototype).** Select, delete, and draw-new-building on procedural terrain. Real-app phases (upload, terrain generation, export, AI) follow.
 
 - Current status: see `PROGRESS.md`.
 - Feature spec: see `docs/PHASE_1/SPEC.md`.

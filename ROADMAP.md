@@ -1,4 +1,4 @@
-# Maquett Demo — Roadmap
+# Maquett — Roadmap
 
 A single ordered checklist you can work down linearly. Each step ends with something runnable.
 
@@ -77,7 +77,7 @@ cd engineering && npm run dev    # http://localhost:5173
 
 ## Phase 1.5 — Hardening (post-audit, 2026-04-20)
 
-Prototype shipped. Engineering audit surfaced three items to address before Phase 2 features (multi-select, undo, export) land. Each is small and ordered by leverage.
+Editing prototype shipped and now serves as the foundation for the real app. Engineering audit surfaced three items to address before Phase 2 features (multi-select, undo, export) land. Each is small and ordered by leverage.
 
 ### Step 6 — Centralize material lifecycle
 - [x] Introduce a ref-counted material cache keyed by role (`default`, `selected`). `preview` deferred to Step 8 (LineBasicMaterial).

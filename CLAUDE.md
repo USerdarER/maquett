@@ -1,21 +1,21 @@
-# Maquett Demo — Project Vision
+# Maquett — Project Vision
 
 **Product:** Maquett — a web tool for architecture students that turns a topographic site plan into an editable 3D massing model.
 
-**This directory (`maquett_demo/`):** a **prototype track** focused on the **editing experience**, using a pre-generated procedural site. It is NOT a replacement for `~/OMC/maquett/engineering/` (the full Next.js track with real Mapbox terrain).
+**This directory (`maquett-base/`):** the base for the **real Maquett app**. It was seeded from the shipped editing prototype and is being built out toward the full product scope. The earlier `~/OMC/maquett/engineering/` Next.js track (which explored Mapbox terrain) is a separate, prior effort.
 
 ---
 
-## Future full product scope
+## Full product scope
 1. Upload a topographic site plan image → generate a 3D massing model.
 2. Edit the model: toggle visibility, adjust sun, select/delete buildings, draw new buildings, edit terrain.
 3. AI-assisted edits.
 4. Export to modeling tools (OBJ / STL / DXF) or as images.
 
-## Prototype scope (this directory)
+## Current foundation (inherited from the editing prototype)
 - Pre-generated procedural terrain + contours + roads + seed buildings (ported from `~/Downloads/topo-model.jsx`).
-- **In scope:** toggle visibility, sun position, select building, delete building, draw new building (axis-aligned rectangle + floor count).
-- **Out of scope:** upload, export, AI assist, polygonal/rotated footprints, multi-select, edit existing buildings, terrain editing, persistence, Mapbox.
+- **Working today:** toggle visibility, sun position, select building, delete building, draw new building (axis-aligned rectangle + floor count).
+- **Not yet built (real-app work ahead):** upload → terrain generation, export, AI assist, polygonal/rotated footprints, multi-select, edit existing buildings, terrain editing, persistence, Mapbox-backed terrain.
 
 ---
 

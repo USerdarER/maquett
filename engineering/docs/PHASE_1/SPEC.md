@@ -1,6 +1,6 @@
 # Phase 1 — Editing Prototype — SPEC
 
-Detailed spec for the prototype's edit features. Read before implementing any of Steps 2–5.
+Detailed spec for Phase 1's edit features (shipped as the editing prototype and now the editing foundation of the real app). Read before implementing any of Steps 2–5.
 
 ---
 

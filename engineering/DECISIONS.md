@@ -1,4 +1,4 @@
-# Maquett Demo — Decisions
+# Maquett — Decisions
 
 Architecture decisions, captured as they happen. Format: what, why, alternatives, status, date.
 
@@ -8,10 +8,10 @@ Architecture decisions, captured as they happen. Format: what, why, alternatives
 
 **Decision:** Scaffold with Vite + React + TypeScript.
 
-**Why:** Fastest prototype scaffold. HMR survives Three.js scene edits well. No SSR needed for a client-side 3D tool.
+**Why:** Fastest scaffold to get the editing prototype moving. HMR survives Three.js scene edits well. No SSR needed for a client-side 3D tool, and the real app continues to be client-heavy.
 
 **Alternatives considered:**
-- **Next.js** — heavier scaffold; SSR is irrelevant here; matches sibling `maquett/engineering/` but this prototype is a separate track.
+- **Next.js** — heavier scaffold; SSR is irrelevant here; matches the earlier `maquett/engineering/` track, but keeping Vite let the prototype ship fast and the real app inherits it.
 - **CRA** — deprecated.
 - **Plain HTML + importmaps** — matches `maquett/demo/` PoC style; fine for a throwaway sketch but gets unwieldy once selection + draw state grows.
 
@@ -46,17 +46,17 @@ Architecture decisions, captured as they happen. Format: what, why, alternatives
 
 ---
 
-## ADR-004 — Procedural terrain, no Mapbox
+## ADR-004 — Procedural terrain, no Mapbox (Phase 1 only)
 
-**Decision:** This prototype uses only the procedural noise terrain from the reference. No Mapbox, no real elevation data.
+**Decision:** Phase 1 (editing prototype) uses only the procedural noise terrain from the reference. No Mapbox, no real elevation data.
 
-**Why:** The scope of this prototype is the **editing experience**, not terrain loading. Real terrain lives in the sibling `~/OMC/maquett/engineering/` track. Keeping procedural here means no API keys, no network dependency, no flaky first-paint.
+**Why:** Phase 1's scope was the **editing experience**, not terrain loading. Keeping procedural meant no API keys, no network dependency, no flaky first-paint — so edit UX could be proven end-to-end quickly.
 
 **Alternatives considered:**
-- **Mapbox Terrain-RGB** — belongs in the sibling track.
-- **Static heightmap image** — unnecessary complexity for a prototype; the procedural noise reads fine.
+- **Mapbox Terrain-RGB** — deferred to the real-app upload/terrain-generation phase.
+- **Static heightmap image** — unnecessary complexity for Phase 1; the procedural noise reads fine.
 
-**Status:** Accepted. 2026-04-19. Revisit if the prototype graduates to a full app.
+**Status:** Accepted for Phase 1 (2026-04-19). **Superseded going forward** — the real app requires upload → terrain generation, which will reopen this decision. Track in ROADMAP under the upload/terrain-generation phase.
 
 ---
 
@@ -67,7 +67,7 @@ Architecture decisions, captured as they happen. Format: what, why, alternatives
 **Why:** Matches seed-building shape; simplest `Building` data model (`{x, z, w, d, floors}`); no convex/self-intersection handling; footprint aligns with terrain conformance already tested in seeds.
 
 **Alternatives considered:**
-- **Polygonal (N clicks + Enter)** — changes data model, needs self-intersection checks, out of prototype scope.
+- **Polygonal (N clicks + Enter)** — changes data model, needs self-intersection checks, out of Phase 1 scope.
 - **Rotated rectangle (two clicks + drag to rotate)** — adds a third interaction step; defer until a user asks.
 
 **Status:** Accepted. 2026-04-19. Polygonal is a candidate for Phase 2.
@@ -88,16 +88,16 @@ Architecture decisions, captured as they happen. Format: what, why, alternatives
 
 ---
 
-## ADR-007 — Single-level undo is out of scope
+## ADR-007 — Single-level undo is out of Phase 1 scope
 
-**Decision:** No undo history in the prototype. Delete is final (until the next session).
+**Decision:** No undo history in Phase 1. Delete is final (until the next session).
 
-**Why:** Adding a proper undo stack requires a command-pattern reducer or immer snapshots. Keep the prototype small; users can re-draw what they deleted.
+**Why:** Adding a proper undo stack requires a command-pattern reducer or immer snapshots. Kept Phase 1 small; users can re-draw what they deleted.
 
 **Alternatives considered:**
 - **Single-level undo** — tempting, but adds UI surface (toolbar button + shortcut + confusion when user expects multi-level).
 
-**Status:** Accepted. 2026-04-19. Add in Phase 2 if users ask.
+**Status:** Accepted for Phase 1 (2026-04-19). Revisit as part of the real-app editing polish — expected to land with multi-select and the broader command-pattern reducer.
 
 ---
 

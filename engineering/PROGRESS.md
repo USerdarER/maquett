@@ -1,8 +1,8 @@
-# Maquett Demo — Progress
+# Maquett — Progress
 
 Living tracker. Update weekly.
 
-## Current phase: PHASE 1 — Editing prototype
+## Current phase: PHASE 1 — Editing foundation (shipped as the prototype)
 
 **Goal:** Render a pre-generated 3D massing site (ported from `topo-model.jsx`) and let the user select, delete, and draw new buildings.
 

@@ -1,8 +1,8 @@
-# Maquett Demo
+# Maquett
 
-A prototype of the Maquett editing experience for architecture students.
+The real Maquett app for architecture students — a web tool that turns a topographic site plan into an editable 3D massing model.
 
-Renders a pre-generated 3D site (terrain, contours, roads, buildings), and lets the user select, delete, and draw new buildings. Upload, export, and AI features are out of scope for this prototype.
+This repo is the base for the production app. It starts from the shipped editing prototype (pre-generated 3D site with select / delete / draw-new-building) and is being built out toward the full product scope: upload → generate, edit, AI-assisted edits, and export.
 
 ---
 
@@ -32,4 +32,4 @@ The delivery is broken into five ordered steps — see `ROADMAP.md`.
 
 ## Sibling project
 
-`~/OMC/maquett/engineering/` is the full Next.js track with real Mapbox terrain. It is a separate effort — `maquett_demo/` does not replace or depend on it.
+`~/OMC/maquett/engineering/` is an earlier Next.js track that explored real Mapbox terrain. This repo is the active track going forward; lessons from the sibling may be pulled in as the terrain-loading work lands.
