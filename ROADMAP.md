@@ -111,6 +111,21 @@ Editing prototype shipped and now serves as the foundation for the real app. Eng
 
 ---
 
+## Phase 2 prep — Tailwind migration (GitHub issue #7)
+
+Do this before Phase 2 editing tools land. Tracked in ADR-010.
+
+- [ ] `npm install -D tailwindcss @tailwindcss/vite`
+- [ ] Add `@tailwindcss/vite` plugin to `vite.config.ts`.
+- [ ] Replace `src/index.css` body reset with `@import "tailwindcss"`.
+- [ ] Create `tailwind.config.ts`; map `theme.ts` UI color tokens (`bg`, `panel`, `border`, `accent`, `accentHi`, `dim`, `warmAccent`, `warmAccentSoft`) as custom tokens.
+- [ ] Migrate `App.tsx`, `SceneControls.tsx`, `Toolbar.tsx`, `DrawHint.tsx`, `Slider.tsx`, `Toggle.tsx` one by one — verify visually after each.
+- [ ] Remove UI hex strings from `theme.ts`; retain only 3D scene color tokens.
+- [ ] Update ADR-003 → superseded, ADR-010 → accepted. *(ADR-003 already updated.)*
+- [ ] `type-check` + `build` clean.
+
+---
+
 ## Phase 2 candidates (not scheduled)
 
 Surfaced by audit + original scope doc. Pick from here once Phase 1.5 lands.

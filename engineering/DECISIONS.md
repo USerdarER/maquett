@@ -42,7 +42,7 @@ Architecture decisions, captured as they happen. Format: what, why, alternatives
 - **Tailwind** — extra config; would require re-expressing a working design.
 - **CSS modules / PostCSS** — more ceremony than benefit at this size.
 
-**Status:** Accepted. 2026-04-19.
+**Status:** Accepted for Phase 1 (2026-04-19). **Superseded by ADR-010** — Phase 2 UI complexity (hover states, transitions, property panels) makes inline styles unworkable going forward.
 
 ---
 
@@ -127,3 +127,20 @@ Architecture decisions, captured as they happen. Format: what, why, alternatives
 - **Event bus / observer** — overkill at this scale; adds indirection without solving the closure problem directly.
 
 **Status:** Accepted. 2026-04-20. Implementation tracked as ROADMAP Step 7.
+
+---
+
+## ADR-010 — Tailwind CSS over inline styles (Phase 2 onward)
+
+**Decision:** Migrate UI styling from inline styles to Tailwind CSS v4 before Phase 2 features land.
+
+**Why:** ADR-003 inline styles were the right call for Phase 1 (small, stable UI ported from reference). Phase 2 editing tools require a richer UI — hover/focus states, CSS transitions, property panels, tool palettes — none of which are expressible cleanly in inline styles without JS workarounds. Migrating before Phase 2 UI lands is far cheaper than mid-feature.
+
+**Migration scope:** 6 UI components (`App.tsx`, `SceneControls.tsx`, `Toolbar.tsx`, `DrawHint.tsx`, `Slider.tsx`, `Toggle.tsx`) + `index.css`, `vite.config.ts`. New `tailwind.config.ts` maps `theme.ts` UI color tokens. `theme.ts` retains only 3D scene hex integers after migration.
+
+**Alternatives considered:**
+- **CSS modules** — scoped styles, no utility system; more boilerplate for the kind of tool-palette UI Maquett needs.
+- **styled-components / emotion** — CSS-in-JS; dynamic styles are a strength, but adds a runtime dependency and no clear advantage over Tailwind here.
+- **Keep inline styles** — acceptable only if Phase 2 UI stays simple. It won't.
+
+**Status:** Accepted. 2026-04-21. Implementation tracked as GitHub issue #7. Supersedes ADR-003.
