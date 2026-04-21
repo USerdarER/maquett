@@ -115,10 +115,20 @@ Editing prototype shipped and now serves as the foundation for the real app. Eng
 
 Surfaced by audit + original scope doc. Pick from here once Phase 1.5 lands.
 
+### Editing tools
 - Multi-select (shift-click, marquee).
-- Undo stack (command-pattern reducer).
-- Edit existing building (resize, move, floor count).
+- Undo stack (command-pattern reducer) — prerequisite for most editing tools below.
+- Edit existing building: resize, move, floor count, floor height.
+- Rotate buildings — requires a transform gizmo (drag handle); `drei`'s `TransformControls` is an option if R3F is ever adopted.
 - Polygonal / rotated footprints.
+- Compose volumes — add secondary volumes on top of or adjacent to an existing building.
+- Dig / cut volumes — subtract a volume from terrain or a building (requires CSG, e.g. `three-bvh-csg`).
+
+### Visual editing
+- Color painting — per-building material color, road color, terrain color.
+- Terrain editing — raise/lower terrain within a brushed area.
+
+### Platform
 - Image upload → terrain generation (joins the sibling Mapbox track).
 - Export (OBJ / STL / DXF / PNG).
 - AI edit assistant.
