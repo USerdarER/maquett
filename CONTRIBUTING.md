@@ -11,7 +11,7 @@ Maquett follows a lightweight GitHub Flow: issue first, branch per issue, pull r
    - `chore/<issue>-<short-slug>`
 3. **Commit and push.** Keep commits focused.
 4. **Open a pull request** against `main`. Fill out the PR template; the body must include `Closes #<issue>` so the issue auto-closes on merge.
-5. **CI must be green.** Lint, typecheck, and build run on every PR.
+5. **CI must be green.** Lint, typecheck, and build run on every PR (`ci.yml`). On merge to `main`, `deploy.yml` publishes the build to Cloudflare Pages automatically. See [`DEPLOYMENT.md`](DEPLOYMENT.md) for setup.
 6. **Squash-merge.** All PRs land as a single squash commit; the branch auto-deletes.
 
 ## Local development
