@@ -1,5 +1,3 @@
-import { theme } from "../../theme";
-
 type Props = {
   label: string;
   value: number;
@@ -12,20 +10,10 @@ type Props = {
 export function Slider({ label, value, min, max, onChange, unit = "" }: Props) {
   const pct = ((value - min) / (max - min)) * 100;
   return (
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 5 }}>
-        <span
-          style={{
-            fontSize: 10,
-            color: theme.dim,
-            textTransform: "uppercase",
-            letterSpacing: 1.5,
-            fontFamily: theme.mono,
-          }}
-        >
-          {label}
-        </span>
-        <span style={{ fontSize: 11, color: theme.accentHi, fontFamily: theme.mono, fontWeight: 600 }}>
+    <div className="mb-4">
+      <div className="flex justify-between mb-[5px]">
+        <span className="text-[10px] text-dim uppercase tracking-[1.5px] font-mono">{label}</span>
+        <span className="text-[11px] text-hi font-mono font-semibold">
           {value}
           {unit}
         </span>
@@ -36,14 +24,9 @@ export function Slider({ label, value, min, max, onChange, unit = "" }: Props) {
         max={max}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
+        className="w-full h-[3px] appearance-none rounded-sm outline-none cursor-pointer"
         style={{
-          width: "100%",
-          height: 3,
-          appearance: "none",
-          borderRadius: 2,
-          outline: "none",
-          cursor: "pointer",
-          background: `linear-gradient(to right, ${theme.warmAccent} ${pct}%, ${theme.border} ${pct}%)`,
+          background: `linear-gradient(to right, var(--color-warm) ${pct}%, var(--color-stroke) ${pct}%)`,
         }}
       />
     </div>

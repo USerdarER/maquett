@@ -48,7 +48,7 @@ export function buildPreviewLoop(p1: Vec2, p2: Vec2, yOffset: number): THREE.Lin
     new THREE.Vector3(x - hw, yOffset, z - hd),
   ];
   const geo = new THREE.BufferGeometry().setFromPoints(pts);
-  const mat = new THREE.LineBasicMaterial({ color: theme.warmAccent });
+  const mat = new THREE.LineBasicMaterial({ color: theme.buildingSelected });
   return new THREE.Line(geo, mat);
 }
 

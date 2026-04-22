@@ -191,87 +191,39 @@ export function TopoModel({
   }, [state.mode, state.drawPoints]);
 
   return (
-    <div style={{ position: "absolute", inset: 0 }}>
-      <div ref={mountRef} style={{ width: "100%", height: "100%" }} />
+    <div className="absolute inset-0">
+      <div ref={mountRef} className="w-full h-full" />
 
-      <div
-        style={{
-          position: "absolute",
-          bottom: 16,
-          left: 16,
-          background: "rgba(35,35,48,0.8)",
-          backdropFilter: "blur(8px)",
-          borderRadius: 6,
-          padding: "8px 14px",
-          border: `1px solid ${theme.border}`,
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <div style={{ width: 60, height: 2, background: theme.accentHi, position: "relative" }}>
-            <div style={{ position: "absolute", left: 0, top: -3, width: 1, height: 8, background: theme.accentHi }} />
-            <div style={{ position: "absolute", right: 0, top: -3, width: 1, height: 8, background: theme.accentHi }} />
+      {/* Scale bar */}
+      <div className="absolute bottom-4 left-4 bg-panel/80 backdrop-blur-[8px] rounded-md px-[14px] py-2 border border-stroke">
+        <div className="flex items-center gap-2">
+          <div className="w-[60px] h-[2px] bg-hi relative">
+            <div className="absolute left-0 top-[-3px] w-px h-2 bg-hi" />
+            <div className="absolute right-0 top-[-3px] w-px h-2 bg-hi" />
           </div>
-          <span style={{ fontSize: 9, color: theme.dim, fontFamily: theme.mono }}>~10m</span>
+          <span className="text-[9px] text-dim font-mono">~10m</span>
         </div>
       </div>
 
-      <div
-        style={{
-          position: "absolute",
-          top: 16,
-          right: 16,
-          background: "rgba(35,35,48,0.8)",
-          backdropFilter: "blur(8px)",
-          borderRadius: 6,
-          padding: "10px 12px",
-          border: `1px solid ${theme.border}`,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-        }}
-      >
-        <span style={{ fontSize: 9, color: theme.warmAccent, fontFamily: theme.mono, fontWeight: 700 }}>N</span>
-        <span style={{ fontSize: 14, color: theme.accentHi, lineHeight: 1 }}>↑</span>
+      {/* Compass */}
+      <div className="absolute top-4 right-4 bg-panel/80 backdrop-blur-[8px] rounded-md px-3 py-[10px] border border-stroke flex flex-col items-center">
+        <span className="text-[9px] text-warm font-mono font-bold">N</span>
+        <span className="text-sm text-hi leading-none">↑</span>
       </div>
 
       {state.mode === "draw" && <DrawHint pointsPlaced={state.drawPoints.length} />}
 
       {state.buildings.length === 0 && state.mode === "idle" && (
-        <div
-          style={{
-            position: "absolute",
-            top: "50%",
-            left: "50%",
-            transform: "translate(-50%, -50%)",
-            color: theme.dim,
-            fontFamily: theme.mono,
-            fontSize: 12,
-            letterSpacing: 2,
-            pointerEvents: "none",
-            textAlign: "center",
-          }}
-        >
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-dim font-mono text-xs tracking-[2px] pointer-events-none text-center">
           NO BUILDINGS
           <br />
-          <span style={{ fontSize: 10 }}>Use Draw to add one</span>
+          <span className="text-[10px]">Use Draw to add one</span>
         </div>
       )}
 
       {!ready && (
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: theme.bg,
-            zIndex: 10,
-          }}
-        >
-          <div style={{ color: theme.dim, fontFamily: theme.mono, fontSize: 12, letterSpacing: 2 }}>
-            GENERATING TERRAIN...
-          </div>
+        <div className="absolute inset-0 flex items-center justify-center bg-bg z-10">
+          <div className="text-dim font-mono text-xs tracking-[2px]">GENERATING TERRAIN...</div>
         </div>
       )}
     </div>

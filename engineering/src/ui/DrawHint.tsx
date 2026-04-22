@@ -1,5 +1,3 @@
-import { theme } from "../theme";
-
 type Props = {
   pointsPlaced: number;
 };
@@ -10,24 +8,7 @@ export function DrawHint({ pointsPlaced }: Props) {
       ? "Click first corner on the terrain"
       : "Click opposite corner  ·  Esc to cancel";
   return (
-    <div
-      style={{
-        position: "absolute",
-        top: 16,
-        left: "50%",
-        transform: "translateX(-50%)",
-        background: "rgba(35,35,48,0.85)",
-        backdropFilter: "blur(8px)",
-        borderRadius: 6,
-        padding: "8px 16px",
-        border: `1px solid ${theme.warmAccent}`,
-        color: theme.accentHi,
-        fontFamily: theme.mono,
-        fontSize: 11,
-        letterSpacing: 1.5,
-        pointerEvents: "none",
-      }}
-    >
+    <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-panel/85 backdrop-blur-[8px] rounded-md px-4 py-2 border border-warm text-hi font-mono text-[11px] tracking-[1.5px] pointer-events-none">
       {message}
     </div>
   );
