@@ -1,4 +1,3 @@
-import { theme } from "../theme";
 import { useEditState } from "../editing/useEditState";
 
 export function Toolbar() {
@@ -18,28 +17,12 @@ export function Toolbar() {
   const onDelete = () => dispatch({ type: "deleteSelected" });
 
   return (
-    <div
-      style={{
-        position: "absolute",
-        top: 16,
-        left: 16,
-        display: "flex",
-        gap: 8,
-        alignItems: "center",
-        background: "rgba(35,35,48,0.85)",
-        backdropFilter: "blur(8px)",
-        padding: "8px 10px",
-        borderRadius: 8,
-        border: `1px solid ${theme.border}`,
-      }}
-    >
+    <div className="absolute top-4 left-4 flex gap-2 items-center bg-panel/85 backdrop-blur-[8px] px-[10px] py-2 rounded-lg border border-stroke">
       <ToolbarButton label="Select" icon="↖" active={selectActive} onClick={onSelect} />
       <ToolbarButton label="Draw" icon="▭" active={drawActive} onClick={onDraw} />
       {drawActive && (
-        <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <span style={{ fontSize: 10, color: theme.dim, fontFamily: theme.mono, letterSpacing: 1 }}>
-            FLOORS
-          </span>
+        <label className="flex items-center gap-[6px]">
+          <span className="text-[10px] text-dim font-mono tracking-[1px]">FLOORS</span>
           <input
             type="number"
             min={1}
@@ -59,16 +42,8 @@ export function Toolbar() {
         variant="danger"
       />
       {selected && (
-        <div
-          style={{
-            fontSize: 10,
-            color: theme.dim,
-            fontFamily: theme.mono,
-            paddingLeft: 8,
-            borderLeft: `1px solid ${theme.border}`,
-          }}
-        >
-          <span style={{ color: theme.warmAccent }}>●</span> Selected · {selected.floors} floors
+        <div className="text-[10px] text-dim font-mono pl-2 border-l border-stroke">
+          <span className="text-warm">●</span> Selected · {selected.floors} floors
         </div>
       )}
     </div>
@@ -85,39 +60,24 @@ type ButtonProps = {
 };
 
 function ToolbarButton({ label, icon, active, disabled, onClick, variant = "default" }: ButtonProps) {
-  const borderColor = active
-    ? theme.warmAccent
+  const borderClass = active
+    ? "border-warm"
     : variant === "danger" && !disabled
-      ? "rgba(212, 165, 116, 0.35)"
-      : theme.border;
-  const textColor = disabled ? theme.border : active ? theme.accentHi : theme.accent;
+      ? "border-warm/35"
+      : "border-stroke";
+  const textClass = disabled ? "text-stroke" : active ? "text-hi" : "text-accent";
   return (
     <button
       onClick={onClick}
       disabled={disabled}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 6,
-        padding: "6px 10px",
-        background: active ? theme.warmAccentSoft : "transparent",
-        border: `1px solid ${borderColor}`,
-        borderRadius: 6,
-        cursor: disabled ? "not-allowed" : "pointer",
-        color: textColor,
-        fontFamily: theme.mono,
-        fontSize: 11,
-        letterSpacing: 0.8,
-        opacity: disabled ? 0.5 : 1,
-        transition: "all 0.2s",
-      }}
+      className={`flex items-center gap-[6px] px-[10px] py-[6px] rounded-md font-mono text-[11px] tracking-[0.8px] transition-all duration-200 border ${borderClass} ${textClass} ${active ? "bg-warm-soft" : "bg-transparent"} ${disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
     >
-      <span style={{ fontSize: 13 }}>{icon}</span>
+      <span className="text-[13px]">{icon}</span>
       <span>{label}</span>
     </button>
   );
 }
 
 function Divider() {
-  return <div style={{ width: 1, height: 20, background: theme.border }} />;
+  return <div className="w-px h-5 bg-stroke" />;
 }

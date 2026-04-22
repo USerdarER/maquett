@@ -115,14 +115,14 @@ Editing prototype shipped and now serves as the foundation for the real app. Eng
 
 Do this before Phase 2 editing tools land. Tracked in ADR-010.
 
-- [ ] `npm install -D tailwindcss @tailwindcss/vite`
-- [ ] Add `@tailwindcss/vite` plugin to `vite.config.ts`.
-- [ ] Replace `src/index.css` body reset with `@import "tailwindcss"`.
-- [ ] Create `tailwind.config.ts`; map `theme.ts` UI color tokens (`bg`, `panel`, `border`, `accent`, `accentHi`, `dim`, `warmAccent`, `warmAccentSoft`) as custom tokens.
-- [ ] Migrate `App.tsx`, `SceneControls.tsx`, `Toolbar.tsx`, `DrawHint.tsx`, `Slider.tsx`, `Toggle.tsx` one by one — verify visually after each.
-- [ ] Remove UI hex strings from `theme.ts`; retain only 3D scene color tokens.
-- [ ] Update ADR-003 → superseded, ADR-010 → accepted. *(ADR-003 already updated.)*
-- [ ] `type-check` + `build` clean.
+- [x] `npm install -D tailwindcss @tailwindcss/vite`
+- [x] Add `@tailwindcss/vite` plugin to `vite.config.ts`.
+- [x] Replace `src/index.css` body reset with `@import "tailwindcss"`.
+- [x] Create `tailwind.config.ts`; map `theme.ts` UI color tokens (`bg`, `panel`, `border`, `accent`, `accentHi`, `dim`, `warmAccent`, `warmAccentSoft`) as custom tokens via `@theme` in `index.css`.
+- [x] Migrate `App.tsx`, `SceneControls.tsx`, `Toolbar.tsx`, `DrawHint.tsx`, `Slider.tsx`, `Toggle.tsx` + `TopoModel.tsx` overlays — verified visually.
+- [x] Remove UI hex strings from `theme.ts`; retain only 3D scene color tokens.
+- [x] Update ADR-003 → superseded, ADR-010 → accepted. *(Done in prior session.)*
+- [x] `type-check` + `build` clean.
 
 ---
 

@@ -1,62 +1,78 @@
-:root {
-  color-scheme: dark;
-  font-family: "Segoe UI", system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #1b1b22;
+  --color-panel: #232330;
+  --color-stroke: #2e2e3e;
+  --color-accent: #c8c8c8;
+  --color-hi: #ffffff;
+  --color-dim: #6a6a7a;
+  --color-warm: #d4a574;
+  --color-warm-soft: rgba(212, 165, 116, 0.1);
+  --font-sans: "Segoe UI", system-ui, sans-serif;
+  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
 }
 
-html,
-body,
-#root {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  background: #1b1b22;
-}
+@layer base {
+  :root {
+    color-scheme: dark;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
 
-button {
-  font-family: inherit;
-}
+  html,
+  body,
+  #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--color-bg);
+  }
 
-input[type="range"] {
-  -webkit-appearance: none;
-  appearance: none;
-}
+  button {
+    font-family: inherit;
+  }
 
-input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #d4a574;
-  cursor: pointer;
-  border: 2px solid #1b1b22;
-}
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+  }
 
-input[type="range"]::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #d4a574;
-  cursor: pointer;
-  border: 2px solid #1b1b22;
-}
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--color-warm);
+    cursor: pointer;
+    border: 2px solid var(--color-bg);
+  }
 
-input[type="number"] {
-  background: rgba(0, 0, 0, 0.25);
-  border: 1px solid #2e2e3e;
-  color: #ffffff;
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-  font-size: 11px;
-  padding: 6px 8px;
-  border-radius: 4px;
-  width: 48px;
-  outline: none;
-}
+  input[type="range"]::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--color-warm);
+    cursor: pointer;
+    border: 2px solid var(--color-bg);
+  }
 
-input[type="number"]:focus {
-  border-color: #d4a574;
+  input[type="number"] {
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid var(--color-stroke);
+    color: var(--color-hi);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 6px 8px;
+    border-radius: 4px;
+    width: 48px;
+    outline: none;
+  }
+
+  input[type="number"]:focus {
+    border-color: var(--color-warm);
+  }
 }

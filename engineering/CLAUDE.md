@@ -12,7 +12,7 @@ This is the engineering base for the **real Maquett app**. It ships with the edi
 | UI | React 19 + hooks |
 | Language | TypeScript (strict) |
 | 3D | Three.js 0.184 (raw — no React Three Fiber) |
-| Styling | Inline styles (ported from reference) |
+| Styling | Tailwind CSS v4 (`@tailwindcss/vite`) |
 | Lint | ESLint (Vite default) |
 
 ## Conventions
