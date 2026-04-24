@@ -1,4 +1,4 @@
-import type { BBox, ElevationGrid, Projection } from "./types";
+import type { BBox, ElevationGrid } from "./types";
 
 // Open-Meteo elevation API — Copernicus DEM GLO-30, CORS-enabled, no API key required.
 // https://open-meteo.com/en/docs/elevation-api
@@ -95,7 +95,6 @@ export async function fetchElevationGrid(
  */
 export function makeGetHeightFromGrid(
   grid: ElevationGrid,
-  _proj: Projection,
 ): (x: number, z: number) => number {
   const { width, height, data } = grid;
 

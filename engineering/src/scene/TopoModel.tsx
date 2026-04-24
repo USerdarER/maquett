@@ -8,7 +8,6 @@ import { createLights, updateSun } from "./lighting";
 import { attachCameraControls, type CameraControlsHandle, type CameraRefs } from "./cameraControls";
 import { useEditState } from "../editing/useEditState";
 import { makeGetHeightFromGrid } from "../geo/elevationImport";
-import { bboxToProjection } from "../geo/coordinateConvert";
 import { applySelectionHighlight } from "../editing/selection";
 import { clearPreview } from "../editing/drawMode";
 import { useSceneInteraction, type SceneInteractionRefs } from "../editing/useSceneInteraction";
@@ -208,9 +207,8 @@ export function TopoModel({
     if (!state.importedScene) return;
 
     const { elevationGrid } = state.importedScene;
-    const proj = bboxToProjection(elevationGrid.bbox);
     // 1. Hot-swap height function FIRST — buildings effect will pick this up
-    setHeightFn(makeGetHeightFromGrid(elevationGrid, proj));
+    setHeightFn(makeGetHeightFromGrid(elevationGrid));
 
     // 2. Rebuild terrain mesh
     const oldTerrain = terrainMeshRef.current;

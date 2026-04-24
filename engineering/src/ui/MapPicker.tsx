@@ -238,13 +238,19 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
 
   // ---------------------------------------------------------------------------
   // Location search (Nominatim, debounced + abortable)
+  //
+  // Empty-query clears live in `onSearchChange` (below), not here — calling
+  // setState synchronously inside an effect body trips
+  // react-hooks/set-state-in-effect and triggers a cascading render.
   // ---------------------------------------------------------------------------
+  const onSearchChange = useCallback((value: string) => {
+    setSearchQuery(value);
+    if (!value.trim()) setSearchResults([]);
+  }, []);
+
   useEffect(() => {
     if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
-    if (!searchQuery.trim()) {
-      setSearchResults([]);
-      return;
-    }
+    if (!searchQuery.trim()) return;
     const controller = new AbortController();
     searchDebounceRef.current = setTimeout(async () => {
       setIsSearching(true);
@@ -310,7 +316,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
             type="text"
             placeholder="Search location…"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => onSearchChange(e.target.value)}
             className="w-full bg-panel border border-stroke rounded-md px-3 py-2 font-mono text-[11px] text-hi placeholder:text-dim focus:outline-none focus:border-accent"
           />
           {isSearching && (
