@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { getHeight } from "./terrain";
 import { theme } from "../theme";
+import type { RoadPath } from "../geo/types";
 
 function generateRoadPaths(): Array<Array<[number, number]>> {
   const roads: Array<Array<[number, number]>> = [];
@@ -31,9 +32,15 @@ function generateRoadPaths(): Array<Array<[number, number]>> {
   return roads;
 }
 
-export function buildRoadGroup(): THREE.Group {
+/**
+ * Build the road mesh group.
+ * When `externalPaths` is provided and non-empty the procedural paths are
+ * replaced with the imported OSM road paths.
+ */
+export function buildRoadGroup(externalPaths?: RoadPath[]): THREE.Group {
   const group = new THREE.Group();
-  const paths = generateRoadPaths();
+  const paths: RoadPath[] =
+    externalPaths && externalPaths.length > 0 ? externalPaths : generateRoadPaths();
   const mat = new THREE.MeshStandardMaterial({
     color: theme.road,
     roughness: 0.7,

@@ -1,6 +1,11 @@
 import { useEditState } from "../editing/useEditState";
 
-export function Toolbar() {
+type ToolbarProps = {
+  onImport: () => void;
+  isImporting: boolean;
+};
+
+export function Toolbar({ onImport, isImporting }: ToolbarProps) {
   const { state, dispatch } = useEditState();
   const selectActive = state.mode === "idle";
   const drawActive = state.mode === "draw";
@@ -18,6 +23,14 @@ export function Toolbar() {
 
   return (
     <div className="absolute top-4 left-4 flex gap-2 items-center bg-panel/85 backdrop-blur-[8px] px-[10px] py-2 rounded-lg border border-stroke">
+      <ToolbarButton
+        label={isImporting ? "Importing…" : "Import"}
+        icon="⊕"
+        active={false}
+        disabled={isImporting}
+        onClick={onImport}
+      />
+      <Divider />
       <ToolbarButton label="Select" icon="↖" active={selectActive} onClick={onSelect} />
       <ToolbarButton label="Draw" icon="▭" active={drawActive} onClick={onDraw} />
       {drawActive && (

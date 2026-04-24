@@ -1,16 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { theme } from "../theme";
-import { buildBasePlatform, buildContourGroup, buildTerrainMesh } from "./terrain";
+import { buildBasePlatform, buildContourGroup, buildTerrainMesh, setHeightFn, resetHeightFn } from "./terrain";
 import { buildRoadGroup } from "./roads";
 import { rebuildBuildingsGroup } from "./buildings";
 import { createLights, updateSun } from "./lighting";
 import { attachCameraControls, type CameraControlsHandle, type CameraRefs } from "./cameraControls";
 import { useEditState } from "../editing/useEditState";
+import { makeGetHeightFromGrid } from "../geo/elevationImport";
 import { applySelectionHighlight } from "../editing/selection";
 import { clearPreview } from "../editing/drawMode";
 import { useSceneInteraction, type SceneInteractionRefs } from "../editing/useSceneInteraction";
 import { DrawHint } from "../ui/DrawHint";
+
+// ---------------------------------------------------------------------------
+// Dispose helper — safely disposes geometries + deduplicated materials
+// ---------------------------------------------------------------------------
+function disposeSceneObject(obj: THREE.Object3D): void {
+  const materials = new Set<THREE.Material>();
+  obj.traverse((child) => {
+    if (child instanceof THREE.Mesh || child instanceof THREE.Line) {
+      child.geometry.dispose();
+      if (Array.isArray(child.material)) {
+        child.material.forEach((m) => materials.add(m));
+      } else {
+        materials.add(child.material as THREE.Material);
+      }
+    }
+  });
+  materials.forEach((m) => m.dispose());
+}
 
 type Props = {
   showBuildings: boolean;
@@ -143,6 +162,12 @@ export function TopoModel({
       if (buildingsGroupRef.current) {
         rebuildBuildingsGroup(buildingsGroupRef.current, []);
       }
+      // Dispose terrain / contours / roads geometries + materials. The
+      // [importedScene] effect's cleanup only resets the height function; the
+      // GPU resources for the procedural-or-imported meshes still need release.
+      if (terrainMeshRef.current) disposeSceneObject(terrainMeshRef.current);
+      if (contoursGroupRef.current) disposeSceneObject(contoursGroupRef.current);
+      if (roadsGroupRef.current) disposeSceneObject(roadsGroupRef.current);
       renderer.dispose();
       if (mount.contains(renderer.domElement)) mount.removeChild(renderer.domElement);
       canvasRef.current = null;
@@ -164,6 +189,66 @@ export function TopoModel({
   useEffect(() => {
     if (dirLightRef.current) updateSun(dirLightRef.current, lightAngle, lightElevation);
   }, [lightAngle, lightElevation]);
+
+  // ---------------------------------------------------------------------------
+  // Terrain + roads hot-swap when an ImportedScene arrives
+  // Must be declared BEFORE the buildings effect so setHeightFn is active
+  // before rebuildBuildingsGroup calls getHeight.
+  //
+  // Skip the initial mount where importedScene is null — the init effect has
+  // already built procedural terrain/contours/roads. Re-running the rebuild
+  // here would duplicate that work (and on every StrictMode double-mount).
+  // Per spec, in-UI reset to procedural is out of scope; importedScene only
+  // transitions null → non-null in the UI.
+  // ---------------------------------------------------------------------------
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    if (!state.importedScene) return;
+
+    const { elevationGrid } = state.importedScene;
+    // 1. Hot-swap height function FIRST — buildings effect will pick this up
+    setHeightFn(makeGetHeightFromGrid(elevationGrid));
+
+    // 2. Rebuild terrain mesh
+    const oldTerrain = terrainMeshRef.current;
+    if (oldTerrain) {
+      scene.remove(oldTerrain);
+      disposeSceneObject(oldTerrain);
+    }
+    const newTerrain = buildTerrainMesh();
+    scene.add(newTerrain);
+    terrainMeshRef.current = newTerrain;
+
+    // 3. Rebuild contour group
+    const oldContours = contoursGroupRef.current;
+    if (oldContours) {
+      scene.remove(oldContours);
+      disposeSceneObject(oldContours);
+    }
+    const newContours = buildContourGroup();
+    newContours.visible = showContours;
+    scene.add(newContours);
+    contoursGroupRef.current = newContours;
+
+    // 4. Rebuild road group (OSM paths or procedural fallback)
+    const oldRoads = roadsGroupRef.current;
+    if (oldRoads) {
+      scene.remove(oldRoads);
+      disposeSceneObject(oldRoads);
+    }
+    const newRoads = buildRoadGroup(state.importedScene?.roadPaths);
+    newRoads.visible = showRoads;
+    scene.add(newRoads);
+    roadsGroupRef.current = newRoads;
+
+    return () => {
+      resetHeightFn();
+    };
+  // showContours / showRoads are intentionally omitted — visibility is managed
+  // by their own effects. This effect only runs on import changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.importedScene]);
 
   useEffect(() => {
     if (!buildingsGroupRef.current) return;

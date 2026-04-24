@@ -1,5 +1,6 @@
 import { createContext, useContext, useReducer, useMemo, type Dispatch, type ReactNode, createElement } from "react";
 import { seedBuildings, type Building } from "../scene/buildings";
+import type { ImportedScene } from "../geo/types";
 
 export type Vec2 = [number, number];
 export type EditMode = "idle" | "draw";
@@ -10,6 +11,8 @@ export type EditState = {
   buildings: Building[];
   drawPoints: Vec2[];
   floorCount: number;
+  importedScene: ImportedScene | null;
+  isImporting: boolean;
 };
 
 export type EditAction =
@@ -19,7 +22,10 @@ export type EditAction =
   | { type: "enterDrawMode" }
   | { type: "cancelDraw" }
   | { type: "addDrawPoint"; point: Vec2 }
-  | { type: "setFloorCount"; n: number };
+  | { type: "setFloorCount"; n: number }
+  | { type: "startImport" }
+  | { type: "cancelImport" }
+  | { type: "importScene"; scene: ImportedScene };
 
 function clampFloors(n: number): number {
   if (!Number.isFinite(n)) return 1;
@@ -76,6 +82,23 @@ function reducer(state: EditState, action: EditAction): EditState {
     case "setFloorCount": {
       return { ...state, floorCount: clampFloors(action.n) };
     }
+    case "startImport": {
+      return { ...state, isImporting: true };
+    }
+    case "cancelImport": {
+      return { ...state, isImporting: false };
+    }
+    case "importScene": {
+      return {
+        ...state,
+        importedScene: action.scene,
+        buildings: action.scene.buildings,
+        selectedId: null,
+        drawPoints: [],
+        mode: "idle",
+        isImporting: false,
+      };
+    }
     default:
       return state;
   }
@@ -87,6 +110,8 @@ const initialState: EditState = {
   buildings: seedBuildings(),
   drawPoints: [],
   floorCount: 3,
+  importedScene: null,
+  isImporting: false,
 };
 
 type Ctx = { state: EditState; dispatch: Dispatch<EditAction> };

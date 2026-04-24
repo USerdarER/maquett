@@ -42,7 +42,7 @@ const noise = makeNoise();
 const noise2 = makeNoise();
 const noise3 = makeNoise();
 
-export function getHeight(x: number, z: number): number {
+function noiseGetHeight(x: number, z: number): number {
   const s = 0.018;
   let h = noise(x * s, z * s) * 8;
   h += noise2(x * s * 2.2, z * s * 2.2) * 3;
@@ -52,6 +52,41 @@ export function getHeight(x: number, z: number): number {
   const r = Math.sqrt(cx * cx + cz * cz);
   h += Math.max(0, (1 - r) * 5);
   return h;
+}
+
+// ---------------------------------------------------------------------------
+// Module-level mutable height function.
+//
+// CONSTRAINT: this is global state. It assumes a single live <TopoModel>
+// component instance at a time. Two concurrent instances (e.g. split-pane,
+// side-by-side comparison) would race on `setHeightFn` / `resetHeightFn`.
+// Two concurrent imports would also race — the second `setHeightFn` overwrites
+// the first while the first's `rebuildBuildingsGroup` is mid-loop.
+//
+// Today this is safe because:
+//   - The app renders exactly one TopoModel at the root
+//   - The Toolbar Import button is disabled while `isImporting` is true,
+//     preventing overlapping imports
+//
+// If split views or parallel imports are added later, thread `getHeight` as a
+// parameter through buildTerrainMesh / buildContourGroup / buildRoadGroup /
+// rebuildBuildingsGroup and remove this global.
+// ---------------------------------------------------------------------------
+let activeGetHeight: (x: number, z: number) => number = noiseGetHeight;
+
+/** Returns the terrain height at world XZ. Backed by noise or an imported elevation grid. */
+export function getHeight(x: number, z: number): number {
+  return activeGetHeight(x, z);
+}
+
+/** Replace the height function with an imported one (e.g. from a real-world elevation grid). */
+export function setHeightFn(fn: (x: number, z: number) => number): void {
+  activeGetHeight = fn;
+}
+
+/** Restore the default Perlin-noise height function. */
+export function resetHeightFn(): void {
+  activeGetHeight = noiseGetHeight;
 }
 
 export const TERRAIN_SIZE = 100;

@@ -2,11 +2,11 @@
 
 Living tracker. Update weekly.
 
-## Current phase: PHASE 1 — Editing foundation (shipped as the prototype)
+## Current phase: PHASE 2 — Real-world data (in progress)
 
-**Goal:** Render a pre-generated 3D massing site (ported from `topo-model.jsx`) and let the user select, delete, and draw new buildings.
+**Goal:** Move beyond procedural seed data toward real architectural sites.
 
-**Status:** Phase 1 complete (2026-04-20). Phase 1.5 hardening queued — see `ROADMAP.md` Steps 6–8.
+**Status:** First Phase 2 feature — **Import from map** (issue #17) — shipped on `feature/import-from-map`. Phase 1 complete (2026-04-20); Phase 1.5 hardening complete (2026-04-20).
 
 ---
 
@@ -91,9 +91,14 @@ None.
 
 ### Week 2 (2026-04-20 →)
 **Planned:** Phase 1.5 — material cache, scene-interaction hook, preview disposal.
-**Built:** (update at session end).
-**Learnings:** (fill in).
-**Next:** pick first Phase 2 candidate.
+**Built:** Phase 1.5 Steps 6–8 all shipped. Then jumped into Phase 2 with the **Import from map** feature (issue #17): MapLibre GL bbox picker, Open-Meteo elevation (Copernicus DEM GLO-30), OSM Overpass for buildings + roads, terrain hot-swap via `setHeightFn`, full code review pass with 4 Critical / 3 Should-fix / 1 doc fix all addressed before push.
+**Learnings:**
+- The original spec called for OpenTopoData; switched to **Open-Meteo** mid-implementation when OpenTopoData turned out to lack browser CORS headers. Same underlying Copernicus dataset, no quality loss, lesson logged in ADR-011.
+- 400-point GET requests hit HTTP 414 even with Open-Meteo. Settled on a 10×10 grid with 25-point GET batches and 5 dp coord precision (~1 m, well under the ~30 m native DEM resolution).
+- `setHeightFn` as a module-level mutable global is a real foot-gun (concurrent imports race). Documented the constraint in `terrain.ts`; safe today because Toolbar disables Import while `isImporting` is true.
+- Always review uncommitted code before pushing. The `superpowers:code-reviewer` agent caught a leaked WebGL context (StrictMode race in MapPicker), broken Overpass mirror fallback, and duplicate terrain build on initial mount — all real bugs that wouldn't have surfaced until deploy.
+
+**Next:** push, open PR linking #17, smoke-test on a few real sites. Then pick the next Phase 2 candidate (export pipeline is the obvious follow-up since "real sites + can't get them out of the tool" is a frustrating end state).
 
 ---
 
