@@ -13,6 +13,9 @@ type Props = {
   lightElevation: number;
   setLightElevation: (n: number) => void;
   buildingCount: number;
+  onOpenMapPicker: () => void;
+  isImported: boolean;
+  onClearImport: () => void;
 };
 
 const LEGEND_ITEMS = [
@@ -37,6 +40,9 @@ export function SceneControls({
   lightElevation,
   setLightElevation,
   buildingCount,
+  onOpenMapPicker,
+  isImported,
+  onClearImport,
 }: Props) {
   return (
     <div className="w-[260px] min-w-[260px] h-full flex flex-col overflow-hidden bg-panel border-r border-stroke">
@@ -85,6 +91,34 @@ export function SceneControls({
             <br />
             Delete → Remove selected
           </div>
+        </div>
+
+        <div className="mt-4">
+          <div className={`${SECTION_LABEL} mb-2`}>Site Data</div>
+          {isImported ? (
+            <div className="flex flex-col gap-2">
+              <div className="text-[9px] text-warm font-mono px-1">● Real-world data loaded</div>
+              <button
+                onClick={onClearImport}
+                className="w-full text-[10px] font-mono text-dim border border-stroke rounded py-1.5 hover:text-hi hover:border-hi transition-colors"
+              >
+                Reset to procedural
+              </button>
+              <button
+                onClick={onOpenMapPicker}
+                className="w-full text-[10px] font-mono text-dim border border-stroke rounded py-1.5 hover:text-hi hover:border-hi transition-colors"
+              >
+                Import different area
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={onOpenMapPicker}
+              className="w-full text-[10px] font-mono text-hi border border-warm/60 rounded py-2 hover:bg-warm/10 transition-colors"
+            >
+              ↗ Import from Map
+            </button>
+          )}
         </div>
       </div>
 

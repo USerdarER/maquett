@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { theme } from "../theme";
-import { buildBasePlatform, buildContourGroup, buildTerrainMesh } from "./terrain";
+import { buildBasePlatform, buildContourGroup, buildTerrainMesh, getHeight } from "./terrain";
 import { buildRoadGroup } from "./roads";
 import { rebuildBuildingsGroup } from "./buildings";
+import { makeHeightSampler } from "../import/terrainClient";
 import { createLights, updateSun } from "./lighting";
 import { attachCameraControls, type CameraControlsHandle, type CameraRefs } from "./cameraControls";
 import { useEditState } from "../editing/useEditState";
@@ -40,6 +41,7 @@ export function TopoModel({
   const previewLineRef = useRef<THREE.Line | null>(null);
   const controlsRef = useRef<CameraControlsHandle | null>(null);
   const frameRef = useRef<number | null>(null);
+  const heightFnRef = useRef<(x: number, z: number) => number>(getHeight);
 
   const { state, dispatch } = useEditState();
 
@@ -165,9 +167,52 @@ export function TopoModel({
     if (dirLightRef.current) updateSun(dirLightRef.current, lightAngle, lightElevation);
   }, [lightAngle, lightElevation]);
 
+  // Rebuild terrain, contours, and roads when imported data changes
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+
+    const heightFn = state.importedTerrain
+      ? makeHeightSampler(state.importedTerrain)
+      : getHeight;
+    heightFnRef.current = heightFn;
+
+    if (terrainMeshRef.current) {
+      scene.remove(terrainMeshRef.current);
+      terrainMeshRef.current.geometry.dispose();
+      (terrainMeshRef.current.material as THREE.Material).dispose();
+    }
+    const terrain = buildTerrainMesh(heightFn);
+    scene.add(terrain);
+    terrainMeshRef.current = terrain;
+
+    if (contoursGroupRef.current) {
+      scene.remove(contoursGroupRef.current);
+      contoursGroupRef.current.traverse((obj) => {
+        if (obj instanceof THREE.Line) obj.geometry.dispose();
+      });
+    }
+    const contours = buildContourGroup(heightFn);
+    scene.add(contours);
+    contoursGroupRef.current = contours;
+    contours.visible = showContours;
+
+    if (roadsGroupRef.current) {
+      scene.remove(roadsGroupRef.current);
+      roadsGroupRef.current.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+      });
+    }
+    const roads = buildRoadGroup(state.importedRoads ?? undefined, heightFn);
+    scene.add(roads);
+    roadsGroupRef.current = roads;
+    roads.visible = showRoads;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.importedTerrain, state.importedRoads]);
+
   useEffect(() => {
     if (!buildingsGroupRef.current) return;
-    rebuildBuildingsGroup(buildingsGroupRef.current, state.buildings);
+    rebuildBuildingsGroup(buildingsGroupRef.current, state.buildings, heightFnRef.current);
     buildingsGroupRef.current.visible = showBuildings;
     applySelectionHighlight(buildingsGroupRef.current, state.selectedId);
   }, [state.buildings, showBuildings, state.selectedId]);

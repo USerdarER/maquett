@@ -31,21 +31,24 @@ function generateRoadPaths(): Array<Array<[number, number]>> {
   return roads;
 }
 
-export function buildRoadGroup(): THREE.Group {
+export function buildRoadGroup(
+  paths?: Array<Array<[number, number]>>,
+  heightFn: (x: number, z: number) => number = getHeight
+): THREE.Group {
   const group = new THREE.Group();
-  const paths = generateRoadPaths();
+  const resolvedPaths = paths ?? generateRoadPaths();
   const mat = new THREE.MeshStandardMaterial({
     color: theme.road,
     roughness: 0.7,
     metalness: 0.0,
   });
 
-  for (const path of paths) {
+  for (const path of resolvedPaths) {
     for (let i = 0; i < path.length - 1; i++) {
       const [x0, z0] = path[i];
       const [x1, z1] = path[i + 1];
-      const y0 = getHeight(x0, z0) + 0.15;
-      const y1 = getHeight(x1, z1) + 0.15;
+      const y0 = heightFn(x0, z0) + 0.15;
+      const y1 = heightFn(x1, z1) + 0.15;
       const dx = x1 - x0;
       const dz = z1 - z0;
       const len = Math.sqrt(dx * dx + dz * dz);
