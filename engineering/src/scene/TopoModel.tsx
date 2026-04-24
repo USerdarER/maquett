@@ -1,9 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { theme } from "../theme";
-import { buildBasePlatform, buildContourGroup, buildTerrainMesh, setHeightFn, resetHeightFn } from "./terrain";
+import {
+  buildBasePlatform,
+  buildContourGroup,
+  buildTerrainMesh,
+  setHeightFn,
+  resetHeightFn,
+  setTerrainBounds,
+  resetTerrainBounds,
+} from "./terrain";
 import { buildRoadGroup } from "./roads";
 import { rebuildBuildingsGroup } from "./buildings";
+import { buildLandscapeGroup } from "./landscape";
 import { createLights, updateSun } from "./lighting";
 import { attachCameraControls, type CameraControlsHandle, type CameraRefs } from "./cameraControls";
 import { useEditState } from "../editing/useEditState";
@@ -55,7 +64,9 @@ export function TopoModel({
   const buildingsGroupRef = useRef<THREE.Group | null>(null);
   const roadsGroupRef = useRef<THREE.Group | null>(null);
   const contoursGroupRef = useRef<THREE.Group | null>(null);
+  const landscapeGroupRef = useRef<THREE.Group | null>(null);
   const terrainMeshRef = useRef<THREE.Mesh | null>(null);
+  const basePlatformRef = useRef<THREE.Mesh | null>(null);
   const previewLineRef = useRef<THREE.Line | null>(null);
   const controlsRef = useRef<CameraControlsHandle | null>(null);
   const frameRef = useRef<number | null>(null);
@@ -108,7 +119,9 @@ export function TopoModel({
     scene.add(fillLight);
     dirLightRef.current = dirLight;
 
-    scene.add(buildBasePlatform());
+    const platform = buildBasePlatform();
+    scene.add(platform);
+    basePlatformRef.current = platform;
 
     const terrain = buildTerrainMesh();
     scene.add(terrain);
@@ -168,6 +181,9 @@ export function TopoModel({
       if (terrainMeshRef.current) disposeSceneObject(terrainMeshRef.current);
       if (contoursGroupRef.current) disposeSceneObject(contoursGroupRef.current);
       if (roadsGroupRef.current) disposeSceneObject(roadsGroupRef.current);
+      if (landscapeGroupRef.current) disposeSceneObject(landscapeGroupRef.current);
+      if (basePlatformRef.current) disposeSceneObject(basePlatformRef.current);
+      resetTerrainBounds();
       renderer.dispose();
       if (mount.contains(renderer.domElement)) mount.removeChild(renderer.domElement);
       canvasRef.current = null;
@@ -206,11 +222,26 @@ export function TopoModel({
     if (!scene) return;
     if (!state.importedScene) return;
 
-    const { elevationGrid } = state.importedScene;
-    // 1. Hot-swap height function FIRST — buildings effect will pick this up
-    setHeightFn(makeGetHeightFromGrid(elevationGrid));
+    const { elevationGrid, worldWidth, worldHeight } = state.importedScene;
 
-    // 2. Rebuild terrain mesh
+    // 1. Resize the world to the bbox metric dimensions BEFORE rebuilding
+    //    anything that reads getTerrainBounds().
+    setTerrainBounds(worldWidth, worldHeight);
+
+    // 2. Hot-swap height function — buildings effect picks this up
+    setHeightFn(makeGetHeightFromGrid(elevationGrid, worldWidth, worldHeight));
+
+    // 3. Rebuild base platform (size depends on bounds)
+    const oldPlatform = basePlatformRef.current;
+    if (oldPlatform) {
+      scene.remove(oldPlatform);
+      disposeSceneObject(oldPlatform);
+    }
+    const newPlatform = buildBasePlatform();
+    scene.add(newPlatform);
+    basePlatformRef.current = newPlatform;
+
+    // 4. Rebuild terrain mesh
     const oldTerrain = terrainMeshRef.current;
     if (oldTerrain) {
       scene.remove(oldTerrain);
@@ -220,7 +251,7 @@ export function TopoModel({
     scene.add(newTerrain);
     terrainMeshRef.current = newTerrain;
 
-    // 3. Rebuild contour group
+    // 5. Rebuild contour group
     const oldContours = contoursGroupRef.current;
     if (oldContours) {
       scene.remove(oldContours);
@@ -231,7 +262,7 @@ export function TopoModel({
     scene.add(newContours);
     contoursGroupRef.current = newContours;
 
-    // 4. Rebuild road group (OSM paths or procedural fallback)
+    // 6. Rebuild road group (OSM paths or procedural fallback)
     const oldRoads = roadsGroupRef.current;
     if (oldRoads) {
       scene.remove(oldRoads);
@@ -241,6 +272,32 @@ export function TopoModel({
     newRoads.visible = showRoads;
     scene.add(newRoads);
     roadsGroupRef.current = newRoads;
+
+    // 7. Rebuild landscape group (parks, water, trees) — empty for non-imports.
+    const oldLandscape = landscapeGroupRef.current;
+    if (oldLandscape) {
+      scene.remove(oldLandscape);
+      disposeSceneObject(oldLandscape);
+    }
+    const newLandscape = buildLandscapeGroup(
+      state.importedScene.landscape ?? [],
+      state.importedScene.trees ?? [],
+    );
+    scene.add(newLandscape);
+    landscapeGroupRef.current = newLandscape;
+
+    // 8. Recenter the camera at the new world centre, scale zoom limits
+    if (controlsRef.current) {
+      const longest = Math.max(worldWidth, worldHeight);
+      // Distance ~longest dim gives a comfortable framing for any bbox.
+      const dist = Math.max(40, longest);
+      controlsRef.current.setDistLimits(20, Math.max(180, longest * 4));
+      controlsRef.current.setPanSpeed(Math.max(0.15, longest / 600));
+      controlsRef.current.recenter(
+        new THREE.Vector3(worldWidth / 2, 0, worldHeight / 2),
+        dist,
+      );
+    }
 
     return () => {
       resetHeightFn();

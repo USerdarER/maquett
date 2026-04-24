@@ -87,57 +87,53 @@ export async function fetchElevationGrid(
  * Return a function with the same signature as terrain.ts's `getHeight(x, z)`
  * backed by bilinear interpolation over the fetched elevation grid.
  *
- * Elevation is normalised: the minimum elevation in the grid becomes 0, and
- * the range is scaled so the terrain feels similar in vertical proportion to
- * the procedural noise (whose typical range is ~12 world units over 100 m).
+ * `x` and `z` are world metres in [0, worldWidth] × [0, worldHeight].
+ * Returned height is also in metres above the lowest sampled point in the
+ * grid (so the terrain "rests" on Y=0 at its lowest point), unscaled — 1
+ * world unit == 1 metre throughout. A flat city block reads as flat; an
+ * alpine valley reads as an alpine valley.
  *
- * Edge values are clamped to avoid NaN at x=0 / x=100 / z=0 / z=100.
+ * Edge values are clamped so out-of-bounds samples return the nearest edge.
  */
 export function makeGetHeightFromGrid(
   grid: ElevationGrid,
+  worldWidth: number,
+  worldHeight: number,
 ): (x: number, z: number) => number {
   const { width, height, data } = grid;
 
-  // Find elevation range for normalisation. Defensive: skip non-finite values
-  // and fall back to a flat surface if the entire grid is unusable.
+  // Find elevation range. Defensive: skip non-finite values and fall back to
+  // a flat surface if the entire grid is unusable.
   let minElev = Infinity;
-  let maxElev = -Infinity;
   for (let i = 0; i < data.length; i++) {
     const v = data[i];
     if (!Number.isFinite(v)) continue;
     if (v < minElev) minElev = v;
-    if (v > maxElev) maxElev = v;
   }
-  if (!Number.isFinite(minElev) || !Number.isFinite(maxElev)) {
-    minElev = 0;
-    maxElev = 0;
-  }
-  const elevRange = maxElev - minElev;
-  // Target ~8 world units of vertical range (matches noise terrain feel)
-  const targetRange = 8;
-  const scale = elevRange > 0 ? targetRange / elevRange : 0;
+  if (!Number.isFinite(minElev)) minElev = 0;
+
+  const safeW = Math.max(1, worldWidth);
+  const safeH = Math.max(1, worldHeight);
 
   function sample(col: number, row: number): number {
-    // Clamp to grid boundaries
     const c = Math.max(0, Math.min(width - 1, col));
     const r = Math.max(0, Math.min(height - 1, row));
     return data[r * width + c];
   }
 
   return function getHeightFromGrid(x: number, z: number): number {
-    // x and z are in 0–100 world space; map to fractional grid indices
-    const fc = (x / 100) * (width - 1);
-    const fr = (z / 100) * (height - 1);
+    // Map world metres → fractional grid indices.
+    const fc = (x / safeW) * (width - 1);
+    const fr = (z / safeH) * (height - 1);
 
     const c0 = Math.floor(fc);
     const c1 = c0 + 1;
     const r0 = Math.floor(fr);
     const r1 = r0 + 1;
 
-    const tc = fc - c0; // fractional part for column interpolation
-    const tr = fr - r0; // fractional part for row interpolation
+    const tc = fc - c0;
+    const tr = fr - r0;
 
-    // Bilinear interpolation
     const h00 = sample(c0, r0);
     const h10 = sample(c1, r0);
     const h01 = sample(c0, r1);
@@ -147,6 +143,6 @@ export function makeGetHeightFromGrid(
     const h1 = h01 + (h11 - h01) * tc;
     const elevMetres = h0 + (h1 - h0) * tr;
 
-    return (elevMetres - minElev) * scale;
+    return elevMetres - minElev;
   };
 }

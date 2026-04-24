@@ -1,6 +1,6 @@
 import type { Building } from "../scene/buildings";
 import { polygonToBuilding, lonLatToWorld } from "./coordinateConvert";
-import type { BBox, Projection, RoadPath } from "./types";
+import type { BBox, LandscapeArea, Projection, RoadPath, TreePoint } from "./types";
 
 // ---------------------------------------------------------------------------
 // Typed Overpass response shapes
@@ -31,16 +31,20 @@ type OsmResponse = {
 // Road tag exclusions
 // ---------------------------------------------------------------------------
 
+// Keep service roads (alleys, driveways) — Phase D renders them at 3.5 m so
+// they read as fine detail. Drop only non-carriageway and non-existent ways.
 const EXCLUDED_HIGHWAY_TAGS = new Set([
   "footway",
   "path",
   "cycleway",
   "pedestrian",
   "steps",
-  "service",
+  "bridleway",
   "track",
   "proposed",
   "construction",
+  "abandoned",
+  "raceway",
 ]);
 
 // ---------------------------------------------------------------------------
@@ -54,11 +58,19 @@ const OVERPASS_ENDPOINTS = [
 
 function buildOverpassQuery(bbox: BBox): string {
   const { south, west, north, east } = bbox;
-  // [out:json] ensures JSON response; bbox filter applied globally
+  // [out:json] ensures JSON response; bbox filter applied globally.
+  // Phase E adds landscape (parks/forests/grass), water bodies, and standalone
+  // trees — same call so we keep request count flat.
   return `[out:json][bbox:${south},${west},${north},${east}];
 (
   way["building"];
   way["highway"];
+  way["landuse"~"forest|grass|meadow|recreation_ground|village_green|cemetery"];
+  way["leisure"~"park|garden|pitch|nature_reserve"];
+  way["natural"~"wood|scrub|heath|water"];
+  way["water"];
+  way["waterway"~"riverbank|dock"];
+  node["natural"="tree"];
 );
 out body;
 >;
@@ -194,21 +206,124 @@ export function osmFeaturesToRoadPaths(
     if (!highway) continue;
     if (EXCLUDED_HIGHWAY_TAGS.has(highway)) continue;
 
-    const path: RoadPath = [];
+    const coords: Array<[number, number]> = [];
     for (const nodeId of el.nodes) {
       const node = nodeMap.get(nodeId);
-      if (node) path.push(lonLatToWorld(node.lon, node.lat, proj));
+      if (node) coords.push(lonLatToWorld(node.lon, node.lat, proj));
     }
 
-    if (path.length >= 2) paths.push(path);
+    if (coords.length >= 2) paths.push({ coords, class: highway });
   }
 
   return paths;
 }
 
 // ---------------------------------------------------------------------------
+// OSM → Landscape areas (parks, forests, water)
+// ---------------------------------------------------------------------------
+
+const PARK_LANDUSE = new Set([
+  "forest",
+  "grass",
+  "meadow",
+  "recreation_ground",
+  "village_green",
+  "cemetery",
+]);
+const PARK_LEISURE = new Set([
+  "park",
+  "garden",
+  "pitch",
+  "nature_reserve",
+]);
+const PARK_NATURAL = new Set(["wood", "scrub", "heath"]);
+const WATER_NATURAL = new Set(["water"]);
+const WATER_WATERWAY = new Set(["riverbank", "dock"]);
+
+const MIN_LANDSCAPE_AREA = 25; // m² — drop tiny slivers (pixel-noise OSM polys)
+
+/**
+ * Convert an Overpass response into landscape polygons.
+ * Multipolygon relations are not handled — outer ring only.
+ */
+export function osmFeaturesToLandscape(
+  resp: OsmResponse,
+  proj: Projection,
+): LandscapeArea[] {
+  const nodeMap = buildNodeMap(resp.elements);
+  const out: LandscapeArea[] = [];
+
+  for (const el of resp.elements) {
+    if (el.type !== "way") continue;
+    const tags = el.tags ?? {};
+
+    let kind: LandscapeArea["kind"] | null = null;
+    if (tags["landuse"] && PARK_LANDUSE.has(tags["landuse"])) kind = "park";
+    else if (tags["leisure"] && PARK_LEISURE.has(tags["leisure"])) kind = "park";
+    else if (tags["natural"] && PARK_NATURAL.has(tags["natural"])) kind = "park";
+    else if (tags["natural"] && WATER_NATURAL.has(tags["natural"])) kind = "water";
+    else if (tags["water"]) kind = "water";
+    else if (tags["waterway"] && WATER_WATERWAY.has(tags["waterway"])) kind = "water";
+    if (!kind) continue;
+
+    const ring: Array<[number, number]> = [];
+    for (const nodeId of el.nodes) {
+      const node = nodeMap.get(nodeId);
+      if (node) ring.push(lonLatToWorld(node.lon, node.lat, proj));
+    }
+    if (ring.length >= 3) {
+      // Drop closing duplicate so ExtrudeGeometry / ShapeGeometry doesn't see a degenerate edge.
+      const first = ring[0];
+      const last = ring[ring.length - 1];
+      if (first[0] === last[0] && first[1] === last[1]) ring.pop();
+    }
+    if (ring.length < 3) continue;
+    if (polygonAreaSqM(ring) < MIN_LANDSCAPE_AREA) continue;
+
+    out.push({ kind, ring });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// OSM → Tree points
+// ---------------------------------------------------------------------------
+
+const DEFAULT_TREE_RADIUS = 2.5;
+
+export function osmFeaturesToTrees(
+  resp: OsmResponse,
+  proj: Projection,
+): TreePoint[] {
+  const out: TreePoint[] = [];
+  for (const el of resp.elements) {
+    if (el.type !== "node") continue;
+    const tags = el.tags ?? {};
+    if (tags["natural"] !== "tree") continue;
+    const [x, z] = lonLatToWorld(el.lon, el.lat, proj);
+    let radius = DEFAULT_TREE_RADIUS;
+    const diam = tags["diameter_crown"];
+    if (diam) {
+      const d = parseFloat(diam);
+      if (Number.isFinite(d) && d > 0) radius = d / 2;
+    }
+    out.push({ x, z, radius });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+function polygonAreaSqM(ring: Array<[number, number]>): number {
+  // Shoelace formula. World units are metres so result is m².
+  let a = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    a += (ring[j][0] + ring[i][0]) * (ring[j][1] - ring[i][1]);
+  }
+  return Math.abs(a) / 2;
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

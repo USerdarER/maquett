@@ -11,6 +11,12 @@ export type CameraControlsHandle = {
   dispose: () => void;
   updateCamera: () => void;
   setCursor: (cursor: string) => void;
+  /** Move the orbit target and zoom distance (used after import resizes the world). */
+  recenter: (target: THREE.Vector3, dist: number) => void;
+  /** Adjust the wheel-zoom min/max distance (m). */
+  setDistLimits: (min: number, max: number) => void;
+  /** Adjust the pan-drag sensitivity (world m per pixel). Defaults to 0.15. */
+  setPanSpeed: (speedPerPixel: number) => void;
 };
 
 export function attachCameraControls(
@@ -30,6 +36,9 @@ export function attachCameraControls(
 
   const mouse = { down: false, x: 0, y: 0, button: 0 };
   let cursorIdle = "grab";
+  let distMin = 20;
+  let distMax = 180;
+  let panSpeed = 0.15;
 
   const onDown = (ex: number, ey: number, button: number) => {
     mouse.down = true;
@@ -57,8 +66,8 @@ export function attachCameraControls(
       camera.getWorldDirection(forward);
       forward.y = 0;
       forward.normalize();
-      refs.target.add(right.multiplyScalar(-dx * 0.15));
-      refs.target.add(forward.multiplyScalar(dy * 0.15));
+      refs.target.add(right.multiplyScalar(-dx * panSpeed));
+      refs.target.add(forward.multiplyScalar(dy * panSpeed));
     } else {
       refs.theta -= dx * 0.004;
       refs.phi = Math.max(0.05, Math.min(Math.PI / 2.2, refs.phi + dy * 0.004));
@@ -70,7 +79,10 @@ export function attachCameraControls(
 
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
-    refs.dist = Math.max(20, Math.min(180, refs.dist + e.deltaY * 0.06));
+    // Wheel sensitivity scales with zoom distance so big bboxes don't take
+    // dozens of scroll-ticks to traverse.
+    const speed = Math.max(0.06, refs.dist * 0.001);
+    refs.dist = Math.max(distMin, Math.min(distMax, refs.dist + e.deltaY * speed));
     updateCamera();
   };
 
@@ -112,6 +124,20 @@ export function attachCameraControls(
     setCursor: (c: string) => {
       cursorIdle = c;
       if (!mouse.down) domEl.style.cursor = c;
+    },
+    recenter: (target: THREE.Vector3, dist: number) => {
+      refs.target.copy(target);
+      refs.dist = Math.max(distMin, Math.min(distMax, dist));
+      updateCamera();
+    },
+    setDistLimits: (min: number, max: number) => {
+      distMin = min;
+      distMax = max;
+      refs.dist = Math.max(distMin, Math.min(distMax, refs.dist));
+      updateCamera();
+    },
+    setPanSpeed: (s: number) => {
+      panSpeed = s;
     },
   };
 }

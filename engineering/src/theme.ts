@@ -8,6 +8,11 @@ export const theme = {
   building: 0xffffff,
   buildingSelected: 0xd4a574,
   edge: 0xd0ccc6,
+  // Phase E landscape palette — soft naturals against the warm-grey terrain.
+  tree: 0xa9d18e,       // foliage
+  treeTrunk: 0x8a6b4a,  // trunk
+  park: 0xc8e4b2,       // grass / park / forest fill
+  water: 0xb8d8e8,      // ponds, rivers, sea
 } as const;
 
 export type Theme = typeof theme;
