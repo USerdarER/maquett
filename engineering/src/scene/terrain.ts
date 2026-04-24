@@ -59,14 +59,16 @@ export const TERRAIN_RES = 200;
 export const CONTOUR_RES = 150;
 export const CONTOUR_INTERVAL = 1;
 
-export function buildTerrainMesh(): THREE.Mesh {
+export function buildTerrainMesh(
+  heightFn: (x: number, z: number) => number = getHeight
+): THREE.Mesh {
   const geo = new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, TERRAIN_RES, TERRAIN_RES);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i) + TERRAIN_SIZE / 2;
     const z = pos.getZ(i) + TERRAIN_SIZE / 2;
-    pos.setY(i, getHeight(x, z));
+    pos.setY(i, heightFn(x, z));
     pos.setX(i, x);
     pos.setZ(i, z);
   }
@@ -97,7 +99,12 @@ export function buildBasePlatform(): THREE.Mesh {
   return mesh;
 }
 
-function generateContourSegments(res: number, size: number, interval: number): number[][] {
+function generateContourSegments(
+  res: number,
+  size: number,
+  interval: number,
+  heightFn: (x: number, z: number) => number
+): number[][] {
   const lines: number[][] = [];
   const step = size / res;
   for (let i = 0; i < res; i++) {
@@ -106,10 +113,10 @@ function generateContourSegments(res: number, size: number, interval: number): n
       const z0 = j * step;
       const x1 = (i + 1) * step;
       const z1 = (j + 1) * step;
-      const h00 = getHeight(x0, z0);
-      const h10 = getHeight(x1, z0);
-      const h01 = getHeight(x0, z1);
-      const h11 = getHeight(x1, z1);
+      const h00 = heightFn(x0, z0);
+      const h10 = heightFn(x1, z0);
+      const h01 = heightFn(x0, z1);
+      const h11 = heightFn(x1, z1);
       const hMin = Math.floor(Math.min(h00, h10, h01, h11) / interval) * interval;
       const hMax = Math.ceil(Math.max(h00, h10, h01, h11) / interval) * interval;
       for (let level = hMin; level <= hMax; level += interval) {
@@ -135,9 +142,11 @@ function generateContourSegments(res: number, size: number, interval: number): n
   return lines;
 }
 
-export function buildContourGroup(): THREE.Group {
+export function buildContourGroup(
+  heightFn: (x: number, z: number) => number = getHeight
+): THREE.Group {
   const group = new THREE.Group();
-  const segments = generateContourSegments(CONTOUR_RES, TERRAIN_SIZE, CONTOUR_INTERVAL);
+  const segments = generateContourSegments(CONTOUR_RES, TERRAIN_SIZE, CONTOUR_INTERVAL, heightFn);
   const mat = new THREE.LineBasicMaterial({ color: theme.contour });
   for (let i = 0; i < segments.length; i += 2) {
     const geo = new THREE.BufferGeometry().setFromPoints([

@@ -1,5 +1,6 @@
 import { createContext, useContext, useReducer, useMemo, type Dispatch, type ReactNode, createElement } from "react";
 import { seedBuildings, type Building } from "../scene/buildings";
+import type { HeightGrid } from "../import/terrainClient";
 
 export type Vec2 = [number, number];
 export type EditMode = "idle" | "draw";
@@ -10,6 +11,8 @@ export type EditState = {
   buildings: Building[];
   drawPoints: Vec2[];
   floorCount: number;
+  importedTerrain: HeightGrid | null;
+  importedRoads: Array<[number, number][]> | null;
 };
 
 export type EditAction =
@@ -19,7 +22,14 @@ export type EditAction =
   | { type: "enterDrawMode" }
   | { type: "cancelDraw" }
   | { type: "addDrawPoint"; point: Vec2 }
-  | { type: "setFloorCount"; n: number };
+  | { type: "setFloorCount"; n: number }
+  | {
+      type: "setImportedScene";
+      terrain: HeightGrid;
+      roads: Array<[number, number][]>;
+      buildings: Building[];
+    }
+  | { type: "clearImport" };
 
 function clampFloors(n: number): number {
   if (!Number.isFinite(n)) return 1;
@@ -76,6 +86,28 @@ function reducer(state: EditState, action: EditAction): EditState {
     case "setFloorCount": {
       return { ...state, floorCount: clampFloors(action.n) };
     }
+    case "setImportedScene": {
+      return {
+        ...state,
+        importedTerrain: action.terrain,
+        importedRoads: action.roads,
+        buildings: action.buildings,
+        selectedId: null,
+        mode: "idle",
+        drawPoints: [],
+      };
+    }
+    case "clearImport": {
+      return {
+        ...state,
+        importedTerrain: null,
+        importedRoads: null,
+        buildings: seedBuildings(),
+        selectedId: null,
+        mode: "idle",
+        drawPoints: [],
+      };
+    }
     default:
       return state;
   }
@@ -87,6 +119,8 @@ const initialState: EditState = {
   buildings: seedBuildings(),
   drawPoints: [],
   floorCount: 3,
+  importedTerrain: null,
+  importedRoads: null,
 };
 
 type Ctx = { state: EditState; dispatch: Dispatch<EditAction> };

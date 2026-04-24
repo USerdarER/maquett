@@ -42,13 +42,16 @@ export function seedBuildings(): Building[] {
   return SEED_FOOTPRINTS.map((b) => ({ ...b, id: crypto.randomUUID() }));
 }
 
-export function buildBuildingGroup(b: Building): THREE.Group {
+export function buildBuildingGroup(
+  b: Building,
+  heightFn: (x: number, z: number) => number = getHeight
+): THREE.Group {
   const group = new THREE.Group();
   group.userData.buildingId = b.id;
   group.userData.materialRole = "default" satisfies MatRole;
 
   const h = b.floors * FLOOR_HEIGHT;
-  const baseY = getHeight(b.x, b.z);
+  const baseY = heightFn(b.x, b.z);
 
   const mat = acquireMaterial("default");
 
@@ -106,6 +109,7 @@ export function disposeBuildingGroup(group: THREE.Group): void {
 export function rebuildBuildingsGroup(
   parent: THREE.Group,
   buildings: Building[],
+  heightFn?: (x: number, z: number) => number
 ): void {
   for (let i = parent.children.length - 1; i >= 0; i--) {
     const child = parent.children[i];
@@ -113,6 +117,6 @@ export function rebuildBuildingsGroup(
     if (child instanceof THREE.Group) disposeBuildingGroup(child);
   }
   for (const b of buildings) {
-    parent.add(buildBuildingGroup(b));
+    parent.add(buildBuildingGroup(b, heightFn));
   }
 }
