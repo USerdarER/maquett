@@ -7,12 +7,25 @@ export type BBox = {
   west: number;
 };
 
-/** Pre-computed linear projection from WGS84 bbox → 0–100 world XZ. */
+/**
+ * Pre-computed linear projection from WGS84 bbox → world XZ in metres,
+ * with the origin at the bbox SW corner. World units == metres.
+ *
+ * Uses the standard equirectangular approximation
+ *   metres_per_degree_lat = 110_540
+ *   metres_per_degree_lon = 111_320 * cos(lat)
+ * evaluated at the bbox centre latitude. Accurate to <0.5% across a
+ * city-block-scale bbox (<2 km) at any latitude away from the poles.
+ */
 export type Projection = {
   west: number;
   south: number;
-  scaleX: number; // multiply (lon - west) by this to get world X
-  scaleZ: number; // multiply (lat - south) by this to get world Z
+  scaleX: number; // multiply (lon - west) by this to get world X (metres)
+  scaleZ: number; // multiply (lat - south) by this to get world Z (metres)
+  /** Total world width covered by the projection's bbox, in metres. */
+  worldWidth: number;
+  /** Total world height covered by the projection's bbox, in metres. */
+  worldHeight: number;
 };
 
 /** Regular grid of elevation samples covering a bbox. */
@@ -23,14 +36,48 @@ export type ElevationGrid = {
   bbox: BBox;
 };
 
-/** Array of already-projected [worldX, worldZ] tuples representing a road centreline. */
-export type RoadPath = Array<[number, number]>;
+/**
+ * Road centreline — already-projected [worldX, worldZ] tuples plus the OSM
+ * `highway=*` tag for downstream width selection. `class` is optional so the
+ * procedural road generator (which produces unclassified centrelines) keeps
+ * working without modification.
+ */
+export type RoadPath = {
+  coords: Array<[number, number]>;
+  class?: string;
+};
+
+/**
+ * A polygonal landscape feature (park, forest, water body) projected into
+ * world XZ. `kind` drives renderer material selection.
+ */
+export type LandscapeArea = {
+  kind: "park" | "water";
+  /** Open ring (last vertex != first), CCW or CW — Three.Shape handles either. */
+  ring: Array<[number, number]>;
+};
+
+/** A single tree, projected into world XZ. */
+export type TreePoint = {
+  x: number;
+  z: number;
+  /** Approximate canopy radius in metres. Falls back to a sensible default. */
+  radius?: number;
+};
 
 /** Everything fetched and converted for one import operation. */
 export type ImportedScene = {
   buildings: Building[];
   roadPaths: RoadPath[];
   elevationGrid: ElevationGrid;
+  /** Metric width of the imported area (also the terrain plane width). */
+  worldWidth: number;
+  /** Metric height of the imported area (also the terrain plane height). */
+  worldHeight: number;
+  /** Landscape polygons (parks, forests, water). Optional — older scenes lack it. */
+  landscape?: LandscapeArea[];
+  /** Standalone tree positions. Optional — older scenes lack it. */
+  trees?: TreePoint[];
 };
 
 export class ImportError extends Error {

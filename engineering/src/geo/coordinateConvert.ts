@@ -1,22 +1,30 @@
 import type { Building } from "../scene/buildings";
 import type { BBox, Projection } from "./types";
 
-const WORLD_SIZE = 100;
-const MIN_FOOTPRINT = 0.5; // world units; discard degenerate buildings below this
+const MIN_FOOTPRINT = 0.5; // world metres; discard degenerate buildings below this
+
+const METRES_PER_DEG_LAT = 110_540;
+const METRES_PER_DEG_LON_AT_EQUATOR = 111_320;
 
 /**
- * Build a linear projection from a WGS84 bounding box to 0–100 world space.
- * At city-block scale (~200 m) Mercator distortion is negligible so we use
- * a simple linear mapping.
+ * Build a linear projection from a WGS84 bounding box to world XZ in metres.
+ * 1 world unit == 1 metre, origin at the bbox SW corner.
+ *
+ * Uses an equirectangular approximation with metres-per-degree evaluated at
+ * the bbox centre latitude. Accurate to <0.5 % across a 1–2 km bbox.
  */
 export function bboxToProjection(bbox: BBox): Projection {
+  const centreLat = (bbox.north + bbox.south) / 2;
+  const metresPerDegLon = METRES_PER_DEG_LON_AT_EQUATOR * Math.cos((centreLat * Math.PI) / 180);
   const lonSpan = bbox.east - bbox.west;
   const latSpan = bbox.north - bbox.south;
   return {
     west: bbox.west,
     south: bbox.south,
-    scaleX: lonSpan > 0 ? WORLD_SIZE / lonSpan : 1,
-    scaleZ: latSpan > 0 ? WORLD_SIZE / latSpan : 1,
+    scaleX: metresPerDegLon,
+    scaleZ: METRES_PER_DEG_LAT,
+    worldWidth: Math.max(1, lonSpan * metresPerDegLon),
+    worldHeight: Math.max(1, latSpan * METRES_PER_DEG_LAT),
   };
 }
 
@@ -52,15 +60,20 @@ export function bboxMetres(bbox: BBox): { width: number; height: number } {
 
 /**
  * Convert a GeoJSON polygon exterior ring (array of [lon, lat] pairs) to a
- * Maquett Building with an axis-aligned footprint.
+ * Maquett Building.
  *
  * Strategy:
- *  1. Project all vertices to world XZ.
- *  2. Compute centroid and min/max extents.
- *  3. Return a Building with those dimensions.
+ *  1. Project every ring vertex to world XZ — this becomes the building's
+ *     true polygon footprint, used downstream by ExtrudeGeometry.
+ *  2. Compute centroid (`x`, `z`) and axis-aligned extents (`w`, `d`) for
+ *     compatibility with the Draw tool, selection raycast fallbacks, and any
+ *     code that needs a rectangular handle on the building.
  *
- * Buildings with either dimension < MIN_FOOTPRINT are discarded (returns null).
+ * Buildings whose bbox dimension < MIN_FOOTPRINT are discarded (returns null).
  * Floor count is derived from the provided tag values; falls back to defaultFloors.
+ *
+ * The returned `footprint` is open (last vertex != first); ExtrudeGeometry's
+ * Shape closes it implicitly, and a duplicated vertex causes a degenerate edge.
  */
 export function polygonToBuilding(
   ring: Array<[number, number]>,
@@ -72,6 +85,17 @@ export function polygonToBuilding(
 
   const FLOOR_HEIGHT = 3.2;
 
+  // Project all vertices and drop a closing duplicate if present.
+  const projected: Array<[number, number]> = ring.map(([lon, lat]) =>
+    lonLatToWorld(lon, lat, proj),
+  );
+  if (projected.length >= 2) {
+    const first = projected[0];
+    const last = projected[projected.length - 1];
+    if (first[0] === last[0] && first[1] === last[1]) projected.pop();
+  }
+  if (projected.length < 3) return null;
+
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;
@@ -79,8 +103,7 @@ export function polygonToBuilding(
   let sumX = 0;
   let sumZ = 0;
 
-  for (const [lon, lat] of ring) {
-    const [wx, wz] = lonLatToWorld(lon, lat, proj);
+  for (const [wx, wz] of projected) {
     if (wx < minX) minX = wx;
     if (wx > maxX) maxX = wx;
     if (wz < minZ) minZ = wz;
@@ -89,7 +112,7 @@ export function polygonToBuilding(
     sumZ += wz;
   }
 
-  const n = ring.length;
+  const n = projected.length;
   const cx = sumX / n;
   const cz = sumZ / n;
   const w = maxX - minX;
@@ -123,5 +146,6 @@ export function polygonToBuilding(
     w,
     d,
     floors,
+    footprint: projected,
   };
 }

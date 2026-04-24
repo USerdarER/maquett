@@ -89,18 +89,50 @@ export function resetHeightFn(): void {
   activeGetHeight = noiseGetHeight;
 }
 
-export const TERRAIN_SIZE = 100;
 export const TERRAIN_RES = 200;
 export const CONTOUR_RES = 150;
 export const CONTOUR_INTERVAL = 1;
 
+const DEFAULT_TERRAIN_W = 100;
+const DEFAULT_TERRAIN_H = 100;
+
+// Mutable terrain bounds, mirrors the setHeightFn pattern. Same single-instance
+// caveat applies — see comment above `activeGetHeight`.
+let activeTerrainW = DEFAULT_TERRAIN_W;
+let activeTerrainH = DEFAULT_TERRAIN_H;
+
+/** Backwards-compat: the procedural-mode terrain side length. */
+export const TERRAIN_SIZE = DEFAULT_TERRAIN_W;
+
+/** Current terrain bounds in world metres ([0, w] × [0, h] in XZ). */
+export function getTerrainBounds(): { width: number; height: number } {
+  return { width: activeTerrainW, height: activeTerrainH };
+}
+
+/** Resize the terrain plane (called by the import effect). */
+export function setTerrainBounds(width: number, height: number): void {
+  activeTerrainW = Math.max(10, width);
+  activeTerrainH = Math.max(10, height);
+}
+
+/** Restore default 100×100 procedural-mode bounds. */
+export function resetTerrainBounds(): void {
+  activeTerrainW = DEFAULT_TERRAIN_W;
+  activeTerrainH = DEFAULT_TERRAIN_H;
+}
+
 export function buildTerrainMesh(): THREE.Mesh {
-  const geo = new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, TERRAIN_RES, TERRAIN_RES);
+  // Subdivision count scales with the larger dimension so vertex spacing stays
+  // ~constant in metres regardless of bbox size. Capped at 2× default to keep
+  // GPU cost predictable on large bboxes.
+  const longest = Math.max(activeTerrainW, activeTerrainH);
+  const segs = Math.min(TERRAIN_RES * 2, Math.max(TERRAIN_RES, Math.round(longest * 2)));
+  const geo = new THREE.PlaneGeometry(activeTerrainW, activeTerrainH, segs, segs);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i) + TERRAIN_SIZE / 2;
-    const z = pos.getZ(i) + TERRAIN_SIZE / 2;
+    const x = pos.getX(i) + activeTerrainW / 2;
+    const z = pos.getZ(i) + activeTerrainH / 2;
     pos.setY(i, getHeight(x, z));
     pos.setX(i, x);
     pos.setZ(i, z);
@@ -125,22 +157,29 @@ export function buildBasePlatform(): THREE.Mesh {
     roughness: 0.85,
     metalness: 0.0,
   });
-  const geo = new THREE.BoxGeometry(120, 2, 120);
+  // 20% larger than terrain so it visibly frames the model.
+  const geo = new THREE.BoxGeometry(activeTerrainW * 1.2, 2, activeTerrainH * 1.2);
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(50, -2, 50);
+  mesh.position.set(activeTerrainW / 2, -2, activeTerrainH / 2);
   mesh.receiveShadow = true;
   return mesh;
 }
 
-function generateContourSegments(res: number, size: number, interval: number): number[][] {
+function generateContourSegmentsRect(
+  res: number,
+  width: number,
+  height: number,
+  interval: number,
+): number[][] {
   const lines: number[][] = [];
-  const step = size / res;
+  const stepX = width / res;
+  const stepZ = height / res;
   for (let i = 0; i < res; i++) {
     for (let j = 0; j < res; j++) {
-      const x0 = i * step;
-      const z0 = j * step;
-      const x1 = (i + 1) * step;
-      const z1 = (j + 1) * step;
+      const x0 = i * stepX;
+      const z0 = j * stepZ;
+      const x1 = (i + 1) * stepX;
+      const z1 = (j + 1) * stepZ;
       const h00 = getHeight(x0, z0);
       const h10 = getHeight(x1, z0);
       const h01 = getHeight(x0, z1);
@@ -172,7 +211,11 @@ function generateContourSegments(res: number, size: number, interval: number): n
 
 export function buildContourGroup(): THREE.Group {
   const group = new THREE.Group();
-  const segments = generateContourSegments(CONTOUR_RES, TERRAIN_SIZE, CONTOUR_INTERVAL);
+  // Use the larger bound so contour cells stay roughly square; sample density
+  // scales with bbox so contours stay visible at 1 m intervals on big bboxes.
+  const longest = Math.max(activeTerrainW, activeTerrainH);
+  const res = Math.min(CONTOUR_RES * 2, Math.max(CONTOUR_RES, Math.round(longest * 1.5)));
+  const segments = generateContourSegmentsRect(res, activeTerrainW, activeTerrainH, CONTOUR_INTERVAL);
   const mat = new THREE.LineBasicMaterial({ color: theme.contour });
   for (let i = 0; i < segments.length; i += 2) {
     const geo = new THREE.BufferGeometry().setFromPoints([

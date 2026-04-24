@@ -166,3 +166,27 @@ Terrain elevation is normalised relative to the bbox minimum so the visual feel 
 - **Leaflet**: simpler than MapLibre but raster-tile-only — basemap shows no building outlines, making the bbox selection less useful.
 
 **Status:** Accepted. 2026-04-24. Implementation tracked as GitHub issue #17.
+
+---
+
+## ADR-012 — Metric world units + true polygon footprints + landscape import
+
+**Decision:** Move imported scenes from a normalised 0–100 world to true metric units (1 world unit = 1 metre); render OSM building polygons with `ExtrudeGeometry` instead of axis-aligned bounding boxes; add OSM landscape (parks, water, trees) to the import pipeline.
+
+**Why:** Side-by-side comparison with TopoExport on the same bbox showed our import looked obviously less accurate even though we were drawing from the same OSM/Copernicus data. Five root causes, ranked by visual impact:
+
+1. **Footprints collapsed to bounding rectangles** — every L-shape, U-shape, courtyard rendered as a box. Biggest single contributor to the "doesn't look like reality" gap. Fixed by storing the projected polygon ring on `Building.footprint` and extruding it.
+2. **0–100 world space regardless of bbox** — a 500 m selection got 5× compressed. Fixed by switching the projection to `metres_per_degree` and making `terrain.ts` accept dynamic bounds via `setTerrainBounds(w, h)`.
+3. **Vertical relief normalised to a fixed 8 units** — symbolic, not metric. Fixed by dropping the `targetRange` rescale; heights are now real metres above the lowest sample. (Phases B + C collapsed into one change.)
+4. **Roads were uniform 2.5 m wide** — no hierarchy. Fixed with a `highway=*` → width lookup table in `roads.ts` (motorway 14 m → service 3.5 m).
+5. **Zero landscape data** — TopoExport's recognisable green tree blobs come from `natural=tree`, `landuse=forest`, `leisure=park`, `natural=water`. Fixed by extending the Overpass query and adding `scene/landscape.ts`, which renders parks/water as flat slabs and trees as instanced cylinder+sphere primitives.
+
+The procedural mode (default 100 × 100, noise terrain, three handmade road centrelines) is unchanged — the dynamic bounds default to 100 × 100 and `RoadPath.class` is optional, so the fallback path keeps working without modification.
+
+**Alternatives considered:**
+- **Polygon-only footprint type** — would have broken the Draw tool, which produces axis-aligned rectangles. Keeping `x/z/w/d` as a bbox alongside the optional polygon means selection raycast, Draw, and seed buildings all keep working.
+- **Vertical exaggeration toggle** — proposed in the plan as part of Phase C, dropped because raw metric heights already read well. Easy to add later.
+- **GeoJSON multipolygons / inner rings** — outer-ring-only is enough for v1. Buildings with courtyards (uncommon at city scale) just lose the hole.
+- **Extruded shadow polygons via Three's CSG** — overkill; extrude-and-rotate gives the right geometry with one pass.
+
+**Status:** Accepted. 2026-04-25. Branch `feature/polygon-footprints`.

@@ -147,6 +147,18 @@ Lands the **map-selection** variant of "Full product scope #1" before the image-
 
 ---
 
+## Phase 2.1 — Import accuracy parity with TopoExport (2026-04-25)
+
+Side-by-side test of the shipped importer against TopoExport on the same bbox showed a clear gap (axis-aligned-rectangle buildings, squashed scale, no greenery). Five-phase overhaul on `feature/polygon-footprints`. ADR-012.
+
+- [x] **A** — True polygon footprints. `Building.footprint?` carries the projected OSM ring; renderer uses `THREE.ExtrudeGeometry`. Draw tool + seed buildings keep the `BoxGeometry` path unchanged.
+- [x] **B** — Metric world units. `bboxToProjection` now returns metres-per-degree; world XZ is absolute metres from bbox SW corner. `terrain.ts` got `setTerrainBounds(w,h)`/`resetTerrainBounds()`; `cameraControls.ts` got `recenter`/`setDistLimits`/`setPanSpeed`.
+- [x] **C** — Vertical fidelity. Dropped the `targetRange = 8` rescale; heights are real metres. (Folded into B.)
+- [x] **D** — Road width hierarchy. `RoadPath` is now `{ coords, class? }`; `roads.ts` width-by-class table (motorway 14 m → service 3.5 m). `service` removed from highway exclusions.
+- [x] **E** — Landscape import. Overpass query covers `landuse=forest|grass|park…`, `natural=water|wood…`, and `node[natural=tree]`. New `scene/landscape.ts` renders parks/water as flat slabs and trees as instanced cylinder+sphere primitives.
+
+---
+
 ## Phase 2 candidates (not scheduled)
 
 Surfaced by audit + original scope doc. Pick from here once Phase 1.5 lands.

@@ -1,6 +1,12 @@
 import { bboxToProjection } from "./coordinateConvert";
 import { fetchElevationGrid } from "./elevationImport";
-import { fetchOsmData, osmFeaturesToBuildings, osmFeaturesToRoadPaths } from "./osmImport";
+import {
+  fetchOsmData,
+  osmFeaturesToBuildings,
+  osmFeaturesToRoadPaths,
+  osmFeaturesToLandscape,
+  osmFeaturesToTrees,
+} from "./osmImport";
 import { ImportError } from "./types";
 import type { BBox, ImportedScene } from "./types";
 
@@ -42,6 +48,16 @@ export async function importFromBbox(bbox: BBox): Promise<ImportedScene> {
 
   const buildings = osmFeaturesToBuildings(osmData, proj);
   const roadPaths = osmFeaturesToRoadPaths(osmData, proj);
+  const landscape = osmFeaturesToLandscape(osmData, proj);
+  const trees = osmFeaturesToTrees(osmData, proj);
 
-  return { buildings, roadPaths, elevationGrid };
+  return {
+    buildings,
+    roadPaths,
+    elevationGrid,
+    worldWidth: proj.worldWidth,
+    worldHeight: proj.worldHeight,
+    landscape,
+    trees,
+  };
 }
