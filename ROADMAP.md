@@ -126,6 +126,27 @@ Do this before Phase 2 editing tools land. Tracked in ADR-010.
 
 ---
 
+## Phase 2 — Import from map (GitHub issue #17, 2026-04-24)
+
+First Phase 2 feature: pick a real-world location, fetch terrain + buildings + roads, hot-swap into the editable scene.
+
+- [x] MapLibre GL bbox picker with OpenFreeMap tiles + Nominatim search (`src/ui/MapPicker.tsx`)
+- [x] Open-Meteo Elevation API client (Copernicus DEM GLO-30) with 25-point GET batches (`src/geo/elevationImport.ts`)
+- [x] OSM Overpass API client with mirror-endpoint fallback (`src/geo/osmImport.ts`)
+- [x] Coordinate projection + axis-aligned-bbox footprint conversion (`src/geo/coordinateConvert.ts`)
+- [x] Orchestrator + `ImportError` typed failure path (`src/geo/importOrchestrator.ts`)
+- [x] `getHeight` hot-swap via `setHeightFn` / `resetHeightFn` (`src/scene/terrain.ts`)
+- [x] `roads.ts` accepts `externalPaths`; `TopoModel.tsx` rebuilds terrain/contours/roads on `importedScene`
+- [x] State extension: `startImport` / `cancelImport` / `importScene` (`src/editing/useEditState.ts`)
+- [x] App-level error banner; toolbar Import button with loading state
+- [x] Code-review hardening: async-init race, retry/fallback, disposal on unmount, null-elevation guard, abort controller on search
+- [x] Spec: `engineering/docs/superpowers/specs/2026-04-24-import-from-map-design.md`
+- [x] Decision: ADR-011 in `engineering/DECISIONS.md`
+
+Lands the **map-selection** variant of "Full product scope #1" before the image-upload variant.
+
+---
+
 ## Phase 2 candidates (not scheduled)
 
 Surfaced by audit + original scope doc. Pick from here once Phase 1.5 lands.
@@ -144,7 +165,7 @@ Surfaced by audit + original scope doc. Pick from here once Phase 1.5 lands.
 - Terrain editing — raise/lower terrain within a brushed area.
 
 ### Platform
-- Image upload → terrain generation (joins the sibling Mapbox track).
+- Image upload → terrain generation (sibling to the map-selection variant shipped above).
 - Export (OBJ / STL / DXF / PNG).
 - AI edit assistant.
 - TS path aliases (`@/scene`, `@/editing`) once import depth hurts.

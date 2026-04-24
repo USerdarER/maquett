@@ -144,3 +144,25 @@ Architecture decisions, captured as they happen. Format: what, why, alternatives
 - **Keep inline styles** — acceptable only if Phase 2 UI stays simple. It won't.
 
 **Status:** Accepted. 2026-04-21. Implementation tracked as GitHub issue #7. Supersedes ADR-003.
+
+---
+
+## ADR-011 — Geo import stack: MapLibre + Open-Meteo + Overpass API
+
+**Decision:** Use MapLibre GL JS + OpenFreeMap tiles for the map picker, the Open-Meteo Elevation API (backed by the Copernicus DEM GLO-30 dataset) for terrain elevation, and the OSM Overpass API for building footprints and roads.
+
+**Why:** The feature requires zero API keys and zero ongoing cost. We evaluated TopoExport (a comparable tool) and found they use national sovereign datasets (IGN France 1m, German LOD2 etc.) which require country-by-country integrations — months of work for marginal accuracy gains on a massing tool. Our stack gives:
+- MapLibre + OpenFreeMap: fully open-source map renderer, no key, shows building outlines in basemap (better UX than Leaflet)
+- Open-Meteo (Copernicus GLO-30): ~2 m vertical accuracy vs ~16 m RMSE for SRTM (Mapbox Terrain-RGB's underlying data) — 8× improvement, globally consistent, CORS-enabled for browser requests
+- Overpass API: the same building/road source TopoExport uses globally anyway
+
+Terrain elevation is normalised relative to the bbox minimum so the visual feel matches the procedural noise terrain (~8 world units of vertical range over a city block).
+
+**Alternatives considered:**
+- **OpenTopoData (Copernicus GLO-30)**: same underlying dataset, but the public API does not send `Access-Control-Allow-Origin` headers — every browser request is blocked at the CORS layer. Discovered during implementation; Open-Meteo provides the identical data with proper CORS support.
+- **Mapbox Terrain-RGB**: free tier (50 k loads/month) but underlying data is SRTM 30 m upsampled — cosmetically high-res but ~16 m RMSE. Ruled out in favour of Copernicus.
+- **National sovereign datasets (IGN, ALKIS etc.)**: highest quality terrain and LOD2 buildings in supported countries, but requires separate integrations per country. Deferred to a future "premium data layer" enhancement.
+- **Cesium OSM Buildings + 3d-tiles-renderer**: excellent global building coverage but heavyweight dependency (~900 KB); overkill when Overpass API gives the same OSM data in GeoJSON.
+- **Leaflet**: simpler than MapLibre but raster-tile-only — basemap shows no building outlines, making the bbox selection less useful.
+
+**Status:** Accepted. 2026-04-24. Implementation tracked as GitHub issue #17.
