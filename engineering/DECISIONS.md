@@ -190,3 +190,22 @@ The procedural mode (default 100 × 100, noise terrain, three handmade road cent
 - **Extruded shadow polygons via Three's CSG** — overkill; extrude-and-rotate gives the right geometry with one pass.
 
 **Status:** Accepted. 2026-04-25. Branch `feature/polygon-footprints`.
+
+---
+
+## ADR-013 — Architectural picker style + own mouse routing + pitch-driven 3D preview
+
+**Decision:** For the Import-from-map picker (`MapPicker.tsx`), (a) base the map on OpenFreeMap's **Positron** style (open-source CARTO), (b) take ownership of all mouse buttons and route gestures ourselves (left = rotate, right = pan, explicit draw mode), and (c) layer a `fill-extrusion` "building-3d" sibling on top of the existing 2D `building` layer with opacity driven by the camera pitch (0 at plan view, 0.85 by ~15° pitch).
+
+**Why:**
+- *Style:* Side-by-side with TopoExport on the same area, the previous Liberty style read as a wayfinding map (yellow highways, blue water, red POI icons); theirs read as a site survey. Architectural decisions start with the second mood. Positron uses the same OpenMapTiles schema so all our paint overrides keep working with no data-pipeline change.
+- *Controls:* The wrapper-div draw handler captured every mousedown and let MapLibre's default right-button rotate fire underneath, so right-drag both rotated the camera *and* drew a bbox. Disabling MapLibre's `dragPan` / `dragRotate` and routing buttons by mode in a single dispatch handler resolves both issues and gives us conventional architectural-tool muscle memory (right-drag pans, left-drag rotates, draw mode is explicit).
+- *3D preview:* Earlier the picker was strictly 2D. Once the user could rotate, they expected to see volumes — but we still want plan view to be visually identical to the pre-3D look so the picker reads as a 2D survey by default. A second `fill-extrusion` layer with pitch-driven opacity gives both: invisible at pitch 0 (plan view unchanged), volumes fade in once tilted.
+
+**Alternatives considered:**
+- *Custom MapLibre style JSON* (full local control over typography/colors). Rejected — would require self-hosting style + sprites; Positron + a few `setPaintProperty` calls gets us 95 % of the look for ~20 lines of code.
+- *Replace the 2D `building` layer with the extrusion* instead of layering on top. Cleaner data model but in plan view extrusions render slightly differently from a `fill` (no hairline outline, different anti-aliasing); side-by-side breaks the 2D aesthetic.
+- *MapLibre `["pitch"]` interpolate expression for opacity*. Runtime supports it; the TS types don't. We use a `pitch` event listener + `setPaintProperty` instead — survives type changes and keeps the policy in plain TS.
+- *Style toggle UI* between Positron and Liberty. Rejected — the picker is a survey tool, not a basemap browser; one opinionated style is the right answer.
+
+**Status:** Accepted. 2026-04-25. Implementation tracked as GitHub issue #20.

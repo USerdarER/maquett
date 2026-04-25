@@ -102,20 +102,30 @@ None.
 
 ### Week 3 (2026-04-25 →)
 **Planned:** decide whether to push for export next or close the accuracy gap with TopoExport first (user flagged the side-by-side as visually weaker than TopoExport).
-**Built:** chose accuracy first. Shipped Phases A–E of the import pipeline overhaul on `feature/polygon-footprints`:
+**Built:** chose accuracy first, then layered picker polish on top. Two PRs back-to-back:
+
+*PR #19 — Phases A–E of the import pipeline overhaul (`feature/polygon-footprints`):*
 - **A. Polygon footprints.** `Building.footprint?: Array<[x,z]>` carries the projected OSM ring; renderer branches on `ExtrudeGeometry` when present, `BoxGeometry` otherwise. Draw tool / seed buildings still produce boxes — unchanged.
 - **B. Metric world.** Projection now returns metres-per-degree at bbox centre latitude; world XZ = absolute metres from bbox SW corner. `terrain.ts` got `setTerrainBounds(w,h)`/`resetTerrainBounds()` mirrors of `setHeightFn`. `cameraControls.ts` got `recenter` + `setDistLimits` + `setPanSpeed` so big bboxes (km-scale) are usable.
 - **C. Vertical fidelity.** Dropped the `targetRange = 8` rescale; heights are real metres above the lowest sampled point. Folded into B.
 - **D. Road width hierarchy.** `RoadPath` now `{ coords, class? }`; `roads.ts` looks up width by `highway=*` (motorway 14 m → service 3.5 m). Service roads no longer excluded — they read as fine detail at the new width.
 - **E. Landscape.** Overpass query extended for `landuse=forest|grass|park…`, `natural=water|wood…`, `node[natural=tree]`. New `scene/landscape.ts` renders parks/water as flat ShapeGeometry slabs and trees as instanced cylinder+sphere primitives.
 
+*PR #21 — Architectural picker UX (`feature/architectural-map-style`, issue #20):*
+1. **Basemap swap** — OpenFreeMap Liberty → **Positron** (open-source CARTO). Hide residual POI / transit / aerodrome symbol layers on style load. Lift `building` fill/outline contrast to match `theme.terrain` / `theme.contour`. Re-tint the bbox draw rectangle (warm fill + dark hairline) so it reads on the lighter Positron canvas. Attribution credits CARTO.
+2. **Mouse control overhaul** — `dragPan` / `dragRotate` disabled; we own gesture routing. **Right-drag = pan**, **left-drag = rotate** (bearing + pitch, pitch clamped 0–60°). New `mode: "view" | "draw"` state with a floating top-right button cluster: a `⛶` toggle that puts left-drag into bbox-draw mode, and an `N↑` reset that eases back to plan view (bearing 0, pitch 0). Auto-returns to view mode after a successful draw so a stray click can't blow the bbox away.
+3. **Pitch-driven 3D extrusion preview** — sibling `building-3d` `fill-extrusion` layer reading the same OpenMapTiles `building` source, heights from `render_height` / `height` / fallback 6 m. Opacity is **0** at plan view and ramps to 0.85 by ~15° pitch via a `pitch` event listener — plan view is byte-identical to the 2D-only look; volumes fade in only when the user rotates.
+
 **Learnings:**
 - The single biggest accuracy unlock was polygon extrusion. Box footprints had been masking how much shape information OSM actually carries.
 - Making the world metric is mostly plumbing — almost every "magic 100" had to migrate. Keeping procedural mode at 100×100 by default kept the change surface bounded; the Draw tool and seed buildings didn't have to know about it.
 - `THREE.ExtrudeGeometry` extrudes along +Z with the shape in the XY plane. Cleanest fix: feed the shape `(x, -z)` and `rotateX(-π/2)` so the extrude axis becomes +Y from baseY.
 - Trees render fine as `InstancedMesh` even at 1000+ — the Overpass tree node coverage in dense areas is surprisingly good (more than expected for Istanbul), validating the choice not to procedurally generate forest fillers.
+- MapLibre's TS types don't expose `["pitch"]` in `interpolate` expressions even though the runtime supports it. Driving the property via a `pitch` listener + `setPaintProperty` is cleaner and survives type changes.
+- Wrapping a div over the map canvas to handle drawing collided with MapLibre's own gestures (right-button rotate fired underneath; left-button pan was swallowed). The fix was disabling MapLibre's drag handlers entirely and replacing them with a single-dispatch handler that routes by `e.button` and current mode.
+- `fill-extrusion` sitting on top of a `fill` layer of the same color reads as identical-flat in plan view, so we can keep the 2D outline aesthetic *and* offer 3D volumes without a style toggle.
 
-**Next:** smoke-test against the same TopoExport reference site, push, open PR. Then back to the Phase 2 candidate list (export pipeline is the obvious follow-up).
+**Next:** browser-test the picker on a few real sites; if approved, merge #21. After that, the next Phase 2 candidate (export pipeline) is the obvious follow-up.
 
 ---
 
