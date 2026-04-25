@@ -189,6 +189,16 @@ export function TopoModel({
       if (roadsGroupRef.current) disposeSceneObject(roadsGroupRef.current);
       if (landscapeGroupRef.current) disposeSceneObject(landscapeGroupRef.current);
       if (basePlatformRef.current) disposeSceneObject(basePlatformRef.current);
+      // Restore fog + camera far plane so a hot-reload / next mount starts
+      // from the procedural-mode defaults (mirrors resetTerrainBounds).
+      if (sceneRef.current?.fog instanceof THREE.Fog) {
+        sceneRef.current.fog.near = 150;
+        sceneRef.current.fog.far = 300;
+      }
+      if (cameraRef.current) {
+        cameraRef.current.far = 500;
+        cameraRef.current.updateProjectionMatrix();
+      }
       resetTerrainBounds();
       renderer.dispose();
       if (mount.contains(renderer.domElement)) mount.removeChild(renderer.domElement);
@@ -293,8 +303,8 @@ export function TopoModel({
     landscapeGroupRef.current = newLandscape;
 
     // 8. Recenter the camera at the new world centre, scale zoom limits
+    const longest = Math.max(worldWidth, worldHeight);
     if (controlsRef.current) {
-      const longest = Math.max(worldWidth, worldHeight);
       // Distance ~longest dim gives a comfortable framing for any bbox.
       const dist = Math.max(40, longest);
       controlsRef.current.setDistLimits(20, Math.max(180, longest * 4));
@@ -303,6 +313,20 @@ export function TopoModel({
         new THREE.Vector3(worldWidth / 2, 0, worldHeight / 2),
         dist,
       );
+    }
+
+    // 9. Scale fog + camera far plane to the new world. The original 150/300
+    //    fog and 500 m far plane were tuned for the procedural 100 m world;
+    //    on metric imports the camera is allowed out to longest*4, easily
+    //    putting the model in the fog ramp. longest*5 keeps fog as a horizon
+    //    fade; longest*8 keeps the far plane beyond setDistLimits + diagonal.
+    if (scene.fog instanceof THREE.Fog) {
+      scene.fog.near = Math.max(150, longest * 1.5);
+      scene.fog.far = Math.max(300, longest * 5);
+    }
+    if (cameraRef.current) {
+      cameraRef.current.far = Math.max(500, longest * 8);
+      cameraRef.current.updateProjectionMatrix();
     }
 
     return () => {
