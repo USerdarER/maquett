@@ -506,7 +506,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
                 <button
                   key={i}
                   onClick={() => flyToResult(r)}
-                  className="w-full text-left px-3 py-2 font-mono text-[10px] text-accent hover:bg-warm-soft border-b border-stroke last:border-0 cursor-pointer"
+                  className="w-full text-left px-3 py-2 font-mono text-[10px] text-accent hover:bg-warm/10 border-b border-stroke last:border-0 cursor-pointer"
                 >
                   {r.display_name}
                 </button>
@@ -563,7 +563,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
             disabled={!bbox}
             className={`flex-1 py-2 rounded-md font-mono text-[11px] transition-colors ${
               bbox
-                ? "bg-warm-soft border border-warm text-hi cursor-pointer hover:bg-warm/20"
+                ? "bg-warm/10 border border-warm text-hi cursor-pointer hover:bg-warm/20"
                 : "border border-stroke text-stroke cursor-not-allowed opacity-50"
             }`}
           >
@@ -591,7 +591,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
             title={mode === "draw" ? "Cancel draw" : "Draw site boundary"}
             className={`w-10 h-10 rounded-md font-mono text-base flex items-center justify-center transition-colors cursor-pointer ${
               mode === "draw"
-                ? "bg-warm-soft border border-warm text-hi"
+                ? "bg-warm/10 border border-warm text-hi"
                 : "bg-panel border border-stroke text-dim hover:text-hi hover:border-accent"
             }`}
           >
