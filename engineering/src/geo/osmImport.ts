@@ -1,4 +1,4 @@
-import type { Building } from "../scene/buildings";
+import type { Building, RoofShape } from "../scene/buildings";
 import { polygonToBuilding, lonLatToWorld } from "./coordinateConvert";
 import type { BBox, LandscapeArea, Projection, RoadPath, TreePoint } from "./types";
 
@@ -21,7 +21,19 @@ type OsmWay = {
   tags?: Record<string, string>;
 };
 
-type OsmElement = OsmNode | OsmWay;
+type OsmRelationMember =
+  | { type: "node"; ref: number; role: string }
+  | { type: "way"; ref: number; role: string }
+  | { type: "relation"; ref: number; role: string };
+
+type OsmRelation = {
+  type: "relation";
+  id: number;
+  members: OsmRelationMember[];
+  tags?: Record<string, string>;
+};
+
+type OsmElement = OsmNode | OsmWay | OsmRelation;
 
 type OsmResponse = {
   elements: OsmElement[];
@@ -60,16 +72,27 @@ function buildOverpassQuery(bbox: BBox): string {
   const { south, west, north, east } = bbox;
   // [out:json] ensures JSON response; bbox filter applied globally.
   // Phase E adds landscape (parks/forests/grass), water bodies, and standalone
-  // trees — same call so we keep request count flat.
+  // trees. Multipolygon support (issue #22): relations carry the geometry for
+  // mosques, cathedrals, palaces, large parks etc. The trailing `>;` recurses
+  // into relation members so member ways and their nodes ride back in `out
+  // skel qt;` — no `out geom;` needed.
   return `[out:json][bbox:${south},${west},${north},${east}];
 (
   way["building"];
+  relation["building"];
+  way["building:part"];
+  relation["building:part"];
   way["highway"];
   way["landuse"~"forest|grass|meadow|recreation_ground|village_green|cemetery"];
+  relation["landuse"~"forest|grass|meadow|recreation_ground|village_green|cemetery"];
   way["leisure"~"park|garden|pitch|nature_reserve"];
+  relation["leisure"~"park|garden|pitch|nature_reserve"];
   way["natural"~"wood|scrub|heath|water"];
+  relation["natural"~"wood|scrub|heath|water"];
   way["water"];
+  relation["water"];
   way["waterway"~"riverbank|dock"];
+  relation["waterway"~"riverbank|dock"];
   node["natural"="tree"];
 );
 out body;
@@ -148,40 +171,297 @@ function buildNodeMap(elements: OsmElement[]): Map<number, { lat: number; lon: n
   return map;
 }
 
+function buildWayMap(elements: OsmElement[]): Map<number, OsmWay> {
+  const map = new Map<number, OsmWay>();
+  for (const el of elements) {
+    if (el.type === "way") map.set(el.id, el);
+  }
+  return map;
+}
+
 // ---------------------------------------------------------------------------
-// OSM → Buildings
+// Multipolygon ring assembly
+// ---------------------------------------------------------------------------
+
+/**
+ * Greedy head/tail join of way segments into closed rings of node ids.
+ *
+ * OSM multipolygon relations carry their outer boundary as one or more member
+ * ways. Each member way is a polyline (open or closed); a closed ring is built
+ * by walking ways end-to-end, reversing where needed. Open leftovers (broken
+ * multipolygons) are dropped silently.
+ */
+function assembleRings(segments: number[][]): number[][] {
+  const rings: number[][] = [];
+  const pool: number[][] = segments.map((s) => s.slice());
+
+  while (pool.length > 0) {
+    let current = pool.shift()!;
+    if (current.length < 2) continue;
+
+    let progressed = true;
+    while (progressed && current[0] !== current[current.length - 1]) {
+      progressed = false;
+      for (let i = 0; i < pool.length; i++) {
+        const seg = pool[i];
+        if (seg.length < 2) {
+          pool.splice(i, 1);
+          i--;
+          continue;
+        }
+        const head = current[0];
+        const tail = current[current.length - 1];
+        const segHead = seg[0];
+        const segTail = seg[seg.length - 1];
+        if (tail === segHead) {
+          current = current.concat(seg.slice(1));
+          pool.splice(i, 1);
+          progressed = true;
+          break;
+        }
+        if (tail === segTail) {
+          current = current.concat(seg.slice().reverse().slice(1));
+          pool.splice(i, 1);
+          progressed = true;
+          break;
+        }
+        if (head === segTail) {
+          current = seg.slice().concat(current.slice(1));
+          pool.splice(i, 1);
+          progressed = true;
+          break;
+        }
+        if (head === segHead) {
+          current = seg.slice().reverse().concat(current.slice(1));
+          pool.splice(i, 1);
+          progressed = true;
+          break;
+        }
+      }
+    }
+    if (current.length >= 4 && current[0] === current[current.length - 1]) {
+      rings.push(current);
+    }
+  }
+
+  return rings;
+}
+
+/**
+ * Resolve a multipolygon relation's outer member ways into one or more closed
+ * rings of [lon, lat] vertices. Members with role !== "outer" are skipped
+ * (inner rings would need Shape.holes plumbing — out of scope for v1).
+ */
+function relationOuterRings(
+  rel: OsmRelation,
+  wayMap: Map<number, OsmWay>,
+  nodeMap: Map<number, { lat: number; lon: number }>,
+): Array<Array<[number, number]>> {
+  const outerSegments: number[][] = [];
+  for (const m of rel.members) {
+    if (m.type !== "way") continue;
+    // Empty role on multipolygons is rare but legal — treat as outer.
+    if (m.role !== "outer" && m.role !== "") continue;
+    const w = wayMap.get(m.ref);
+    if (w) outerSegments.push(w.nodes);
+  }
+  if (outerSegments.length === 0) return [];
+
+  const rings = assembleRings(outerSegments);
+  const out: Array<Array<[number, number]>> = [];
+  for (const ringIds of rings) {
+    const ring: Array<[number, number]> = [];
+    for (const nodeId of ringIds) {
+      const node = nodeMap.get(nodeId);
+      if (node) ring.push([node.lon, node.lat]);
+    }
+    if (ring.length >= 3) out.push(ring);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// OSM → Buildings (and Simple-3D-Buildings parts)
 // ---------------------------------------------------------------------------
 
 const DEFAULT_FLOORS = 3;
+const DEFAULT_PART_HEIGHT = 6; // metres — used only when a part lacks every height tag
+
+const ROOF_SHAPE_MAP: Record<string, RoofShape> = {
+  pyramidal: "pyramidal",
+  conical: "conical",
+  cone: "conical",
+  dome: "dome",
+  onion: "onion",
+};
+
+/**
+ * Tolerant parser for OSM dimension strings: `"54"`, `"54 m"`, `"54m"`,
+ * `"177'4\""` etc. Strips trailing units; treats apostrophes as feet.
+ */
+function parseMetres(v: string | undefined): number | null {
+  if (!v) return null;
+  const trimmed = v.trim();
+  if (trimmed.endsWith("'") || trimmed.includes("'")) {
+    // Feet — uncommon in Europe but cheap to support.
+    const feet = parseFloat(trimmed);
+    return Number.isFinite(feet) && feet > 0 ? feet * 0.3048 : null;
+  }
+  const n = parseFloat(trimmed);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function partHeight(tags: Record<string, string>): number {
+  return (
+    parseMetres(tags["height"]) ??
+    parseMetres(tags["building:height"]) ??
+    (parseMetres(tags["building:levels"]) ? parseMetres(tags["building:levels"])! * 3.2 : null) ??
+    DEFAULT_PART_HEIGHT
+  );
+}
+
+function partMinHeight(tags: Record<string, string>): number {
+  return (
+    parseMetres(tags["min_height"]) ??
+    parseMetres(tags["building:min_height"]) ??
+    0
+  );
+}
+
+function partRoofShape(tags: Record<string, string>): RoofShape | undefined {
+  const raw = tags["roof:shape"]?.toLowerCase();
+  if (!raw) return undefined;
+  return ROOF_SHAPE_MAP[raw];
+}
+
+/**
+ * Standard ray-casting point-in-polygon for world XZ coordinates.
+ * Polygon is open (last vertex != first); we close it implicitly.
+ */
+function pointInRing(px: number, pz: number, ring: Array<[number, number]>): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i];
+    const [xj, zj] = ring[j];
+    const intersects =
+      zi > pz !== zj > pz &&
+      px < ((xj - xi) * (pz - zi)) / (zj - zi || Number.EPSILON) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+type ParentCandidate = { building: Building; bbox: [number, number, number, number] };
 
 /**
  * Convert an Overpass response to Maquett Building objects.
- * Only way elements tagged `building` are processed.
+ *
+ * Three passes:
+ *  1. **Parts** (`building:part=*`): emit an extruded volume per outer ring,
+ *     using `min_height`/`height`/`roof:shape` directly. Parts always carry
+ *     `Building.height`, so the renderer skips per-floor outlines and respects
+ *     the metric extrusion.
+ *  2. **Parents** (`building=*`, no `:part`): collected as candidates with
+ *     their projected bbox. Each parent carries its own outline as a fallback.
+ *  3. **Cover-test**: any parent whose bbox contains a part centroid is
+ *     dropped — the parts are the visual mass and the parent outline would
+ *     z-fight on top of them. Uncovered parents are emitted as before.
+ *
+ * Both passes handle `way` and `type=multipolygon` `relation` elements via
+ * the same `relationOuterRings` machinery added in #22.
  */
 export function osmFeaturesToBuildings(
   resp: OsmResponse,
   proj: Projection,
 ): Building[] {
   const nodeMap = buildNodeMap(resp.elements);
-  const buildings: Building[] = [];
+  const wayMap = buildWayMap(resp.elements);
+
+  const parts: Building[] = [];
+  const parents: ParentCandidate[] = [];
+
+  const handleRing = (
+    ring: Array<[number, number]>,
+    tags: Record<string, string>,
+    isPart: boolean,
+  ): void => {
+    if (isPart) {
+      // OSM Simple-3D-Buildings: `height` is the top of the part above ground,
+      // `min_height` is where it starts. The part's own extrusion is the
+      // difference. Clamp so a malformed `min_height >= height` feature
+      // collapses to ground-level rather than going negative.
+      const topY = partHeight(tags);
+      const baseY = partMinHeight(tags);
+      const extrusionH = Math.max(0.1, topY - baseY);
+      const roofShape = partRoofShape(tags);
+      const roofHeight = parseMetres(tags["roof:height"]) ?? undefined;
+      const b = polygonToBuilding(ring, proj, tags, DEFAULT_FLOORS, {
+        baseY,
+        height: extrusionH,
+        roofShape,
+        roofHeight,
+      });
+      if (b) parts.push(b);
+      return;
+    }
+    const b = polygonToBuilding(ring, proj, tags, DEFAULT_FLOORS);
+    if (!b || !b.footprint) return;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const [x, z] of b.footprint) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    parents.push({ building: b, bbox: [minX, minZ, maxX, maxZ] });
+  };
 
   for (const el of resp.elements) {
-    if (el.type !== "way") continue;
     const tags = el.tags ?? {};
-    if (!tags["building"]) continue;
+    const isPart = !!tags["building:part"];
+    const isBuilding = !!tags["building"];
+    if (!isPart && !isBuilding) continue;
 
-    // Reconstruct polygon ring from node refs
-    const ring: Array<[number, number]> = [];
-    for (const nodeId of el.nodes) {
-      const node = nodeMap.get(nodeId);
-      if (node) ring.push([node.lon, node.lat]);
+    if (el.type === "way") {
+      const ring: Array<[number, number]> = [];
+      for (const nodeId of el.nodes) {
+        const node = nodeMap.get(nodeId);
+        if (node) ring.push([node.lon, node.lat]);
+      }
+      handleRing(ring, tags, isPart);
+      continue;
     }
 
-    const building = polygonToBuilding(ring, proj, tags, DEFAULT_FLOORS);
-    if (building) buildings.push(building);
+    if (el.type === "relation") {
+      if (tags["type"] !== "multipolygon") continue;
+      const rings = relationOuterRings(el, wayMap, nodeMap);
+      for (const ring of rings) {
+        handleRing(ring, tags, isPart);
+      }
+    }
   }
 
-  return buildings;
+  // Cover test: drop parents whose bbox contains any part centroid AND whose
+  // polygon also contains it. Bbox pre-filter keeps this O(P + B) on average.
+  const partsCentroids = parts.map((p) => [p.x, p.z] as const);
+  const uncoveredParents: Building[] = [];
+  for (const parent of parents) {
+    const [minX, minZ, maxX, maxZ] = parent.bbox;
+    let covered = false;
+    for (const [px, pz] of partsCentroids) {
+      if (px < minX || px > maxX || pz < minZ || pz > maxZ) continue;
+      if (parent.building.footprint && pointInRing(px, pz, parent.building.footprint)) {
+        covered = true;
+        break;
+      }
+    }
+    if (!covered) uncoveredParents.push(parent.building);
+  }
+
+  return [...uncoveredParents, ...parts];
 }
 
 // ---------------------------------------------------------------------------
@@ -242,45 +522,80 @@ const WATER_WATERWAY = new Set(["riverbank", "dock"]);
 
 const MIN_LANDSCAPE_AREA = 25; // m² — drop tiny slivers (pixel-noise OSM polys)
 
+function detectLandscapeKind(tags: Record<string, string>): LandscapeArea["kind"] | null {
+  if (tags["landuse"] && PARK_LANDUSE.has(tags["landuse"])) return "park";
+  if (tags["leisure"] && PARK_LEISURE.has(tags["leisure"])) return "park";
+  if (tags["natural"] && PARK_NATURAL.has(tags["natural"])) return "park";
+  if (tags["natural"] && WATER_NATURAL.has(tags["natural"])) return "water";
+  if (tags["water"]) return "water";
+  if (tags["waterway"] && WATER_WATERWAY.has(tags["waterway"])) return "water";
+  return null;
+}
+
+function pushLandscapeRing(
+  out: LandscapeArea[],
+  kind: LandscapeArea["kind"],
+  ringLonLat: Array<[number, number]>,
+  proj: Projection,
+): void {
+  const ring: Array<[number, number]> = ringLonLat.map(([lon, lat]) =>
+    lonLatToWorld(lon, lat, proj),
+  );
+  if (ring.length >= 2) {
+    // Drop closing duplicate so ExtrudeGeometry / ShapeGeometry doesn't see a degenerate edge.
+    const first = ring[0];
+    const last = ring[ring.length - 1];
+    if (first[0] === last[0] && first[1] === last[1]) ring.pop();
+  }
+  if (ring.length < 3) return;
+  if (polygonAreaSqM(ring) < MIN_LANDSCAPE_AREA) return;
+  out.push({ kind, ring });
+}
+
 /**
  * Convert an Overpass response into landscape polygons.
- * Multipolygon relations are not handled — outer ring only.
+ *
+ * Way path: walk node refs into a ring directly.
+ * Relation path: gate on `type=multipolygon`, assemble outer rings via
+ * `relationOuterRings`. One LandscapeArea per outer ring. Inner rings
+ * (water-in-park, park-with-pond) are not subtracted — landscape renders as
+ * flat slabs, so a future park slab simply gets overpainted by a water slab
+ * if both are tagged.
  */
 export function osmFeaturesToLandscape(
   resp: OsmResponse,
   proj: Projection,
 ): LandscapeArea[] {
   const nodeMap = buildNodeMap(resp.elements);
+  const wayMap = buildWayMap(resp.elements);
   const out: LandscapeArea[] = [];
 
   for (const el of resp.elements) {
-    if (el.type !== "way") continue;
-    const tags = el.tags ?? {};
+    if (el.type === "way") {
+      const tags = el.tags ?? {};
+      const kind = detectLandscapeKind(tags);
+      if (!kind) continue;
 
-    let kind: LandscapeArea["kind"] | null = null;
-    if (tags["landuse"] && PARK_LANDUSE.has(tags["landuse"])) kind = "park";
-    else if (tags["leisure"] && PARK_LEISURE.has(tags["leisure"])) kind = "park";
-    else if (tags["natural"] && PARK_NATURAL.has(tags["natural"])) kind = "park";
-    else if (tags["natural"] && WATER_NATURAL.has(tags["natural"])) kind = "water";
-    else if (tags["water"]) kind = "water";
-    else if (tags["waterway"] && WATER_WATERWAY.has(tags["waterway"])) kind = "water";
-    if (!kind) continue;
-
-    const ring: Array<[number, number]> = [];
-    for (const nodeId of el.nodes) {
-      const node = nodeMap.get(nodeId);
-      if (node) ring.push(lonLatToWorld(node.lon, node.lat, proj));
+      const ringLonLat: Array<[number, number]> = [];
+      for (const nodeId of el.nodes) {
+        const node = nodeMap.get(nodeId);
+        if (node) ringLonLat.push([node.lon, node.lat]);
+      }
+      pushLandscapeRing(out, kind, ringLonLat, proj);
+      continue;
     }
-    if (ring.length >= 3) {
-      // Drop closing duplicate so ExtrudeGeometry / ShapeGeometry doesn't see a degenerate edge.
-      const first = ring[0];
-      const last = ring[ring.length - 1];
-      if (first[0] === last[0] && first[1] === last[1]) ring.pop();
-    }
-    if (ring.length < 3) continue;
-    if (polygonAreaSqM(ring) < MIN_LANDSCAPE_AREA) continue;
 
-    out.push({ kind, ring });
+    if (el.type === "relation") {
+      const tags = el.tags ?? {};
+      const kind = detectLandscapeKind(tags);
+      if (!kind) continue;
+      if (tags["type"] !== "multipolygon") continue;
+
+      const rings = relationOuterRings(el, wayMap, nodeMap);
+      for (const ring of rings) {
+        pushLandscapeRing(out, kind, ring, proj);
+      }
+    }
   }
   return out;
 }

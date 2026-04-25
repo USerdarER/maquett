@@ -1,5 +1,16 @@
-import type { Building } from "../scene/buildings";
+import type { Building, RoofShape } from "../scene/buildings";
 import type { BBox, Projection } from "./types";
+
+export type BuildingOptions = {
+  /** Vertical offset above terrain in metres (Simple-3D-Buildings parts). */
+  baseY?: number;
+  /** Explicit metric height. When set, overrides floors derivation. */
+  height?: number;
+  /** Roof cap shape (currently emitted only for parts). */
+  roofShape?: RoofShape;
+  /** Cap height in metres. */
+  roofHeight?: number;
+};
 
 const MIN_FOOTPRINT = 0.5; // world metres; discard degenerate buildings below this
 
@@ -80,6 +91,7 @@ export function polygonToBuilding(
   proj: Projection,
   tags: Record<string, string>,
   defaultFloors: number,
+  options?: BuildingOptions,
 ): Building | null {
   if (ring.length < 3) return null;
 
@@ -120,9 +132,13 @@ export function polygonToBuilding(
 
   if (w < MIN_FOOTPRINT || d < MIN_FOOTPRINT) return null;
 
-  // Height resolution: building:height (metres) → building:levels → default
+  // When the importer hands us an explicit metric height (Simple-3D-Buildings
+  // part), bypass the tag-driven floors derivation entirely.
+  const explicitHeight = options?.height;
   let floors = defaultFloors;
-  if (tags["building:height"]) {
+  if (explicitHeight && explicitHeight > 0) {
+    floors = Math.max(1, Math.round(explicitHeight / FLOOR_HEIGHT));
+  } else if (tags["building:height"]) {
     const metres = parseFloat(tags["building:height"]);
     if (Number.isFinite(metres) && metres > 0) {
       floors = Math.max(1, Math.round(metres / FLOOR_HEIGHT));
@@ -139,7 +155,7 @@ export function polygonToBuilding(
     }
   }
 
-  return {
+  const out: Building = {
     id: crypto.randomUUID(),
     x: cx,
     z: cz,
@@ -148,4 +164,9 @@ export function polygonToBuilding(
     floors,
     footprint: projected,
   };
+  if (options?.baseY && options.baseY > 0) out.baseY = options.baseY;
+  if (explicitHeight && explicitHeight > 0) out.height = explicitHeight;
+  if (options?.roofShape) out.roofShape = options.roofShape;
+  if (options?.roofHeight && options.roofHeight > 0) out.roofHeight = options.roofHeight;
+  return out;
 }

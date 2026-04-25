@@ -127,6 +127,30 @@ None.
 
 **Next:** browser-test the picker on a few real sites; if approved, merge #21. After that, the next Phase 2 candidate (export pipeline) is the obvious follow-up.
 
+### Week 4 (2026-04-25 →)
+**Planned:** browser-test #21, then either ship export or close more accuracy gaps.
+**Built:** picker UX merged (#21). User immediately tested on Sultanahmet (Blue Mosque) and reported the mosque was visible in the picker (both 2D and the new 3D preview) but **completely missing from the imported scene**. Diagnosed as the import pipeline ignoring OSM **multipolygon relations** — every monument tagged as a relation (mosques, cathedrals, palaces, large parks) was silently dropped. Fix: extend the Overpass query with `relation[…]` clauses for buildings + landscape, add an `OsmRelation` type, and add a ring-assembly helper that joins outer member ways into closed rings (issue #22, ADR-014).
+**Learnings:**
+- The picker and the import use **different data sources**: picker = OpenMapTiles (Positron) which has multipolygon geometry pre-flattened; import = raw Overpass which returns the relation but our code was way-only. Visual mismatch was inevitable until parity is established.
+- `>;` (recurse-down) on the primary set is enough — relation members and their nodes ride back inside `out skel qt;` without needing `out geom;`. Response stays compact.
+- Greedy head/tail joining handles 99 % of multipolygons. The ~1 % cases (broken outer rings, tagged inners but no outers, relations of relations) are dropped silently rather than partially rendered — a wrong polygon is worse than no polygon.
+- Single-file change in `osmImport.ts` plus a comment update; no other module needed to know about relations because each multipolygon outer ring still flows through `polygonToBuilding`/`pushLandscapeRing` like a normal way.
+
+**Next:** browser-test on Sultanahmet, Hagia Sophia, Topkapı (the three obvious Istanbul multipolygon monuments) plus a regression check on a non-monument neighbourhood; merge if clean. After that, follow-ups on the issue: `building:part` for finer detail (domes/minarets/façade rooflines) and a smarter default height heuristic for monuments without explicit `building:levels`/`height` tags.
+
+### Week 5 (2026-04-25 →)
+**Planned:** browser-test #22, then close the `building:part` follow-up (issue #24) so monuments stop reading as flat slabs.
+**Built:** issue #24 shipped on the same branch (`feature/multipolygon-imports`) as a bundled monument-grade upgrade — three commits stacked on top of the multipolygon work. (a) `building:part` import + parent-coverage suppression + roof caps (ADR-015). (b) Fix to OSM height interpretation: `building:part`'s `height` is top-above-ground, not a part-local extrusion — Sultanahmet's central dome was rendering ~22 m too tall because we added the raw `height` on top of `min_height` (folded into ADR-015). (c) Scale-aware fog and camera far plane on import (ADR-016) — original constants were tuned for the 100 m procedural world and were fogging the model body once the camera moved out past ~150 m on imported bboxes. PR #23 retargeted to close both #22 and #24 with the merged scope.
+**Learnings:**
+- OSM Simple-3D-Buildings semantics matter: `height` is the absolute top elevation, not the extrusion. The bug only fires on stacked parts (`min_height > 0`), which is why minarets looked correct while the central dome did not. Fixing at the import boundary keeps `Building.height` field semantics ("extrusion height") agnostic of OSM convention — Draw tool and future GIS sources don't care.
+- Parent-coverage suppression via bbox pre-filter + point-in-polygon (~30 lines) is the right replacement for a spatial library here. O(B + P × log B), zero dependencies, gives a clean slab-vs-mass decision.
+- Roof caps don't need their own height tags 90 % of the time — `roof:height` only appears on 14/88 Sultanahmet parts. Sensible fallbacks (`min(2r, totalH × 0.25)` for cones, `min(r, totalH × 0.5)` for hemispheres) read correctly across mosques, cathedrals, and pavilions without per-monument tuning.
+- Suppressing per-floor outlines for parts (`isPart` branch in `buildings.ts`) was non-obvious until the rendered output: a 64 m minaret striped with 20 horizontal lines reads as packing tape, not architecture. Heuristic: parts with explicit metric height never want floor outlines.
+- The fog issue was latent for ages — minimum-viable Sultanahmet (the pre-#24 single courtyard slab) was only 9.6 m tall and never pulled the camera back far enough to expose the fog start. Once the silhouette became orbit-worthy, the bug surfaced inside a single test session. Tuning two constants to scale with bbox `longest` is enough; per-frame fog wasn't needed.
+- Bundling #22 + #24 + the fog fix into one PR was the right call here even though they're three logical changes — the user was iterating on the same monument visually, and splitting would have meant three review cycles for one user-visible improvement.
+
+**Next:** user flagged remaining height accuracy issues on the imported mosque (e.g. some parts still don't match real-world relative heights) — to be tracked in a new issue. After that, candidates: inner-ring (courtyard) hole support, smarter fallback heights for monuments lacking parts, export pipeline (OBJ / STL / DXF).
+
 ---
 
 ## Phase 1 Definition of Done
