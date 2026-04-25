@@ -127,6 +127,17 @@ None.
 
 **Next:** browser-test the picker on a few real sites; if approved, merge #21. After that, the next Phase 2 candidate (export pipeline) is the obvious follow-up.
 
+### Week 4 (2026-04-25 →)
+**Planned:** browser-test #21, then either ship export or close more accuracy gaps.
+**Built:** picker UX merged (#21). User immediately tested on Sultanahmet (Blue Mosque) and reported the mosque was visible in the picker (both 2D and the new 3D preview) but **completely missing from the imported scene**. Diagnosed as the import pipeline ignoring OSM **multipolygon relations** — every monument tagged as a relation (mosques, cathedrals, palaces, large parks) was silently dropped. Fix: extend the Overpass query with `relation[…]` clauses for buildings + landscape, add an `OsmRelation` type, and add a ring-assembly helper that joins outer member ways into closed rings (issue #22, ADR-014).
+**Learnings:**
+- The picker and the import use **different data sources**: picker = OpenMapTiles (Positron) which has multipolygon geometry pre-flattened; import = raw Overpass which returns the relation but our code was way-only. Visual mismatch was inevitable until parity is established.
+- `>;` (recurse-down) on the primary set is enough — relation members and their nodes ride back inside `out skel qt;` without needing `out geom;`. Response stays compact.
+- Greedy head/tail joining handles 99 % of multipolygons. The ~1 % cases (broken outer rings, tagged inners but no outers, relations of relations) are dropped silently rather than partially rendered — a wrong polygon is worse than no polygon.
+- Single-file change in `osmImport.ts` plus a comment update; no other module needed to know about relations because each multipolygon outer ring still flows through `polygonToBuilding`/`pushLandscapeRing` like a normal way.
+
+**Next:** browser-test on Sultanahmet, Hagia Sophia, Topkapı (the three obvious Istanbul multipolygon monuments) plus a regression check on a non-monument neighbourhood; merge if clean. After that, follow-ups on the issue: `building:part` for finer detail (domes/minarets/façade rooflines) and a smarter default height heuristic for monuments without explicit `building:levels`/`height` tags.
+
 ---
 
 ## Phase 1 Definition of Done

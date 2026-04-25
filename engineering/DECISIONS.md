@@ -209,3 +209,22 @@ The procedural mode (default 100 × 100, noise terrain, three handmade road cent
 - *Style toggle UI* between Positron and Liberty. Rejected — the picker is a survey tool, not a basemap browser; one opinionated style is the right answer.
 
 **Status:** Accepted. 2026-04-25. Implementation tracked as GitHub issue #20.
+
+---
+
+## ADR-014 — Import OSM multipolygon relations (buildings + landscape)
+
+**Decision:** Extend the Overpass query and the OSM → scene parsers to handle **multipolygon relations** in addition to ways. For each `type=multipolygon` relation tagged `building` (or landscape: `landuse`/`leisure`/`natural`/`water`/`waterway`), gather its `outer` member ways, assemble them into closed rings via greedy head/tail joining, and emit one `Building` or `LandscapeArea` per outer ring. Inner rings (courtyards, water-in-park) are dropped for v1.
+
+**Why:** Sultanahmet Mosque (Blue Mosque) showed up in the MapPicker (which renders OpenMapTiles vector tiles via Positron) but vanished from the imported Maquett scene. Diagnosis: the Overpass query only emitted `way[…]` clauses, and every parser loop opened with `if (el.type !== "way") continue;`. OSM tags major monuments — mosques, cathedrals, palaces, malls, stadia, large parks — as `type=relation` / `type=multipolygon` with geometry split across member ways. Net effect: every relation-mapped feature was silently dropped during import, while still being visible to the user in the picker. This was the single biggest accuracy gap remaining after ADR-012 — closing it restores monuments and large landscape features without touching downstream geometry, materials, or rendering.
+
+The fix is local: one file (`osmImport.ts`), no schema change. Each outer ring still flows through the existing `polygonToBuilding` / `pushLandscapeRing` paths, so `Building.footprint` semantics, the `MIN_FOOTPRINT` filter, and the `MIN_LANDSCAPE_AREA` filter all continue to apply unchanged.
+
+**Alternatives considered:**
+- **Switch the import to OpenMapTiles vector tiles** (the picker's data source). Tempting because it would automatically inherit multipolygon flattening, but it introduces a hard dependency on a tile schema we don't control, makes property extraction (`building:levels`, `height`) lossier than raw OSM tags, and breaks the existing Overpass-driven pipeline that already handles roads/trees correctly. Rejected — too disruptive for the bug at hand.
+- **`out geom;` instead of `>;` + `out skel qt;`.** Returns coordinates directly on relation members, simpler parser, but inflates the response payload (~3× for dense areas) because every node is duplicated per containing way. The recurse-down approach is fully sufficient: relation members → their child ways → child nodes all ride back inside `out skel qt;`.
+- **Library route — turf-js / osmtogeojson / Overpass-to-GeoJSON.** Solves multipolygon assembly correctly but adds a 100 KB+ dependency for one helper function. Greedy head/tail joining is ~50 lines and handles real-world data; pull in a library only if/when we hit a multipolygon shape it can't.
+- **Inner ring (hole) support.** Would require `Building.footprint` to grow `holes?: Array<Array<[x,z]>>` and `scene/buildings.ts` to feed them into `Shape.holes` for `ExtrudeGeometry`. Worth doing later for courtyards (Sultanahmet has one) but not the user's blocker — the mosque shell is what's missing.
+- **`building:part` handling.** Modern OSM splits complex monuments into a parent `building=*` plus multiple `building:part` shapes that describe domes, minarets, rooflines. Adds visible richness but not required to fix the "missing entirely" symptom. Tracked as a follow-up on #22.
+
+**Status:** Accepted. 2026-04-25. Implementation tracked as GitHub issue #22.
