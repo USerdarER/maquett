@@ -1,3 +1,4 @@
+import clsx from "clsx";
 import { useEditState } from "../editing/useEditState";
 
 type ToolbarProps = {
@@ -80,17 +81,17 @@ type ButtonProps = {
 };
 
 function ToolbarButton({ label, icon, active, disabled, onClick, variant = "default" }: ButtonProps) {
-  const borderClass = active
-    ? "border-warm"
-    : variant === "danger" && !disabled
-      ? "border-warm/35"
-      : "border-stroke";
-  const textClass = disabled ? "text-stroke" : active ? "text-hi" : "text-accent";
   return (
     <button
       onClick={onClick}
       disabled={disabled}
-      className={`flex items-center gap-[6px] px-[10px] py-[6px] rounded-md font-mono text-[11px] tracking-[0.8px] transition-all duration-200 border ${borderClass} ${textClass} ${active ? "bg-warm-soft" : "bg-transparent"} ${disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
+      className={clsx(
+        "flex items-center gap-[6px] px-[10px] py-[6px] rounded-md font-mono text-[11px] tracking-[0.8px] transition-all duration-200 border",
+        active ? "border-warm" : variant === "danger" && !disabled ? "border-warm/35" : "border-stroke",
+        disabled ? "text-stroke" : active ? "text-hi" : "text-accent",
+        active ? "bg-warm/10" : "bg-transparent",
+        disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer",
+      )}
     >
       <span className="text-[13px]">{icon}</span>
       <span>{label}</span>

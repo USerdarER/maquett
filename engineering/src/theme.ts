@@ -16,3 +16,6 @@ export const theme = {
 } as const;
 
 export type Theme = typeof theme;
+
+export const themeHex = (hex: number): string =>
+  "#" + hex.toString(16).padStart(6, "0");

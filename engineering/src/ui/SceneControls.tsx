@@ -1,3 +1,5 @@
+import clsx from "clsx";
+import { theme, themeHex } from "../theme";
 import { Slider } from "./widgets/Slider";
 import { Toggle } from "./widgets/Toggle";
 
@@ -16,10 +18,10 @@ type Props = {
 };
 
 const LEGEND_ITEMS = [
-  { color: "#f5f2ed", label: "Terrain surface" },
-  { color: "#bbb5aa", label: "1m contour interval" },
-  { color: "#e8e4de", label: "Road network" },
-  { color: "#ffffff", label: "Building volumes" },
+  { color: themeHex(theme.terrain), label: "Terrain surface" },
+  { color: themeHex(theme.contour), label: "1m contour interval" },
+  { color: themeHex(theme.road), label: "Road network" },
+  { color: themeHex(theme.building), label: "Building volumes" },
   { color: "var(--color-warm)", label: "Selected building" },
 ];
 
@@ -48,19 +50,19 @@ export function SceneControls({
       </div>
 
       <div className="flex-1 overflow-auto px-4 py-[18px]">
-        <div className={`${SECTION_LABEL} mb-[10px]`}>Visibility</div>
+        <div className={clsx(SECTION_LABEL, "mb-[10px]")}>Visibility</div>
         <div className="flex flex-col gap-[6px] mb-6">
           <Toggle label="Buildings" icon="▣" active={showBuildings} onClick={() => setShowBuildings(!showBuildings)} />
           <Toggle label="Roads" icon="═" active={showRoads} onClick={() => setShowRoads(!showRoads)} />
           <Toggle label="Contour Lines" icon="◎" active={showContours} onClick={() => setShowContours(!showContours)} />
         </div>
 
-        <div className={`${SECTION_LABEL} mb-3`}>Sun Position</div>
+        <div className={clsx(SECTION_LABEL, "mb-3")}>Sun Position</div>
         <Slider label="Azimuth" value={lightAngle} min={0} max={360} onChange={setLightAngle} unit="°" />
         <Slider label="Elevation" value={lightElevation} min={5} max={85} onChange={setLightElevation} unit="°" />
 
         <div className="mt-5 p-[14px] bg-black/15 rounded-md border border-stroke">
-          <div className={`${SECTION_LABEL} mb-[10px]`}>Legend</div>
+          <div className={clsx(SECTION_LABEL, "mb-[10px]")}>Legend</div>
           {LEGEND_ITEMS.map((item) => (
             <div key={item.label} className="flex items-center gap-2 mb-[6px]">
               <span
@@ -73,7 +75,7 @@ export function SceneControls({
         </div>
 
         <div className="mt-4 p-[14px] bg-black/10 rounded-md border border-stroke">
-          <div className={`${SECTION_LABEL} mb-2`}>Controls</div>
+          <div className={clsx(SECTION_LABEL, "mb-2")}>Controls</div>
           <div className="text-[10px] text-dim font-mono leading-[1.8]">
             Left drag → Orbit
             <br />

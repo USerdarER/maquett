@@ -295,3 +295,25 @@ The "tool stays active, next click restarts" pattern matches how architectural C
 - *Reuse `previewLineRef` for the measure overlay.* A single ref would prevent simultaneous Draw + Measure overlays, but they're already mutually exclusive by mode, so the only "saving" would be one fewer ref. The mental separation is worth keeping — the disposal lifecycle is clearer when each tool owns its own group.
 
 **Status:** Accepted. 2026-04-25. Implementation tracked as GitHub issue #25.
+
+---
+
+## ADR-018 — Phase 2 prep cleanup (Tailwind v4 idioms + theme token consolidation)
+
+**Decision:** Bundle five small Phase-2-prep cleanups into one change:
+
+1. Delete `engineering/tailwind.config.ts`. Tailwind v4's `@tailwindcss/vite` Oxide scanner auto-detects sources; the `content` array is a v3 concept v4 silently ignores. Plugins move to `@plugin "..."` directives in CSS.
+2. Remove `--color-warm-soft: rgba(212, 165, 116, 0.1)` from `@theme`. In Tailwind v4, opacity modifiers (`bg-x/N`) wrap the token via `color-mix(..., transparent)`; an `rgba()` token double-applies alpha and produces wrong results under `bg-warm-soft/N`. Replace `bg-warm-soft` with `bg-warm/10` at all four call sites: `ui/widgets/Toggle.tsx`, `ui/Toolbar.tsx`, and three uses in `ui/MapPicker.tsx` (the last file was added by PR #18 after issue #11 was filed and inherited the bug).
+3. Add `--color-surface-raised: #2a2a38` to `@theme` (between `--color-panel` and `--color-stroke`). No call sites yet — reserved for Phase 2 property panels, tool palettes, floating inspectors. Without a dedicated token, ad-hoc `bg-black/10` modifiers will diverge from the token system as Phase 2 lands.
+4. Adopt `clsx` for conditional className composition. The `ToolbarButton` className was already 6 conditional fragments concatenated via template literal interpolation; Phase 2 hover / focus-visible / active states would push it past readable. Refactor `ToolbarButton` (`ui/Toolbar.tsx`) and the four `${SECTION_LABEL} mb-N` template-literal usages in `ui/SceneControls.tsx`.
+5. Drive `LEGEND_ITEMS` colors in `ui/SceneControls.tsx` from `theme.ts` constants instead of hardcoded hex strings. Add `themeHex(hex: number): string` helper to `theme.ts` that converts Three.js hex integers (`0xf5f2ed`) to CSS strings (`"#f5f2ed"`). The 5th legend entry (`var(--color-warm)`) was already correct.
+
+**Why:** Each is small in isolation, but compounds as Phase 2 UI lands. Hover / focus / active states multiply the conditional-class problem; per-building color painting will require the legend to be dynamic; a third panel-surface token avoids ad-hoc `bg-black/10` spelunking. Doing this prep before Phase 2 features arrive is far cheaper than mid-feature.
+
+**Alternatives considered:**
+- *Five separate PRs.* Three of the five issues (#11, #13, #14) all touch `Toolbar.tsx` or `SceneControls.tsx`; splitting would force three back-to-back PRs against the same 30-line region, each rebasing on the last — pure churn for no reviewer benefit. The five issues are conceptually one decision ("clean up the v4 migration debt before Phase 2 starts").
+- *Keep `tailwind.config.ts` as a stub with a comment.* Considered; deletion is cleaner. Anyone landing here later via grep finds the new ADR; a stub file invites the wrong mental model that v4 reads JS configs.
+- *Update ADR-010's prose to reflect the deletion.* Considered; rejected on immutability grounds. ADR-018 explicitly carries the supersession note for ADR-010's `tailwind.config.ts` reference and `--color-warm-soft` mention.
+- *Inline `themeHex` at each LEGEND_ITEMS site* instead of exporting a helper. Considered; helper wins on intent — six characters at the call site (`themeHex(theme.x)`) is more readable than `"#" + theme.x.toString(16).padStart(6, "0")` repeated four times, and a future scene-color export will likely want the same conversion.
+
+**Status:** Accepted. 2026-04-25. Closes GitHub issues #10, #11, #12, #13, #14. Supersedes ADR-010's `tailwind.config.ts` reference and `--color-warm-soft` token.

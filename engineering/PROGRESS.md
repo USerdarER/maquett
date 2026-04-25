@@ -163,6 +163,16 @@ None.
 
 **Next:** user flagged the measure tool needs fine-tuning, to be addressed in a follow-up issue. After that, candidates: floating midpoint label (per-frame DOM projection at line midpoint), multi-segment chain measurement (CAD polyline-style), snap-to-corner, plan-distance toggle, persistence into export pipeline.
 
+### Week 7 (2026-04-25 →)
+**Built:** **Phase 2 prep cleanup** (ADR-018) on `chore/phase-2-prep`. Bundle of five small Tailwind v4 follow-ups closed in one PR: deleted the v3-shaped `tailwind.config.ts`; removed the `--color-warm-soft` rgba token (would double-apply alpha under `bg-warm-soft/N`) and replaced its two call sites with `bg-warm/10`; added `--color-surface-raised: #2a2a38` token to `@theme` for upcoming Phase 2 raised panels; adopted `clsx` (devDep) and refactored `ToolbarButton`'s six-fragment template-literal className plus four `${SECTION_LABEL}` interpolations in `SceneControls`; added `themeHex(hex: number): string` helper to `theme.ts` and drove `LEGEND_ITEMS` swatch colors from `theme` constants instead of hardcoded hex strings.
+**Learnings:**
+- All five issues were small in isolation (10–30 lines each) but compounded around two files — `Toolbar.tsx` and `SceneControls.tsx` — making a single bundled PR strictly better than five sequential ones. Worth remembering as a triage pattern: when N small issues touch K << N files, bundle.
+- The `--color-warm-soft` rgba-token bug is a class of v4 migration debt that's easy to ship and only bites later. Any token meant to be used with opacity modifiers must store the *opaque* base color and let the modifier apply alpha — that's what `color-mix` expects.
+- `clsx` produces noticeably more readable conditional class composition once a button has more than two ternaries. Kept the pattern simple (one positional arg per concern) so Phase 2 hover/focus states drop in additively.
+- Driving the legend from `theme.ts` removes a class of "silent palette drift" bugs — change a scene color, the legend updates automatically. Phase 2 per-building color painting will need this anyway.
+
+**Next:** Phase 2 first feature — likely property panel for selected building (uses the new `--color-surface-raised`) or per-building color painting (uses the now-dynamic legend).
+
 ---
 
 ## Phase 1 Definition of Done

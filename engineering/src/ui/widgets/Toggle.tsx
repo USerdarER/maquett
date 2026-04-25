@@ -11,7 +11,7 @@ export function Toggle({ label, icon, active, onClick }: Props) {
       onClick={onClick}
       className={`flex items-center gap-2 w-full px-3 py-[10px] rounded-md cursor-pointer transition-all duration-[250ms] font-mono text-[11px] tracking-[0.5px] border ${
         active
-          ? "bg-warm-soft border-warm text-hi"
+          ? "bg-warm/10 border-warm text-hi"
           : "bg-transparent border-stroke text-dim"
       }`}
     >
