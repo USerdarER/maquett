@@ -151,6 +151,18 @@ None.
 
 **Next:** user flagged remaining height accuracy issues on the imported mosque (e.g. some parts still don't match real-world relative heights) — to be tracked in a new issue. After that, candidates: inner-ring (courtyard) hole support, smarter fallback heights for monuments lacking parts, export pipeline (OBJ / STL / DXF).
 
+### Week 6 (2026-04-25 →)
+**Planned:** add a measurement readout to the editor — first concrete editing-tool addition since Draw shipped in Phase 1.
+**Built:** **Measure tool** (issue #25, ADR-017) on `feature/measure-tool` (off `main`, independent of #23). Click two points on terrain or any building, see the distance as `4,23 m` in a top-centre hint. Tool stays active so consecutive measurements need no toolbar return — next click on terrain restarts a fresh pair. Esc exits, mode swaps with Draw / Select clear stale geometry. Distance is 3D Euclidean (slant) using the full XYZ from the raycast hit; reads identically to plan distance for nearly-horizontal pairs and is more truthful on hilly imports / roof picks. Implementation: ~134 net lines across 7 files — new `measureMode.ts` (picker + line/marker geometry + formatter), new `MeasureHint.tsx`, plus state / click-routing / keybindings / toolbar / wiring extensions. Also moved the toolbar from `top-4 left-4` to bottom-centre so it stops overlapping the top-centre hint area (DrawHint and MeasureHint).
+**Learnings:**
+- The state-driven overlay sync (effect mirrors `state.measurePoints` → scene, mousemove overlays live cursor preview when one point is placed) is the right separation. Click-handler mutation of overlay state would have left a window between click 1 and the first mousemove with no visible start marker.
+- Picking off `[terrainMesh, buildingsGroup]` (recursive) instead of terrain-only is what makes the tool useful for architecture — rooftop spans, corner-to-corner, ground-to-roof are the highest-value measurements and a terrain-only picker would block all three. Keeping `pickGroundPoint` (Draw's helper) untouched preserves Draw's footprint-on-ground semantics.
+- ESLint's `react-hooks/immutability` rule flags `refs.foo.current = X` at synchronous-effect-body top level (but not inside event-handler callbacks). Aliasing the ref to a local variable is the trivial workaround. Worth knowing for future refs added to the interaction hook.
+- Toolbar position is more than cosmetic: a top-left toolbar collides with any centred top hint. Bottom-centre is the architectural-tool muscle-memory anyway (Sketch, AutoCAD, Figma) — turned into a small UI improvement beyond the measure feature.
+- The plan called for a `liveMeasureDistance` slot owned by `TopoModel.tsx` (not the reducer) to avoid global state churn per mousemove. That played out exactly as predicted — the reducer fires only on commits, mousemove drives the local hint state directly. Pattern worth reusing for any future cursor-driven tools.
+
+**Next:** user flagged the measure tool needs fine-tuning, to be addressed in a follow-up issue. After that, candidates: floating midpoint label (per-frame DOM projection at line midpoint), multi-segment chain measurement (CAD polyline-style), snap-to-corner, plan-distance toggle, persistence into export pipeline.
+
 ---
 
 ## Phase 1 Definition of Done

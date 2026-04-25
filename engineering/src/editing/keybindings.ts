@@ -13,6 +13,7 @@ export function useKeybindings(state: EditState, dispatch: Dispatch<EditAction>)
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (state.mode === "draw") dispatch({ type: "cancelDraw" });
+        if (state.mode === "measure") dispatch({ type: "cancelMeasure" });
         if (state.selectedId !== null) dispatch({ type: "deselect" });
         return;
       }

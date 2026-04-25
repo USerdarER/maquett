@@ -19,8 +19,10 @@ import { useEditState } from "../editing/useEditState";
 import { makeGetHeightFromGrid } from "../geo/elevationImport";
 import { applySelectionHighlight } from "../editing/selection";
 import { clearPreview } from "../editing/drawMode";
+import { clearMeasureGroup } from "../editing/measureMode";
 import { useSceneInteraction, type SceneInteractionRefs } from "../editing/useSceneInteraction";
 import { DrawHint } from "../ui/DrawHint";
+import { MeasureHint } from "../ui/MeasureHint";
 
 // ---------------------------------------------------------------------------
 // Dispose helper — safely disposes geometries + deduplicated materials
@@ -68,12 +70,14 @@ export function TopoModel({
   const terrainMeshRef = useRef<THREE.Mesh | null>(null);
   const basePlatformRef = useRef<THREE.Mesh | null>(null);
   const previewLineRef = useRef<THREE.Line | null>(null);
+  const measureGroupRef = useRef<THREE.Group | null>(null);
   const controlsRef = useRef<CameraControlsHandle | null>(null);
   const frameRef = useRef<number | null>(null);
 
   const { state, dispatch } = useEditState();
 
   const [ready, setReady] = useState(false);
+  const [liveMeasureDistance, setLiveMeasureDistance] = useState<number | null>(null);
 
   const interactionRefs = useMemo<SceneInteractionRefs>(
     () => ({
@@ -83,10 +87,11 @@ export function TopoModel({
       buildingsGroup: buildingsGroupRef,
       terrainMesh: terrainMeshRef,
       previewLine: previewLineRef,
+      measureGroup: measureGroupRef,
     }),
     [],
   );
-  useSceneInteraction(interactionRefs, ready, state, dispatch);
+  useSceneInteraction(interactionRefs, ready, state, dispatch, setLiveMeasureDistance);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -172,6 +177,7 @@ export function TopoModel({
       controls.dispose();
       window.removeEventListener("resize", onResize);
       clearPreview(scene, previewLineRef);
+      clearMeasureGroup(scene, measureGroupRef);
       if (buildingsGroupRef.current) {
         rebuildBuildingsGroup(buildingsGroupRef.current, []);
       }
@@ -345,7 +351,8 @@ export function TopoModel({
 
   useEffect(() => {
     if (!controlsRef.current) return;
-    controlsRef.current.setCursor(state.mode === "draw" ? "crosshair" : "grab");
+    const cursor = state.mode === "draw" || state.mode === "measure" ? "crosshair" : "grab";
+    controlsRef.current.setCursor(cursor);
   }, [state.mode]);
 
   useEffect(() => {
@@ -378,6 +385,14 @@ export function TopoModel({
       </div>
 
       {state.mode === "draw" && <DrawHint pointsPlaced={state.drawPoints.length} />}
+
+      {state.mode === "measure" && (
+        <MeasureHint
+          pointsPlaced={state.measurePoints.length as 0 | 1 | 2}
+          liveDistance={liveMeasureDistance}
+          committedDistance={state.measureDistance}
+        />
+      )}
 
       {state.buildings.length === 0 && state.mode === "idle" && (
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-dim font-mono text-xs tracking-[2px] pointer-events-none text-center">
