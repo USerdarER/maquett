@@ -9,20 +9,26 @@ export function Toolbar({ onImport, isImporting }: ToolbarProps) {
   const { state, dispatch } = useEditState();
   const selectActive = state.mode === "idle";
   const drawActive = state.mode === "draw";
+  const measureActive = state.mode === "measure";
   const deleteEnabled = state.selectedId !== null;
   const selected = state.buildings.find((b) => b.id === state.selectedId) ?? null;
 
   const onSelect = () => {
     if (state.mode === "draw") dispatch({ type: "cancelDraw" });
+    else if (state.mode === "measure") dispatch({ type: "cancelMeasure" });
   };
   const onDraw = () => {
     if (state.mode === "draw") dispatch({ type: "cancelDraw" });
     else dispatch({ type: "enterDrawMode" });
   };
+  const onMeasure = () => {
+    if (state.mode === "measure") dispatch({ type: "cancelMeasure" });
+    else dispatch({ type: "enterMeasureMode" });
+  };
   const onDelete = () => dispatch({ type: "deleteSelected" });
 
   return (
-    <div className="absolute top-4 left-4 flex gap-2 items-center bg-panel/85 backdrop-blur-[8px] px-[10px] py-2 rounded-lg border border-stroke">
+    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-2 items-center bg-panel/85 backdrop-blur-[8px] px-[10px] py-2 rounded-lg border border-stroke">
       <ToolbarButton
         label={isImporting ? "Importing…" : "Import"}
         icon="⊕"
@@ -45,6 +51,7 @@ export function Toolbar({ onImport, isImporting }: ToolbarProps) {
           />
         </label>
       )}
+      <ToolbarButton label="Measure" icon="↔" active={measureActive} onClick={onMeasure} />
       <Divider />
       <ToolbarButton
         label="Delete"

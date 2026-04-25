@@ -3,7 +3,8 @@ import { seedBuildings, type Building } from "../scene/buildings";
 import type { ImportedScene } from "../geo/types";
 
 export type Vec2 = [number, number];
-export type EditMode = "idle" | "draw";
+export type Vec3 = [number, number, number];
+export type EditMode = "idle" | "draw" | "measure";
 
 export type EditState = {
   mode: EditMode;
@@ -11,6 +12,8 @@ export type EditState = {
   buildings: Building[];
   drawPoints: Vec2[];
   floorCount: number;
+  measurePoints: Vec3[];
+  measureDistance: number | null;
   importedScene: ImportedScene | null;
   isImporting: boolean;
 };
@@ -23,6 +26,9 @@ export type EditAction =
   | { type: "cancelDraw" }
   | { type: "addDrawPoint"; point: Vec2 }
   | { type: "setFloorCount"; n: number }
+  | { type: "enterMeasureMode" }
+  | { type: "cancelMeasure" }
+  | { type: "addMeasurePoint"; point: Vec3 }
   | { type: "startImport" }
   | { type: "cancelImport" }
   | { type: "importScene"; scene: ImportedScene };
@@ -38,6 +44,44 @@ function reducer(state: EditState, action: EditAction): EditState {
       if (state.mode !== "idle") return state;
       return { ...state, selectedId: action.id };
     }
+    case "enterMeasureMode": {
+      if (state.mode === "measure") return state;
+      return {
+        ...state,
+        mode: "measure",
+        selectedId: null,
+        drawPoints: [],
+        measurePoints: [],
+        measureDistance: null,
+      };
+    }
+    case "cancelMeasure": {
+      if (state.mode !== "measure") return state;
+      return {
+        ...state,
+        mode: "idle",
+        measurePoints: [],
+        measureDistance: null,
+      };
+    }
+    case "addMeasurePoint": {
+      if (state.mode !== "measure") return state;
+      const prev = state.measurePoints;
+      // After a 2-point measurement is committed, the next click restarts.
+      if (prev.length >= 2) {
+        return { ...state, measurePoints: [action.point], measureDistance: null };
+      }
+      const next: Vec3[] = [...prev, action.point];
+      if (next.length < 2) {
+        return { ...state, measurePoints: next, measureDistance: null };
+      }
+      const [a, b] = next;
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const dz = b[2] - a[2];
+      const distance = Math.hypot(dx, dy, dz);
+      return { ...state, measurePoints: next, measureDistance: distance };
+    }
     case "deselect": {
       if (state.selectedId === null) return state;
       return { ...state, selectedId: null };
@@ -51,7 +95,14 @@ function reducer(state: EditState, action: EditAction): EditState {
       };
     }
     case "enterDrawMode": {
-      return { ...state, mode: "draw", selectedId: null, drawPoints: [] };
+      return {
+        ...state,
+        mode: "draw",
+        selectedId: null,
+        drawPoints: [],
+        measurePoints: [],
+        measureDistance: null,
+      };
     }
     case "cancelDraw": {
       if (state.mode !== "draw") return state;
@@ -95,6 +146,8 @@ function reducer(state: EditState, action: EditAction): EditState {
         buildings: action.scene.buildings,
         selectedId: null,
         drawPoints: [],
+        measurePoints: [],
+        measureDistance: null,
         mode: "idle",
         isImporting: false,
       };
@@ -110,6 +163,8 @@ const initialState: EditState = {
   buildings: seedBuildings(),
   drawPoints: [],
   floorCount: 3,
+  measurePoints: [],
+  measureDistance: null,
   importedScene: null,
   isImporting: false,
 };

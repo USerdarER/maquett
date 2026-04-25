@@ -209,3 +209,30 @@ The procedural mode (default 100 × 100, noise terrain, three handmade road cent
 - *Style toggle UI* between Positron and Liberty. Rejected — the picker is a survey tool, not a basemap browser; one opinionated style is the right answer.
 
 **Status:** Accepted. 2026-04-25. Implementation tracked as GitHub issue #20.
+
+---
+
+## ADR-015 — Measure tool: 3D slant distance, click-twice, top-centre readout
+
+**Decision:** Add a Measure tool to the toolbar that mirrors the click-twice rhythm of Draw. Click a starting point on terrain or a building, click an ending point, see the distance displayed as `4,23 m` (comma decimal, two decimals = cm precision). The tool stays active after each commit so consecutive measurements need no toolbar return; the next click on terrain restarts a fresh pair. Esc exits.
+
+The distance is **3D Euclidean (slant)**, computed from the full `[x, y, z]` of each raycast hit — not 2D plan-XZ. Both points are picked off real surfaces (`raycaster.intersectObjects([terrainMesh, buildingsGroup], true)`), so Y comes free from the hit. Slant is the truthful answer to "what did the user click", and it reads identically to plan distance for nearly-horizontal pairs (most pairs at city-block scale). On hilly terrain or building-roof picks the difference becomes meaningful and slant is the right answer.
+
+The tool slots cleanly into the existing tool architecture from ADR-009: a third value in the `EditMode` union, three new actions (`enterMeasureMode` / `cancelMeasure` / `addMeasurePoint`) on the reducer, a third branch in `useSceneInteraction.ts`, and a new top-centre `MeasureHint` overlay mirroring `DrawHint`. The line + endpoint markers live in a dedicated `THREE.Group` referenced by `measureGroupRef` (separate from `previewLineRef` so Draw and Measure can never collide). Overlay rendering is **state-driven**: the effect mirrors `state.measurePoints` to the scene so a click-without-mouse-move still produces an overlay, with mousemove overlaying live cursor preview while one point is placed.
+
+Also moved the toolbar from `top-4 left-4` to `bottom-4 left-1/2 -translate-x-1/2` so it doesn't visually overlap the top-centre `MeasureHint` (and `DrawHint`). Top of viewport is now reserved for transient context (mode hints, compass), bottom centre for persistent controls — matches the muscle memory of architectural tools (Sketch, AutoCAD, Figma) where the primary toolbar lives along the bottom.
+
+**Why:** Architecture students using Maquett need a spatial readout — between buildings, across courtyards, ground-to-rooftop. World units are already metric (1 unit = 1 m, ADR-012), so the distance math is trivial; the work is the click-routing, overlay lifecycle, and a hint vocabulary that follows the existing pattern. Picking off both terrain and buildings was a deliberate widening past `pickGroundPoint`'s terrain-only scope: the most useful measurements (rooftop spans, corner-to-corner, ground-to-roof) are the ones a terrain-only picker would block.
+
+The "tool stays active, next click restarts" pattern matches how architectural CAD measure tools (AutoCAD, Rhino, Sketch) work — Draw exits to idle after one rectangle because you usually want to pick a different tool; Measure is a repeat-friendly survey activity, exiting after every commit would compound clicks for no benefit.
+
+**Alternatives considered:**
+- *2D plan-XZ distance only.* Simpler in one sense (no Y) but ignores the very signal the user clicked when picking a roof or hilly terrain point. Rejected as the default; a plan-distance toggle is a one-line follow-up if anyone asks.
+- *Floating midpoint label in the scene* instead of a top-centre hint. Reads better visually, but requires per-frame projection from world to screen, plus a DOM positional update. Logged as the obvious follow-up; out of scope for the MVP.
+- *Multi-segment / polyline chain measurement* (CAD-style). Worth doing later; click-twice covers the 95 % case for now.
+- *Snap to building corners / edges.* Would meaningfully improve precision for architectural use; needs an edge index on the building geometry. Deferred.
+- *Imperial unit toggle.* Comma-decimal-metres only for v1; add when a user asks.
+- *Reuse `pickGroundPoint` (terrain-only).* Would block the most useful measurements (rooftop, corner) — a strict regression vs. user expectations.
+- *Reuse `previewLineRef` for the measure overlay.* A single ref would prevent simultaneous Draw + Measure overlays, but they're already mutually exclusive by mode, so the only "saving" would be one fewer ref. The mental separation is worth keeping — the disposal lifecycle is clearer when each tool owns its own group.
+
+**Status:** Accepted. 2026-04-25. Implementation tracked as GitHub issue #25.
