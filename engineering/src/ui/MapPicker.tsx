@@ -23,9 +23,25 @@ type NominatimResult = {
   boundingbox: [string, string, string, string];
 };
 
-const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+// Positron — open-source CARTO-derived monochrome style. Matches TopoExport's
+// architectural look (desaturated land, single-family roads, near-zero POI
+// noise). Same OpenMapTiles schema as the Liberty style we used previously.
+const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 const BBOX_WARNING_METRES = 500;
+
+// Picker palette — kept in lockstep with `theme.ts` so the basemap previews the
+// 3D-scene aesthetic. Hex literals (not the Tailwind tokens) because they
+// flow into MapLibre paint expressions, not CSS.
+const BUILDING_FILL = "#f5f2ed";    // theme.terrain
+const BUILDING_OUTLINE = "#a09a90"; // theme.contour darkened for clear hairlines
+const BBOX_FILL = "#d4a574";        // theme.warm
+const BBOX_OUTLINE = "#1a1a1a";
+
+// Symbol-layer ids whose source-layer is `poi` or whose id starts with one of
+// these prefixes — Positron is already minimal, but the few remaining icons
+// (camera, hospital, etc.) read as visual noise in a survey context.
+const POI_LAYER_PREFIXES = ["poi", "aerodrome_label", "transit"];
 
 export function MapPicker({ onConfirm, onCancel }: Props) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
@@ -38,9 +54,24 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
   const [isSearching, setIsSearching] = useState(false);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Drawing state
-  const isDrawingRef = useRef(false);
-  const drawStartRef = useRef<{ x: number; y: number } | null>(null);
+  // "view" = left-drag rotates, right-drag pans.
+  // "draw" = left-drag draws bbox, right-drag still pans.
+  const [mode, setMode] = useState<"view" | "draw">("view");
+  const modeRef = useRef(mode);
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+
+  // Active gesture (set on mousedown, cleared on mouseup). mousemove can't
+  // reliably read e.button across browsers, so we capture the dispatch here.
+  type Gesture = {
+    kind: "pan" | "rotate" | "draw";
+    lastX: number;
+    lastY: number;
+    startX: number;
+    startY: number;
+  };
+  const gestureRef = useRef<Gesture | null>(null);
 
   // Bbox dimensions in metres for the readout
   const dims = bbox ? bboxMetres(bbox) : null;
@@ -77,9 +108,105 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
 
       mapRef.current = map;
 
+      // Take ownership of all mouse buttons. We re-implement pan + rotate on
+      // the wrapper div so we can route left/right buttons by mode.
+      map.dragPan.disable();
+      map.dragRotate.disable();
+      map.touchZoomRotate.disableRotation();
+
       map.on("load", () => {
         if (cancelled) return;
-        // Add an empty GeoJSON source + fill layer for the drawn rectangle
+
+        // 1. Strip residual POI / transit / aerodrome symbol layers so the
+        //    canvas reads as a survey, not a wayfinder.
+        const style = map.getStyle();
+        if (style && Array.isArray(style.layers)) {
+          for (const layer of style.layers) {
+            const id: string = layer.id;
+            const sourceLayer: string | undefined = (layer as { "source-layer"?: string })["source-layer"];
+            const looksLikePoi =
+              POI_LAYER_PREFIXES.some((p) => id.startsWith(p)) ||
+              sourceLayer === "poi";
+            if (looksLikePoi) {
+              try {
+                map.setLayoutProperty(id, "visibility", "none");
+              } catch {
+                // Ignore — Positron sometimes ships layers without layout props.
+              }
+            }
+          }
+        }
+
+        // 2. Lift building contrast so footprint shapes are clearly readable
+        //    while the user is composing a bbox. Match the 3D-scene palette
+        //    so the picker visually previews the export aesthetic.
+        try {
+          map.setPaintProperty("building", "fill-color", BUILDING_FILL);
+          map.setPaintProperty("building", "fill-outline-color", BUILDING_OUTLINE);
+          map.setPaintProperty("building", "fill-opacity", 1);
+        } catch {
+          // Layer id may differ across Positron versions — skip silently.
+        }
+
+        // 2b. Add a fill-extrusion layer on top of the 2D building layer.
+        //     In plan view (pitch=0) it overlays the flat footprints with no
+        //     visible difference; once the user rotates and pitches, OSM
+        //     building heights rise as warm off-white volumes — same palette
+        //     as the 3D scene so the picker previews the export aesthetic.
+        try {
+          const buildingLayer = (style?.layers ?? []).find(
+            (l) => l.id === "building",
+          ) as
+            | { source?: string; "source-layer"?: string }
+            | undefined;
+          const source = buildingLayer?.source ?? "openmaptiles";
+          const sourceLayer = buildingLayer?.["source-layer"] ?? "building";
+          map.addLayer({
+            id: "building-3d",
+            type: "fill-extrusion",
+            source,
+            "source-layer": sourceLayer,
+            minzoom: 13,
+            paint: {
+              "fill-extrusion-color": BUILDING_FILL,
+              // OpenMapTiles encodes height on the `render_height` / `height`
+              // attrs; fall back to 6 m for buildings without tags.
+              "fill-extrusion-height": [
+                "coalesce",
+                ["get", "render_height"],
+                ["get", "height"],
+                6,
+              ],
+              "fill-extrusion-base": [
+                "coalesce",
+                ["get", "render_min_height"],
+                0,
+              ],
+              // Driven dynamically by the `pitch` listener below — start
+              // invisible so plan view is identical to the pre-3D look.
+              "fill-extrusion-opacity": 0,
+            },
+          });
+
+          // Pitch-driven fade: 0 at plan view, 0.85 by ~15° tilt.
+          const updateExtrusionOpacity = () => {
+            const pitch = map.getPitch();
+            const t = Math.max(0, Math.min(1, pitch / 15));
+            try {
+              map.setPaintProperty("building-3d", "fill-extrusion-opacity", t * 0.85);
+            } catch {
+              // Layer was removed (e.g. map disposed mid-event)
+            }
+          };
+          map.on("pitch", updateExtrusionOpacity);
+          map.on("pitchend", updateExtrusionOpacity);
+        } catch {
+          // Source/layer name may differ on future Positron revisions.
+        }
+
+        // 3. Add the bbox draw rectangle. Warm fill + dark hairline so it
+        //    reads on the lighter Positron canvas (the previous
+        //    white-on-grey @ 15 % opacity disappeared on Positron).
         map.addSource("bbox-rect", {
           type: "geojson",
           data: { type: "FeatureCollection", features: [] },
@@ -88,13 +215,13 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
           id: "bbox-fill",
           type: "fill",
           source: "bbox-rect",
-          paint: { "fill-color": "#ffffff", "fill-opacity": 0.15 },
+          paint: { "fill-color": BBOX_FILL, "fill-opacity": 0.2 },
         });
         map.addLayer({
           id: "bbox-outline",
           type: "line",
           source: "bbox-rect",
-          paint: { "line-color": "#000000", "line-width": 2 },
+          paint: { "line-color": BBOX_OUTLINE, "line-width": 2 },
         });
       });
     }
@@ -152,89 +279,138 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
     });
   }, []);
 
+  // ---------------------------------------------------------------------------
+  // Unified mouse dispatch. Right button always pans. Left button rotates in
+  // view mode, draws in draw mode. Middle button is ignored.
+  // ---------------------------------------------------------------------------
+  type MapApi = {
+    unproject(point: { x: number; y: number }): { lng: number; lat: number };
+    getContainer(): HTMLElement;
+    panBy(offset: [number, number], opts?: { animate: boolean }): void;
+    getBearing(): number;
+    setBearing(b: number): void;
+    getPitch(): number;
+    setPitch(p: number): void;
+    jumpTo(opts: { bearing?: number; pitch?: number }): void;
+    easeTo(opts: { bearing?: number; pitch?: number; duration?: number }): void;
+  };
+
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    const map = mapRef.current as {
-      dragPan: { disable(): void };
-    } | null;
+    const map = mapRef.current as MapApi | null;
     if (!map) return;
-    map.dragPan.disable();
-    isDrawingRef.current = true;
-    drawStartRef.current = { x: e.clientX, y: e.clientY };
+
+    let kind: Gesture["kind"] | null = null;
+    if (e.button === 2) kind = "pan";
+    else if (e.button === 0) kind = modeRef.current === "draw" ? "draw" : "rotate";
+    if (!kind) return;
+
+    e.preventDefault();
+    gestureRef.current = {
+      kind,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      startX: e.clientX,
+      startY: e.clientY,
+    };
   }, []);
 
   const handleMouseMove = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      if (!isDrawingRef.current || !drawStartRef.current) return;
-      const map = mapRef.current as {
-        unproject(point: { x: number; y: number }): { lng: number; lat: number };
-        getContainer(): HTMLElement;
-      } | null;
+      const g = gestureRef.current;
+      if (!g) return;
+      const map = mapRef.current as MapApi | null;
       if (!map) return;
 
-      const container = map.getContainer();
-      const rect = container.getBoundingClientRect();
+      const dx = e.clientX - g.lastX;
+      const dy = e.clientY - g.lastY;
 
-      const startX = drawStartRef.current.x - rect.left;
-      const startY = drawStartRef.current.y - rect.top;
-      const endX = e.clientX - rect.left;
-      const endY = e.clientY - rect.top;
+      if (g.kind === "pan") {
+        // panBy moves the viewport; positive panBy([dx,dy]) = scene moves
+        // left/up. To follow the cursor we negate.
+        map.panBy([-dx, -dy], { animate: false });
+      } else if (g.kind === "rotate") {
+        const bearing = map.getBearing() - dx * 0.4;
+        const pitch = Math.max(0, Math.min(60, map.getPitch() + dy * 0.4));
+        map.jumpTo({ bearing, pitch });
+      } else {
+        // draw — recompute bbox from start→current cursor in container coords
+        const container = map.getContainer();
+        const rect = container.getBoundingClientRect();
+        const startX = g.startX - rect.left;
+        const startY = g.startY - rect.top;
+        const endX = e.clientX - rect.left;
+        const endY = e.clientY - rect.top;
+        const sw = map.unproject({
+          x: Math.min(startX, endX),
+          y: Math.max(startY, endY),
+        });
+        const ne = map.unproject({
+          x: Math.max(startX, endX),
+          y: Math.min(startY, endY),
+        });
+        updateRectLayer({ west: sw.lng, south: sw.lat, east: ne.lng, north: ne.lat });
+      }
 
-      const sw = map.unproject({ x: Math.min(startX, endX), y: Math.max(startY, endY) });
-      const ne = map.unproject({ x: Math.max(startX, endX), y: Math.min(startY, endY) });
-
-      const newBbox: BBox = {
-        west: sw.lng,
-        south: sw.lat,
-        east: ne.lng,
-        north: ne.lat,
-      };
-      updateRectLayer(newBbox);
+      g.lastX = e.clientX;
+      g.lastY = e.clientY;
     },
     [updateRectLayer],
   );
 
   const handleMouseUp = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      if (!isDrawingRef.current || !drawStartRef.current) return;
-      const map = mapRef.current as {
-        unproject(point: { x: number; y: number }): { lng: number; lat: number };
-        getContainer(): HTMLElement;
-        dragPan: { enable(): void };
-      } | null;
-      if (!map) return;
-
-      map.dragPan.enable();
-      isDrawingRef.current = false;
-
-      const container = map.getContainer();
-      const rect = container.getBoundingClientRect();
-
-      const startX = drawStartRef.current.x - rect.left;
-      const startY = drawStartRef.current.y - rect.top;
-      const endX = e.clientX - rect.left;
-      const endY = e.clientY - rect.top;
-
-      const sw = map.unproject({ x: Math.min(startX, endX), y: Math.max(startY, endY) });
-      const ne = map.unproject({ x: Math.max(startX, endX), y: Math.min(startY, endY) });
-
-      // Require a minimum drag size to avoid accidental single-click bbox
-      if (Math.abs(endX - startX) < 10 || Math.abs(endY - startY) < 10) {
-        drawStartRef.current = null;
+      const g = gestureRef.current;
+      if (!g) return;
+      const map = mapRef.current as MapApi | null;
+      if (!map) {
+        gestureRef.current = null;
         return;
       }
 
-      const newBbox: BBox = {
-        west: sw.lng,
-        south: sw.lat,
-        east: ne.lng,
-        north: ne.lat,
-      };
-      setBbox(newBbox);
-      updateRectLayer(newBbox);
-      drawStartRef.current = null;
+      if (g.kind === "draw") {
+        const container = map.getContainer();
+        const rect = container.getBoundingClientRect();
+        const startX = g.startX - rect.left;
+        const startY = g.startY - rect.top;
+        const endX = e.clientX - rect.left;
+        const endY = e.clientY - rect.top;
+        // Require a minimum drag size to avoid accidental single-click bbox
+        if (Math.abs(endX - startX) >= 10 && Math.abs(endY - startY) >= 10) {
+          const sw = map.unproject({
+            x: Math.min(startX, endX),
+            y: Math.max(startY, endY),
+          });
+          const ne = map.unproject({
+            x: Math.max(startX, endX),
+            y: Math.min(startY, endY),
+          });
+          const newBbox: BBox = {
+            west: sw.lng,
+            south: sw.lat,
+            east: ne.lng,
+            north: ne.lat,
+          };
+          setBbox(newBbox);
+          updateRectLayer(newBbox);
+          // Auto-return to view mode so a stray click doesn't clear the bbox
+          setMode("view");
+        }
+      }
+
+      gestureRef.current = null;
     },
     [updateRectLayer],
   );
+
+  const handleContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+  }, []);
+
+  const resetToNorth = useCallback(() => {
+    const map = mapRef.current as MapApi | null;
+    if (!map) return;
+    map.easeTo({ bearing: 0, pitch: 0, duration: 400 });
+  }, []);
 
   // ---------------------------------------------------------------------------
   // Location search (Nominatim, debounced + abortable)
@@ -341,8 +517,9 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
 
         {/* Instructions */}
         <div className="bg-panel border border-stroke rounded-md p-3 font-mono text-[10px] text-dim leading-relaxed">
-          <p className="text-accent mb-1">How to select:</p>
-          <p>Hold and drag on the map to draw your site boundary.</p>
+          <p className="text-accent mb-1">Controls:</p>
+          <p>Right-drag to pan · Left-drag to rotate</p>
+          <p className="mt-1">Click ⛶ to draw your site · N to reset view</p>
         </div>
 
         {/* Bbox info */}
@@ -370,7 +547,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
 
         {/* Attribution */}
         <p className="text-[9px] text-dim font-mono mt-auto">
-          © MapLibre · OpenFreeMap · OpenStreetMap contributors · Open-Meteo · Copernicus DEM
+          © MapLibre · OpenFreeMap · CARTO · OpenStreetMap contributors · Open-Meteo · Copernicus DEM
         </p>
 
         {/* Actions */}
@@ -397,12 +574,38 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
 
       {/* Map canvas */}
       <div
-        className="flex-1 relative cursor-crosshair"
+        className={`flex-1 relative ${mode === "draw" ? "cursor-crosshair" : "cursor-grab"}`}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseUp}
+        onContextMenu={handleContextMenu}
       >
         <div ref={mapContainerRef} className="w-full h-full" />
+
+        {/* Floating control cluster */}
+        <div className="absolute top-4 right-4 flex flex-col gap-2 z-10">
+          <button
+            type="button"
+            onClick={() => setMode((m) => (m === "draw" ? "view" : "draw"))}
+            title={mode === "draw" ? "Cancel draw" : "Draw site boundary"}
+            className={`w-10 h-10 rounded-md font-mono text-base flex items-center justify-center transition-colors cursor-pointer ${
+              mode === "draw"
+                ? "bg-warm-soft border border-warm text-hi"
+                : "bg-panel border border-stroke text-dim hover:text-hi hover:border-accent"
+            }`}
+          >
+            ⛶
+          </button>
+          <button
+            type="button"
+            onClick={resetToNorth}
+            title="Reset view (north up, plan view)"
+            className="w-10 h-10 rounded-md font-mono text-[11px] flex items-center justify-center bg-panel border border-stroke text-dim hover:text-hi hover:border-accent transition-colors cursor-pointer"
+          >
+            N↑
+          </button>
+        </div>
       </div>
     </div>
   );

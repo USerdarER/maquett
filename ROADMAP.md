@@ -159,6 +159,22 @@ Side-by-side test of the shipped importer against TopoExport on the same bbox sh
 
 ---
 
+## Phase 2.2 — Architectural picker UX (GitHub issue #20, 2026-04-25)
+
+Polish on top of the import pipeline so the picker reads like a survey tool, not a wayfinder. No change to the import data pipeline. ADR-013.
+
+- [x] Switch basemap to OpenFreeMap **Positron** (open-source CARTO) — `engineering/src/ui/MapPicker.tsx`
+- [x] Hide residual POI / transit / aerodrome symbol layers on style load
+- [x] Lift `building` fill/outline contrast to match `theme.terrain` / `theme.contour`
+- [x] Re-tint bbox draw rectangle to warm fill + dark hairline so it reads on the lighter Positron canvas
+- [x] Update attribution to credit CARTO
+- [x] Disable MapLibre `dragPan` / `dragRotate`; route mouse buttons ourselves
+- [x] Right-drag = pan (in any mode), Left-drag = rotate (view mode) or draw bbox (draw mode)
+- [x] Floating top-right control cluster: ⛶ draw-mode toggle, N↑ reset-to-plan-view button
+- [x] Pitch-driven `fill-extrusion` building-3d layer (0 opacity at plan view, fades in by ~15° pitch)
+
+---
+
 ## Phase 2 candidates (not scheduled)
 
 Surfaced by audit + original scope doc. Pick from here once Phase 1.5 lands.
