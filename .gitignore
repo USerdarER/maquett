@@ -15,6 +15,9 @@ npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
 
+# Design — reference images from Claude Design sessions (binary, not for version control)
+design/**/uploads/
+
 # Env
 *.local
 .env
