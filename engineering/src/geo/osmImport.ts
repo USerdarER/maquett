@@ -1,4 +1,4 @@
-import type { Building } from "../scene/buildings";
+import type { Building, RoofShape } from "../scene/buildings";
 import { polygonToBuilding, lonLatToWorld } from "./coordinateConvert";
 import type { BBox, LandscapeArea, Projection, RoadPath, TreePoint } from "./types";
 
@@ -80,6 +80,8 @@ function buildOverpassQuery(bbox: BBox): string {
 (
   way["building"];
   relation["building"];
+  way["building:part"];
+  relation["building:part"];
   way["highway"];
   way["landuse"~"forest|grass|meadow|recreation_ground|village_green|cemetery"];
   relation["landuse"~"forest|grass|meadow|recreation_ground|village_green|cemetery"];
@@ -279,22 +281,94 @@ function relationOuterRings(
 }
 
 // ---------------------------------------------------------------------------
-// OSM → Buildings
+// OSM → Buildings (and Simple-3D-Buildings parts)
 // ---------------------------------------------------------------------------
 
 const DEFAULT_FLOORS = 3;
+const DEFAULT_PART_HEIGHT = 6; // metres — used only when a part lacks every height tag
+
+const ROOF_SHAPE_MAP: Record<string, RoofShape> = {
+  pyramidal: "pyramidal",
+  conical: "conical",
+  cone: "conical",
+  dome: "dome",
+  onion: "onion",
+};
+
+/**
+ * Tolerant parser for OSM dimension strings: `"54"`, `"54 m"`, `"54m"`,
+ * `"177'4\""` etc. Strips trailing units; treats apostrophes as feet.
+ */
+function parseMetres(v: string | undefined): number | null {
+  if (!v) return null;
+  const trimmed = v.trim();
+  if (trimmed.endsWith("'") || trimmed.includes("'")) {
+    // Feet — uncommon in Europe but cheap to support.
+    const feet = parseFloat(trimmed);
+    return Number.isFinite(feet) && feet > 0 ? feet * 0.3048 : null;
+  }
+  const n = parseFloat(trimmed);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function partHeight(tags: Record<string, string>): number {
+  return (
+    parseMetres(tags["height"]) ??
+    parseMetres(tags["building:height"]) ??
+    (parseMetres(tags["building:levels"]) ? parseMetres(tags["building:levels"])! * 3.2 : null) ??
+    DEFAULT_PART_HEIGHT
+  );
+}
+
+function partMinHeight(tags: Record<string, string>): number {
+  return (
+    parseMetres(tags["min_height"]) ??
+    parseMetres(tags["building:min_height"]) ??
+    0
+  );
+}
+
+function partRoofShape(tags: Record<string, string>): RoofShape | undefined {
+  const raw = tags["roof:shape"]?.toLowerCase();
+  if (!raw) return undefined;
+  return ROOF_SHAPE_MAP[raw];
+}
+
+/**
+ * Standard ray-casting point-in-polygon for world XZ coordinates.
+ * Polygon is open (last vertex != first); we close it implicitly.
+ */
+function pointInRing(px: number, pz: number, ring: Array<[number, number]>): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i];
+    const [xj, zj] = ring[j];
+    const intersects =
+      zi > pz !== zj > pz &&
+      px < ((xj - xi) * (pz - zi)) / (zj - zi || Number.EPSILON) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+type ParentCandidate = { building: Building; bbox: [number, number, number, number] };
 
 /**
  * Convert an Overpass response to Maquett Building objects.
  *
- * Two passes:
- *  1. Way elements tagged `building` — straight node-ref walk to a ring.
- *  2. Relation elements with `building` + `type=multipolygon` — outer member
- *     ways assembled into rings via `assembleRings`. One Building per outer
- *     ring (a multipolygon with disjoint outer rings yields multiple
- *     Buildings, which is correct since they are physically separate volumes).
- *     Inner rings (courtyards) are dropped — Building.footprint is a single
- *     ring with no Shape.holes plumbing yet (issue #22 follow-up).
+ * Three passes:
+ *  1. **Parts** (`building:part=*`): emit an extruded volume per outer ring,
+ *     using `min_height`/`height`/`roof:shape` directly. Parts always carry
+ *     `Building.height`, so the renderer skips per-floor outlines and respects
+ *     the metric extrusion.
+ *  2. **Parents** (`building=*`, no `:part`): collected as candidates with
+ *     their projected bbox. Each parent carries its own outline as a fallback.
+ *  3. **Cover-test**: any parent whose bbox contains a part centroid is
+ *     dropped — the parts are the visual mass and the parent outline would
+ *     z-fight on top of them. Uncovered parents are emitted as before.
+ *
+ * Both passes handle `way` and `type=multipolygon` `relation` elements via
+ * the same `relationOuterRings` machinery added in #22.
  */
 export function osmFeaturesToBuildings(
   resp: OsmResponse,
@@ -302,38 +376,92 @@ export function osmFeaturesToBuildings(
 ): Building[] {
   const nodeMap = buildNodeMap(resp.elements);
   const wayMap = buildWayMap(resp.elements);
-  const buildings: Building[] = [];
+
+  const parts: Building[] = [];
+  const parents: ParentCandidate[] = [];
+
+  const handleRing = (
+    ring: Array<[number, number]>,
+    tags: Record<string, string>,
+    isPart: boolean,
+  ): void => {
+    if (isPart) {
+      // OSM Simple-3D-Buildings: `height` is the top of the part above ground,
+      // `min_height` is where it starts. The part's own extrusion is the
+      // difference. Clamp so a malformed `min_height >= height` feature
+      // collapses to ground-level rather than going negative.
+      const topY = partHeight(tags);
+      const baseY = partMinHeight(tags);
+      const extrusionH = Math.max(0.1, topY - baseY);
+      const roofShape = partRoofShape(tags);
+      const roofHeight = parseMetres(tags["roof:height"]) ?? undefined;
+      const b = polygonToBuilding(ring, proj, tags, DEFAULT_FLOORS, {
+        baseY,
+        height: extrusionH,
+        roofShape,
+        roofHeight,
+      });
+      if (b) parts.push(b);
+      return;
+    }
+    const b = polygonToBuilding(ring, proj, tags, DEFAULT_FLOORS);
+    if (!b || !b.footprint) return;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const [x, z] of b.footprint) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    parents.push({ building: b, bbox: [minX, minZ, maxX, maxZ] });
+  };
 
   for (const el of resp.elements) {
-    if (el.type === "way") {
-      const tags = el.tags ?? {};
-      if (!tags["building"]) continue;
+    const tags = el.tags ?? {};
+    const isPart = !!tags["building:part"];
+    const isBuilding = !!tags["building"];
+    if (!isPart && !isBuilding) continue;
 
+    if (el.type === "way") {
       const ring: Array<[number, number]> = [];
       for (const nodeId of el.nodes) {
         const node = nodeMap.get(nodeId);
         if (node) ring.push([node.lon, node.lat]);
       }
-
-      const building = polygonToBuilding(ring, proj, tags, DEFAULT_FLOORS);
-      if (building) buildings.push(building);
+      handleRing(ring, tags, isPart);
       continue;
     }
 
     if (el.type === "relation") {
-      const tags = el.tags ?? {};
-      if (!tags["building"]) continue;
       if (tags["type"] !== "multipolygon") continue;
-
       const rings = relationOuterRings(el, wayMap, nodeMap);
       for (const ring of rings) {
-        const building = polygonToBuilding(ring, proj, tags, DEFAULT_FLOORS);
-        if (building) buildings.push(building);
+        handleRing(ring, tags, isPart);
       }
     }
   }
 
-  return buildings;
+  // Cover test: drop parents whose bbox contains any part centroid AND whose
+  // polygon also contains it. Bbox pre-filter keeps this O(P + B) on average.
+  const partsCentroids = parts.map((p) => [p.x, p.z] as const);
+  const uncoveredParents: Building[] = [];
+  for (const parent of parents) {
+    const [minX, minZ, maxX, maxZ] = parent.bbox;
+    let covered = false;
+    for (const [px, pz] of partsCentroids) {
+      if (px < minX || px > maxX || pz < minZ || pz > maxZ) continue;
+      if (parent.building.footprint && pointInRing(px, pz, parent.building.footprint)) {
+        covered = true;
+        break;
+      }
+    }
+    if (!covered) uncoveredParents.push(parent.building);
+  }
+
+  return [...uncoveredParents, ...parts];
 }
 
 // ---------------------------------------------------------------------------

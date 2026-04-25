@@ -3,6 +3,8 @@ import { getHeight } from "./terrain";
 import { theme } from "../theme";
 import { acquireMaterial, releaseMaterial, type MatRole } from "./materialCache";
 
+export type RoofShape = "pyramidal" | "conical" | "dome" | "onion";
+
 export type Building = {
   id: string;
   x: number;
@@ -20,6 +22,28 @@ export type Building = {
    * keep rendering as a box.
    */
   footprint?: Array<[number, number]>;
+  /**
+   * Vertical offset above the local terrain where this volume starts, in
+   * metres. Used by Simple-3D-Buildings parts (e.g. a side dome that sits on
+   * top of a 52 m drum). Defaults to 0 — the volume starts at terrain level.
+   */
+  baseY?: number;
+  /**
+   * Explicit extrusion height in metres. When set, takes precedence over
+   * `floors * FLOOR_HEIGHT`. OSM `building:part` features always carry this;
+   * parent buildings derive height from `floors`.
+   */
+  height?: number;
+  /**
+   * Optional roof cap geometry placed at the top of the wall section. Only
+   * populated for parts today.
+   */
+  roofShape?: RoofShape;
+  /**
+   * Height of the roof cap in metres. Falls back to the OSM convention
+   * (≈ inscribed radius for domes, smaller for pyramids) when absent.
+   */
+  roofHeight?: number;
 };
 
 const FLOOR_HEIGHT = 3.2;
@@ -52,13 +76,89 @@ export function seedBuildings(): Building[] {
   return SEED_FOOTPRINTS.map((b) => ({ ...b, id: crypto.randomUUID() }));
 }
 
+function polygonAreaXZ(ring: Array<[number, number]>): number {
+  let a = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    a += (ring[j][0] + ring[i][0]) * (ring[j][1] - ring[i][1]);
+  }
+  return Math.abs(a) / 2;
+}
+
+/**
+ * Build a roof-cap mesh sitting on top of a wall, given a resolved cap height.
+ *
+ *   - pyramidal → 4-sided cone (matches the OSM 4-sided pyramid convention)
+ *   - conical   → many-sided cone (smooth)
+ *   - dome      → top hemisphere
+ *   - onion     → treated as dome for v1
+ */
+function buildRoofCap(
+  shape: RoofShape,
+  centerX: number,
+  centerZ: number,
+  topY: number,
+  radius: number,
+  capH: number,
+  mat: THREE.Material,
+): THREE.Mesh | null {
+  if (radius <= 0 || capH <= 0) return null;
+  const isCone = shape === "pyramidal" || shape === "conical";
+  const isDome = shape === "dome" || shape === "onion";
+  if (!isCone && !isDome) return null;
+
+  let geo: THREE.BufferGeometry;
+  if (isCone) {
+    const sides = shape === "pyramidal" ? 4 : 16;
+    geo = new THREE.ConeGeometry(radius, capH, sides);
+    // Cone origin is mid-height; lift so the base sits at y=0.
+    geo.translate(0, capH / 2, 0);
+  } else {
+    // Top hemisphere; base already at y=0. Vertical-scale to non-spherical caps.
+    geo = new THREE.SphereGeometry(radius, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+    if (capH !== radius) geo.scale(1, capH / radius, 1);
+  }
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(centerX, topY, centerZ);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
+ * Resolve cap height (metres) given the part metrics. Mirrors the fallback
+ * rules in `buildRoofCap` so the wall section can be sized to match — OSM's
+ * `height` includes the roof, so wallH = totalH - capH.
+ */
+function resolveCapHeight(
+  shape: RoofShape | undefined,
+  radius: number,
+  totalH: number,
+  roofHeightHint: number | undefined,
+): number {
+  if (!shape || radius <= 0) return 0;
+  if (roofHeightHint && roofHeightHint > 0) return Math.min(roofHeightHint, totalH * 0.9);
+  if (shape === "dome" || shape === "onion") return Math.min(radius, totalH * 0.5);
+  // pyramidal / conical
+  return Math.min(2 * radius, totalH * 0.25);
+}
+
 export function buildBuildingGroup(b: Building): THREE.Group {
   const group = new THREE.Group();
   group.userData.buildingId = b.id;
   group.userData.materialRole = "default" satisfies MatRole;
 
-  const h = b.floors * FLOOR_HEIGHT;
-  const baseY = getHeight(b.x, b.z);
+  const totalH = b.height ?? b.floors * FLOOR_HEIGHT;
+  const baseOffset = b.baseY ?? 0;
+  const terrainY = getHeight(b.x, b.z);
+  const wallBaseY = terrainY + baseOffset;
+  const isPart = b.height !== undefined;
+
+  const radius = b.footprint && b.footprint.length >= 3
+    ? Math.sqrt(polygonAreaXZ(b.footprint) / Math.PI)
+    : Math.min(b.w, b.d) / 2;
+  const capH = resolveCapHeight(b.roofShape, radius, totalH, b.roofHeight);
+  const wallH = Math.max(0.1, totalH - capH);
+  const wallTopY = wallBaseY + wallH;
 
   const mat = acquireMaterial("default");
   const edgeMat = new THREE.LineBasicMaterial({ color: theme.edge });
@@ -67,39 +167,61 @@ export function buildBuildingGroup(b: Building): THREE.Group {
     // True polygon extrusion (imported OSM buildings).
     // Shape lives in 2D (XY); we feed it (worldX, -worldZ) so that after
     // rotateX(-π/2) the geometry's X stays X and the shape's Y maps to +Z.
-    // Extrusion (originally +Z) then runs along +Y from baseY.
+    // Extrusion (originally +Z) then runs along +Y from wallBaseY.
     const shape = new THREE.Shape();
     shape.moveTo(b.footprint[0][0], -b.footprint[0][1]);
     for (let i = 1; i < b.footprint.length; i++) {
       shape.lineTo(b.footprint[i][0], -b.footprint[i][1]);
     }
     const geo = new THREE.ExtrudeGeometry(shape, {
-      depth: h,
+      depth: wallH,
       bevelEnabled: false,
     });
     geo.rotateX(-Math.PI / 2);
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.y = baseY;
+    mesh.position.y = wallBaseY;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.userData.buildingId = b.id;
     mesh.userData.role = "mainBox";
     group.add(mesh);
 
-    // Per-floor outline at footprint perimeter.
-    for (let f = 1; f < b.floors; f++) {
-      const fy = baseY + f * FLOOR_HEIGHT;
-      const pts: THREE.Vector3[] = b.footprint.map(
-        ([x, z]) => new THREE.Vector3(x, fy, z),
+    if (b.roofShape && capH > 0) {
+      const cap = buildRoofCap(
+        b.roofShape,
+        b.x,
+        b.z,
+        wallTopY,
+        radius,
+        capH,
+        mat,
       );
-      pts.push(new THREE.Vector3(b.footprint[0][0], fy, b.footprint[0][1]));
-      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-      group.add(new THREE.Line(lineGeo, edgeMat));
+      if (cap) {
+        cap.userData.buildingId = b.id;
+        cap.userData.role = "roof";
+        group.add(cap);
+      }
+    }
+
+    // Per-floor outlines only on parent-style buildings (legacy floors mode).
+    // Parts (explicit metric height, often stacked with min_height) skip this
+    // — striping a 64 m minaret with horizontal lines reads as Stripe tape.
+    if (!isPart) {
+      for (let f = 1; f < b.floors; f++) {
+        const fy = wallBaseY + f * FLOOR_HEIGHT;
+        if (fy >= wallTopY) break;
+        const pts: THREE.Vector3[] = b.footprint.map(
+          ([x, z]) => new THREE.Vector3(x, fy, z),
+        );
+        pts.push(new THREE.Vector3(b.footprint[0][0], fy, b.footprint[0][1]));
+        const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+        group.add(new THREE.Line(lineGeo, edgeMat));
+      }
     }
   } else {
     // Axis-aligned box (Draw tool + seed buildings).
-    const box = new THREE.Mesh(new THREE.BoxGeometry(b.w, h, b.d), mat);
-    box.position.set(b.x, baseY + h / 2, b.z);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(b.w, wallH, b.d), mat);
+    box.position.set(b.x, wallBaseY + wallH / 2, b.z);
     box.castShadow = true;
     box.receiveShadow = true;
     box.userData.buildingId = b.id;
@@ -107,25 +229,28 @@ export function buildBuildingGroup(b: Building): THREE.Group {
     group.add(box);
 
     const roof = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.3, 0.2, b.d + 0.3), mat);
-    roof.position.set(b.x, baseY + h + 0.1, b.z);
+    roof.position.set(b.x, wallTopY + 0.1, b.z);
     roof.castShadow = true;
     roof.userData.buildingId = b.id;
     roof.userData.role = "roof";
     group.add(roof);
 
-    for (let f = 1; f < b.floors; f++) {
-      const fy = baseY + f * FLOOR_HEIGHT;
-      const hw = b.w / 2;
-      const hd = b.d / 2;
-      const pts = [
-        new THREE.Vector3(b.x - hw, fy, b.z - hd),
-        new THREE.Vector3(b.x + hw, fy, b.z - hd),
-        new THREE.Vector3(b.x + hw, fy, b.z + hd),
-        new THREE.Vector3(b.x - hw, fy, b.z + hd),
-        new THREE.Vector3(b.x - hw, fy, b.z - hd),
-      ];
-      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-      group.add(new THREE.Line(lineGeo, edgeMat));
+    if (!isPart) {
+      for (let f = 1; f < b.floors; f++) {
+        const fy = wallBaseY + f * FLOOR_HEIGHT;
+        if (fy >= wallTopY) break;
+        const hw = b.w / 2;
+        const hd = b.d / 2;
+        const pts = [
+          new THREE.Vector3(b.x - hw, fy, b.z - hd),
+          new THREE.Vector3(b.x + hw, fy, b.z - hd),
+          new THREE.Vector3(b.x + hw, fy, b.z + hd),
+          new THREE.Vector3(b.x - hw, fy, b.z + hd),
+          new THREE.Vector3(b.x - hw, fy, b.z - hd),
+        ];
+        const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+        group.add(new THREE.Line(lineGeo, edgeMat));
+      }
     }
   }
 

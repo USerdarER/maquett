@@ -228,3 +228,43 @@ The fix is local: one file (`osmImport.ts`), no schema change. Each outer ring s
 - **`building:part` handling.** Modern OSM splits complex monuments into a parent `building=*` plus multiple `building:part` shapes that describe domes, minarets, rooflines. Adds visible richness but not required to fix the "missing entirely" symptom. Tracked as a follow-up on #22.
 
 **Status:** Accepted. 2026-04-25. Implementation tracked as GitHub issue #22.
+
+---
+
+## ADR-015 — Import OSM `building:part` (Simple 3D Buildings) for monument-grade massing
+
+**Decision:** Extend the import pipeline to consume OSM `building:part` features alongside `building` outlines. Each part becomes a separately extruded volume with `baseY` (from `min_height`), `height`, and an optional roof cap (`roof:shape` ∈ `pyramidal`/`conical`/`dome`/`onion`). When parts cover a parent footprint, the parent extrusion is suppressed to avoid z-fighting. The OSM `height` tag — top elevation above ground — is converted to part-local extrusion height (`height − min_height`) at the import boundary so the renderer's `Building.height` field stays "extrusion height in metres" for all sources.
+
+**Why:** After ADR-014 closed the multipolygon gap, Sultanahmet still imported as a single orange slab. Diagnosis: live Overpass queries showed 88 `building:part` features in the bbox versus 94 `building` outlines, and we were filtering parts out at the Overpass query. The slab the user saw was the courtyard wall (the parent outline), with the dome / minarets / semi-domes all dropped. Three changes ride together:
+
+1. **P1 — query and parse parts.** Add `way["building:part"]` + `relation["building:part"]` to the Overpass union; emit a `Building` per outer ring with `baseY` / `height` / `roofShape` / `roofHeight`. Per-floor outlines are suppressed for parts (`isPart` branch in `buildings.ts`) — striping a 64 m minaret with horizontal lines reads as Stripe tape.
+2. **P2 — parent-coverage suppression.** Build a parent-bbox index, then for each parent run a bbox pre-filter and a point-in-polygon test against every part centroid. Marked parents are dropped from the output. O(B + P × log B), no spatial library.
+3. **P3 — roof caps.** A small `buildRoofCap` helper picks 4 / 16-sided `ConeGeometry` for pyramidal / conical, and a top hemisphere `SphereGeometry` for dome / onion. Cap height resolved up-front via `resolveCapHeight` so the wall section equals `totalH − capH` — OSM's `height` includes the roof.
+
+The fourth change is correctness, not feature scope: OSM's Simple-3D-Buildings spec says `height` is the absolute top above ground and `min_height` is the bottom. A part with `min_height=22, height=43` is 21 m tall (not 43 m). The original implementation passed the raw `height` through, so stacked parts (drum + dome on top) rendered as `min_height + height` tall — visible immediately on Sultanahmet because the great dome sat 22 m higher than the 64 m minarets. Fixing this at the import boundary keeps `Building.height` semantics consistent across OSM, Draw tool, and any future GIS source.
+
+**Alternatives considered:**
+- *Skip part rendering, fix only the fallback heights.* Would close the height-uniformity complaint but leave the silhouette gap — minarets, drums, and side domes are part-only data.
+- *Push absolute-elevation semantics into the renderer.* Would propagate OSM convention into the Draw tool and any non-OSM source. Boundary conversion keeps `buildings.ts` agnostic.
+- *Drop parts whose `min_height ≥ height` (broken edits).* Silently clamping to a minimum extrusion (0.1 m) renders something close to flat instead of leaving a visible gap in a mosque silhouette.
+- *Library-driven part assembly (OSM2World, kendzi3d).* ~30 lines for parent-coverage detection beats a multi-hundred-KB dependency.
+- *Inner-ring (courtyard) holes via `Shape.holes`.* Worth doing later for accurate footprints; the user's blocker was missing volumes, not missing holes.
+
+**Status:** Accepted. 2026-04-25. Implementation tracked as GitHub issue #24.
+
+---
+
+## ADR-016 — Scale-aware fog and camera far plane on import
+
+**Decision:** When an import effect resolves, scale `THREE.Fog` near/far and `PerspectiveCamera.far` as a function of the imported bbox's longest dimension. Restore procedural defaults (150 / 300 / 500) on init cleanup.
+
+**Why:** The fog/far constants in `TopoModel.tsx` (`Fog(150, 300)`, `camera.far = 500`) were tuned for the 100 × 100 m procedural world from Phase 1. Once ADR-012 made imports metric, `controlsRef.current.setDistLimits(20, longest * 4)` started letting the camera travel up to ~560 m on a 140 m bbox — past the fog start (150 m) and approaching the far plane (500 m). Result: distant volumes got fogged before the user finished orbiting. The bug was latent before ADR-015 because the original Sultanahmet slab was only 9.6 m tall and didn't pull the user that far back; once minarets reached 64 m and the dome assembly read as a real silhouette, orbits naturally went wider.
+
+The chosen scaling: `fog.near = max(150, longest × 1.5)`, `fog.far = max(300, longest × 5)`, `camera.far = max(500, longest × 8)`. The `× 8` factor on the far plane keeps a comfortable margin past `setDistLimits`' max (`× 4`) plus the model's own diagonal. The `× 5` on fog far gives a soft horizon fade without touching the body of the model. At the procedural 100 × 100 world the floors stay at 150 / 300 / 500 — byte-identical to today.
+
+**Alternatives considered:**
+- *Per-frame fog tied to live camera distance.* More robust under wide range changes, but visually flickery on rapid pans / zooms.
+- *Disable fog entirely on imports.* Loses the soft horizon depth cue that gives large bboxes spatial scale.
+- *Move the constants to `theme.ts`.* The policy here is bbox-driven, not theme-driven — a theme constant would mislead.
+
+**Status:** Accepted. 2026-04-25.
