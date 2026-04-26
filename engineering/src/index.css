@@ -3,12 +3,18 @@
 @theme {
   --color-bg: #1b1b22;
   --color-panel: #232330;
+  --color-panel-2: #1f1f2a;
   --color-surface-raised: #2a2a38;
   --color-stroke: #2e2e3e;
+  --color-stroke-soft: #272735;
   --color-accent: #c8c8c8;
   --color-hi: #ffffff;
   --color-dim: #6a6a7a;
+  --color-dim-2: #44444f;
   --color-warm: #d4a574;
+  --color-warm-soft: rgba(212, 165, 116, 0.10);
+  --color-warm-edge: rgba(212, 165, 116, 0.35);
+  --color-danger: #e08a7a;
   --font-sans: "Segoe UI", system-ui, sans-serif;
   --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
 }
