@@ -59,5 +59,6 @@ export async function importFromBbox(bbox: BBox): Promise<ImportedScene> {
     worldHeight: proj.worldHeight,
     landscape,
     trees,
+    bbox,
   };
 }

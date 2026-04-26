@@ -21,6 +21,7 @@ import { applySelectionHighlight } from "../editing/selection";
 import { clearPreview } from "../editing/drawMode";
 import { clearMeasureGroup } from "../editing/measureMode";
 import { useSceneInteraction, type SceneInteractionRefs } from "../editing/useSceneInteraction";
+import { tickFrameClock } from "./frameClock";
 import { DrawHint } from "../ui/DrawHint";
 import { MeasureHint } from "../ui/MeasureHint";
 
@@ -159,6 +160,7 @@ export function TopoModel({
 
     const animate = () => {
       frameRef.current = requestAnimationFrame(animate);
+      tickFrameClock(performance.now());
       renderer.render(scene, camera);
     };
     animate();
