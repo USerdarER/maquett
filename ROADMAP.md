@@ -175,25 +175,81 @@ Polish on top of the import pipeline so the picker reads like a survey tool, not
 
 ---
 
-## Phase 2 candidates (not scheduled)
+## Phase 3 — UI redesign to match Maquett Editor design (2026-04-26)
 
-Surfaced by audit + original scope doc. Pick from here once Phase 1.5 lands.
+A user-prepared design (`design/handoff/editorPrototype/`) lays out the production editor: top chrome with three workspace tabs (3D / 2D / Export), left icon rail with 9 tools, contextual right panel (default / selection / per-tool), bottom hint, viewport controls, and a status bar. Phase 3 adopts that shell in the engineering app **and only wires the features the codebase already supports**. Controls for unbuilt features render visibly but no-op, so the visual end state is reached before the feature work behind it begins. Source of truth: `design/handoff/editorPrototype/FEATURE_AUDIT.md`. ADR-019.
 
-### Editing tools
-- Multi-select (shift-click, marquee).
-- Undo stack (command-pattern reducer) — prerequisite for most editing tools below.
-- Edit existing building: resize, move, floor count, floor height.
-- Rotate buildings — requires a transform gizmo (drag handle); `drei`'s `TransformControls` is an option if R3F is ever adopted.
-- Polygonal / rotated footprints.
-- Compose volumes — add secondary volumes on top of or adjacent to an existing building.
-- Dig / cut volumes — subtract a volume from terrain or a building (requires CSG, e.g. `three-bvh-csg`).
+**Real now (already in code, just rewired):** Select / Deselect / Delete / Draw rectangle / Measure / Import from map / Sun azimuth + elevation / Buildings + Roads + Contours visibility.
 
-### Visual editing
-- Color painting — per-building material color, road color, terrain color.
-- Terrain editing — raise/lower terrain within a brushed area.
+**Real new (in-stack, lands in this phase):** Camera projection swap (PERSP / ORTHO), camera view presets (ISO / TOP / F / S), Frame-all, status-bar readouts, contextual hint per tool, name + floor-count edit on selected building.
 
-### Platform
-- Image upload → terrain generation (sibling to the map-selection variant shipped above).
-- Export (OBJ / STL / DXF / PNG).
+**Stubbed (button exists, click is a no-op):** Undo / Redo, project picker, autosave indicator, all rail tools other than Draw + Measure (Extrude / Reshape / Roof / Paint / Terrain / Annotate / Section), polygon footprint, multi-select & marquee, drag-move, lock toggles, Trees / Annotations / Sections / Terrain layer rows, ground-grid + shadows env toggles, every Selection panel control beyond name / floors / delete (roof picker, material swatches, façade controls, duplicate), all Preferences inputs, all Section / Terrain / Roof / Paint / Annotate panel inputs, 2D Plan workspace (placeholder), Export workspace (placeholder).
+
+### Step plan
+
+Each step ends with `npm run type-check` + `npm run build` clean. Steps 1–10 add files that nothing in `App.tsx` imports yet — non-breaking. Step 11 is the cutover. Step 12 deletes the dead old files.
+
+- [ ] **Step 0 — Shell scaffolding.** Create `src/ui/shell/`, `src/ui/panels/`, `src/ui/icons/`, `src/ui/workspaces/`, plus an empty `src/ui/toolMode.ts`. No wiring.
+- [ ] **Step 0.5 — Design tokens.** Extend `engineering/src/index.css` `@theme` block with the six tokens the prototype uses but engineering doesn't have yet: `--color-panel-2`, `--color-stroke-soft`, `--color-dim-2`, `--color-warm-soft`, `--color-warm-edge`, `--color-danger`. Values copied verbatim from `design/handoff/editorPrototype/project/Maquett Editor.html`.
+- [ ] **Step 1 — Line-icon set.** Port the 35 named icons from `design/handoff/editorPrototype/project/src/icons.jsx` to `src/ui/icons/index.tsx` as a typed `Icon` component (`size?: number`, `currentColor` stroke).
+- [ ] **Step 2 — Top chrome.** `src/ui/shell/TopChrome.tsx` — brand reset button (real), project-name dropdown (stub), 3D / 2D / Export workspace tabs (real, drives `WorkspaceTab` state), Undo / Redo (stub), Import (real, keeps existing handler), "SAVED 2m ago" indicator (display-only — fixed text).
+- [ ] **Step 3 — Status bar.** `src/ui/shell/StatusBar.tsx` — bbox label (procedural vs imported), site dimensions, counts, fps (real, **reuses TopoModel's existing RAF via callback** — no second RAF), per-tab right-edge readout, version string.
+- [ ] **Step 4 — Active-tool state.** `src/ui/toolMode.ts` — `ActiveTool = null | "draw" | "extrude" | "reshape" | "roof" | "paint" | "terrain" | "annotate" | "measure" | "section" | "help" | "settings"`. Adapter rules: `→null` cancels in-flight Draw/Measure regardless of previous tool; `→"draw"` / `→"measure"` enter the corresponding reducer mode (which clears `selectedId`); `→"help"` does NOT clear selection; `→` any other stub tool dispatches `deselect` if a building is selected. Re-clicking the active tool deactivates it (`tool === t ? null : t`).
+- [ ] **Step 5 — Left icon rail.** `src/ui/shell/IconRail.tsx` — 9 tools + divider + Help + Preferences. Hover tooltip with hotkey label (display-only — no key handler in this phase). Warm-edge active style. Drives the active-tool state from Step 4.
+- [ ] **Step 6 — Default panel.** `src/ui/panels/PanelShell.tsx` + `DefaultPanel.tsx`. Layers list (eye + lock per row; eye real for Buildings / Roads / Contours, stub for Trees / Annotations / Sections / Terrain; locks all stub). Sun azimuth + elevation sliders (real). Environment toggles (Ground grid, Shadows) — stub.
+- [ ] **Step 7 — Selection panel.** `SelectionPanel.tsx` — editable name + floors (real, new reducer actions `renameBuilding` + `setBuildingFloors`); auto-derived height + footprint area + volume + vertex count (computed). Roof picker, material picker, façade controls, duplicate — all stub. Delete is real.
+- [ ] **Step 8 — Tool panels.** `ToolPanel.tsx` switches on active tool. `DrawPanel` is real (the existing floor-count input migrates here, plus a Polygon stub). `MeasurePanel` is mostly real (distance + last-reading display; other modes / units / precision stub). `ExtrudePanel` / `ReshapePanel` / `RoofPanel` / `PaintPanel` / `TerrainPanel` / `AnnotatePanel` / `SectionPanel` / `SettingsPanel` render the prototype layout with every input as a no-op handler. `HelpPanel` is static (real).
+- [ ] **Step 9 — Viewport controls.** `src/ui/shell/ViewportControls.tsx` — PERSP / ORTHO toggle (real, swap `THREE.PerspectiveCamera` ↔ `THREE.OrthographicCamera` keeping target), view presets (real, animate camera to canned positions), Frame-all (real, fit to scene bbox). **High-risk step** — widens camera ref types across `cameraControls.ts` + `TopoModel.tsx` + `useSceneInteraction.ts` + the three raycast helpers (`pickBuildingId` / `pickGroundPoint` / `pickPoint3D`). Run a type-only spike before building the UI. Consider swapping with Step 8 to front-load the risk.
+- [ ] **Step 10 — Context hint.** `src/ui/shell/ContextHint.tsx` — per-tool hint dictionary at bottom-centre of viewport. Replaces the standalone `DrawHint` and `MeasureHint`.
+- [ ] **Step 11 — Workspaces (cutover).** `Workspace3D.tsx` composes the chrome + scene. `Workspace2D.tsx` and `WorkspaceExport.tsx` are placeholder "coming soon" panels. `App.tsx` lifts `tab` / `vis` / `sun` / `siteRequest` state and routes to the active workspace — **this is the breaking commit; the user sees the new shell for the first time here.**
+- [ ] **Step 12 — Cleanup.** Delete `src/ui/Toolbar.tsx`, `SceneControls.tsx`, `DrawHint.tsx`, `MeasureHint.tsx` once Step 11 has fully migrated their behavior. `type-check` + `build` + `lint` clean. Walk the verification flow.
+
+### Verification flow (end-of-phase)
+
+1. Cold load: top chrome with 3D tab active; left rail with 9 tools + 2 footer items; right panel shows Default (layers + sun + environment).
+2. Buildings / Roads / Contours visibility toggles update the scene; sun sliders update shadows.
+3. Click a building → right panel switches to Selection; renaming and floor-count edits persist; Delete removes the building.
+4. Pick Draw on the rail → panel switches to Draw Volume; floors input edits; two clicks place a new building.
+5. Pick Measure → bottom hint updates; two clicks show the distance in the panel + hint.
+6. Pick Extrude / Reshape / Roof / Paint / Terrain / Annotate / Section → right panel switches per tool; every input renders; nothing mutates the scene.
+7. PERSP / ORTHO swap; ISO / TOP / F / S animate the camera; Frame-all fits the model.
+8. Switch to 2D Plan or Export → placeholder screen; switch back → state preserved.
+9. MAQUETT brand button clears selection + active tool.
+10. Import flow still launches the map picker; imported scene populates with status-bar bbox readout.
+11. `npm run type-check` + `npm run build` + `npm run lint` clean.
+
+### Non-goals (deferred to Phase 4+)
+
+Polygon footprints, real Extrude / Reshape / Roof / Paint / Terrain / Section behavior, multi-select + drag-move + duplicate, undo / redo + autosave + project files, 2D Plan workspace, Export pipeline. Each is a follow-on phase tracked below.
+
+Detailed spec lives in `engineering/docs/PHASE_3/SPEC.md`.
+
+---
+
+## Phase 4+ candidates (not scheduled)
+
+Picks once Phase 3 ships. Most are unblocked by the new shell. Ranked by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md` §8.
+
+### Visible wins, in-stack
+- Export workspace (glTF / STL / PNG / SVG / PDF first — all have built-in or near-built-in JS exporters).
+- Section cut tool (Three.js clipping planes; visible "wow", low risk).
+- 2D Plan workspace (SVG-based; reuses the same building/road/contour data).
+- Multi-select (shift-click + marquee) + drag-move + duplicate.
+
+### Editing-model investments (mostly C-grade)
+- Polygon / rotated footprints (Draw + Reshape tool support).
+- Editable terrain heightmap with brush sculpting + live contour rebuild.
+- Face-level mesh editing (Extrude, per-face Paint, advanced Roof types) — pick a CSG / half-edge approach once and unlock the rest of the toolset.
+- Per-building material picker (whole-building paint is trivial once the selection panel material rows are wired).
+- Roof type generators (Flat / Gable / Hip / Shed / Mansard / Butterfly) with pitch / ridge / eave / fascia parameters.
+
+### Cross-cutting
+- Undo / Redo via command-pattern reducer refactor.
+- Autosave + project files (IndexedDB first, optional backend later).
+- Units (Metric / Imperial) global formatting layer.
+- Image upload → terrain generation (sibling of the map-selection variant already shipped).
 - AI edit assistant.
 - TS path aliases (`@/scene`, `@/editing`) once import depth hurts.
+
+### Out-of-stack (decide later)
+- IFC / FBX / DWG / SKP exporters — need server-side conversion tooling. Defer or drop in favour of glTF / STL / DXF / PDF.
