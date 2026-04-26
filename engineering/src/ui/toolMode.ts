@@ -1,0 +1,91 @@
+// Active-tool state — per-workspace UI state for the icon rail (Step 5) and
+// the right-panel tool router (Step 8). The hook itself is naïve `useState`;
+// the adapter `applyToolTransition` bridges the local tool to the existing
+// `useEditState` reducer per the table in
+// engineering/docs/PHASE_3/SPEC.md#step-4--active-tool-state.
+//
+// Non-breaking addition per ADR-019: nothing in App.tsx imports this yet.
+// Step 5 (icon rail) is the first consumer; Step 11 wires it into App.tsx.
+
+import { useState } from "react";
+
+export type ActiveTool =
+  | null
+  | "draw"
+  | "extrude"
+  | "reshape"
+  | "roof"
+  | "paint"
+  | "terrain"
+  | "annotate"
+  | "measure"
+  | "section"
+  | "help"
+  | "settings";
+
+export function useActiveTool(): {
+  tool: ActiveTool;
+  setTool: (t: ActiveTool) => void;
+} {
+  const [tool, setTool] = useState<ActiveTool>(null);
+  return { tool, setTool };
+}
+
+// The narrow subset of EditAction the tool adapter is allowed to dispatch.
+// Declaring it inline (instead of importing `EditAction`) documents the
+// adapter's contract: it only emits these five reducer actions, never any
+// other. Function-parameter contravariance makes the consumer's full
+// `Dispatch<EditAction>` from `useEditState` assignable to `ToolDispatch`
+// without a cast.
+export type ToolDispatch = (
+  action:
+    | { type: "deselect" }
+    | { type: "enterDrawMode" }
+    | { type: "cancelDraw" }
+    | { type: "enterMeasureMode" }
+    | { type: "cancelMeasure" },
+) => void;
+
+// Bridges local tool state and the EditState reducer. The rail's onPick
+// handler computes `next = (tool === t ? null : t)` (the toggle rule from
+// SPEC §"Step 4") and calls this with `(next, prev, selectedId, dispatch)`;
+// the caller still owns calling `setTool(next)` to update local state.
+//
+// SPEC table (verbatim):
+//
+//   prev=draw,    next != draw    → cancelDraw         (reducer no-ops if already idle)
+//   prev=measure, next != measure → cancelMeasure      (reducer no-ops if already idle)
+//   next=draw                     → enterDrawMode      (reducer clears selectedId itself)
+//   next=measure                  → enterMeasureMode   (reducer clears selectedId itself)
+//   next=help                     → no further dispatch; selectedId persists (Help can
+//                                    open over a current selection — explicit exception)
+//   next=null                     → cancellations above are sufficient
+//   next=any other stub           → deselect when selectedId !== null
+//                                    (extrude / reshape / roof / paint / terrain /
+//                                     annotate / section / settings — reducer stays idle)
+export function applyToolTransition(
+  next: ActiveTool,
+  prev: ActiveTool,
+  selectedId: string | null,
+  dispatch: ToolDispatch,
+): void {
+  if (next === prev) return;
+
+  if (prev === "draw") dispatch({ type: "cancelDraw" });
+  if (prev === "measure") dispatch({ type: "cancelMeasure" });
+
+  switch (next) {
+    case null:
+    case "help":
+      return;
+    case "draw":
+      dispatch({ type: "enterDrawMode" });
+      return;
+    case "measure":
+      dispatch({ type: "enterMeasureMode" });
+      return;
+    default:
+      if (selectedId !== null) dispatch({ type: "deselect" });
+      return;
+  }
+}
