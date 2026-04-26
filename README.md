@@ -25,10 +25,12 @@ The delivery is broken into five ordered steps — see `ROADMAP.md`.
 
 - `CLAUDE.md` — project vision and scope.
 - `ROADMAP.md` — the step-by-step build checklist.
+- `design/handoff/editorPrototype/FEATURE_AUDIT.md` — full feature audit of the production design with feasibility grades.
 - `engineering/CLAUDE.md` — engineering conventions for this codebase.
 - `engineering/PROGRESS.md` — living weekly tracker.
 - `engineering/DECISIONS.md` — architecture decision log.
 - `engineering/docs/PHASE_1/SPEC.md` — detailed spec for the edit features.
+- `engineering/docs/PHASE_3/SPEC.md` — UI redesign spec (current planned phase).
 
 ## Sibling project
 

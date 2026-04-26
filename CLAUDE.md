@@ -14,8 +14,10 @@
 
 ## Current foundation (inherited from the editing prototype)
 - Pre-generated procedural terrain + contours + roads + seed buildings (ported from `~/Downloads/topo-model.jsx`).
-- **Working today:** toggle visibility, sun position, select building, delete building, draw new building (axis-aligned rectangle + floor count).
-- **Not yet built (real-app work ahead):** upload → terrain generation, export, AI assist, polygonal/rotated footprints, multi-select, edit existing buildings, terrain editing, persistence, Mapbox-backed terrain.
+- Map-based import: pick a real-world bbox, fetch terrain + buildings + roads + landscape (Phase 2 shipped).
+- **Working today:** toggle visibility, sun position, click-to-select building, delete, draw new building (axis-aligned rectangle + floor count), measure distance between two points, import from map.
+- **Next up (Phase 3, planned 2026-04-26):** restructure the editor UI to match the design in `design/handoff/editorPrototype/`. See `ROADMAP.md` → "Phase 3 — UI redesign" and `engineering/docs/PHASE_3/SPEC.md`. Buttons for unbuilt features render but no-op until later phases.
+- **Not yet built (real-app work ahead):** upload → terrain generation, export, AI assist, polygonal/rotated footprints, multi-select, edit existing buildings beyond rename + floors, terrain editing, persistence, Mapbox-backed terrain.
 
 ---
 

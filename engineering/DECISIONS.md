@@ -317,3 +317,52 @@ The "tool stays active, next click restarts" pattern matches how architectural C
 - *Inline `themeHex` at each LEGEND_ITEMS site* instead of exporting a helper. Considered; helper wins on intent — six characters at the call site (`themeHex(theme.x)`) is more readable than `"#" + theme.x.toString(16).padStart(6, "0")` repeated four times, and a future scene-color export will likely want the same conversion.
 
 **Status:** Accepted. 2026-04-25. Closes GitHub issues #10, #11, #12, #13, #14. Supersedes ADR-010's `tailwind.config.ts` reference and `--color-warm-soft` token.
+
+---
+
+## ADR-019 — Adopt the Maquett Editor design as Phase 3 production shell, with stubs for unbuilt features
+
+**Decision:** Phase 3 restructures the editor UI to match the prototype delivered in `design/handoff/editorPrototype/project/` (top chrome with three workspace tabs, left icon rail with 9 tools, contextual right panel, status bar, viewport overlays, bottom hint). The phase wires only the **already-working** features through the new shell; every other control the design exposes renders visibly but is a no-op until the underlying feature lands in a later phase.
+
+The full reality matrix and step plan live in `engineering/docs/PHASE_3/SPEC.md`. Headline grouping:
+
+- **Real (rewired):** select / deselect / delete / draw rectangle / measure / import / sun / Buildings + Roads + Contours visibility / floor-count edit.
+- **Real (new but in-stack):** PERSP / ORTHO camera swap, view presets (ISO / TOP / F / S), Frame-all, contextual hint per tool, status-bar readouts, name + floor-count edit on selected building (two new reducer actions: `renameBuilding`, `setBuildingFloors`).
+- **Stub:** Undo / Redo, project picker, autosave indicator, every rail tool other than Draw + Measure (Extrude / Reshape / Roof / Paint / Terrain / Annotate / Section), polygon footprint, lock toggles, Trees / Annotations / Sections / Terrain layer rows, ground-grid + shadows env toggles, Selection panel roof / material / façade / duplicate controls, every Preferences input, 2D Plan workspace (placeholder), Export workspace (placeholder).
+
+**Why:** Three reasons.
+
+1. *Visual end state first, feature work second.* The user wants to inspect the production shell before sinking effort into the heavy editing infrastructure (CSG / face editing / editable heightmap / polygon footprints) the design implies. Stubbing lets the shell ship in one focused phase and exposes which features are unbuilt by their inertness, not by absence.
+2. *De-risk the chrome.* The shell change is large — workspace tabs, contextual right panel routing, line-icon set, viewport overlays, top + bottom chrome. Doing it as one redesign phase, separate from any feature behavior change, keeps each PR's blast radius bounded and the verification flow concrete (the Phase 3 spec lists 14 numbered steps).
+3. *Pick feature investment after the shell is real.* Once Phase 3 ships, the next question becomes "which stub do we replace first?" — informed by what the new chrome surfaces (e.g. seeing the empty Export workspace daily creates concrete pressure for the export pipeline). Phase 4+ candidates and their feasibility grades are catalogued in `design/handoff/editorPrototype/FEATURE_AUDIT.md` §8.
+
+**Alternatives considered:**
+
+- *Build features alongside the redesign.* Considered; rejected. Each unbuilt feature on the rail (Extrude, Reshape, Terrain sculpt, Roof generators, per-face Paint) is its own multi-week subsystem. Bundling any one of them with the chrome rewrite blows up scope and review surface; bundling several is unworkable.
+- *Hide unbuilt features instead of stubbing.* Considered; rejected. Hiding loses the "visual end state" property the user asked for and means the rail / panels shift shape between Phase 3 and each follow-on phase. Stubbing keeps geometry stable so layout regressions in Phase 4+ are obvious.
+- *Stub in a feature-flag-gated branch alongside the existing chrome.* Considered; rejected as overkill. The prototype design is the design; a kill-switch back to the old chrome doesn't earn its weight. Steps 1–10 of the Phase 3 plan are non-breaking additions (new files that nothing in `App.tsx` imports yet); Step 11 is the cutover; Step 12 deletes the obsolete files.
+- *Redesign only the right panel first, defer top chrome + status bar + workspace tabs.* Considered; rejected. The workspace-tab routing structurally rearranges `App.tsx` — doing it once is cleaner than two passes. The stub-heavy 2D / Export workspace placeholders cost ~30 lines each.
+- *Bundle one easy real feature (Section cut or glTF export) into Phase 3.* Considered; rejected. Both are B-grade per `FEATURE_AUDIT.md` §8 and would each be ~3 extra steps of pure-stack work. But each doubles the review surface of the chrome PR and weakens the verification story ("did the new shell work?" becomes "did the new shell + the new feature work?"). Phase 4 is right behind Phase 3 with Export as the first candidate, so the schedule cost of deferring is weeks, not months.
+
+**Implications:**
+
+- New directory structure under `src/ui/` (`shell/`, `panels/`, `icons/`, `workspaces/`) plus `src/ui/toolMode.ts` for the active-tool UI state. `src/ui/widgets/` (Slider + Toggle) is preserved.
+- `engineering/src/index.css` `@theme` block gains six tokens the prototype uses but engineering doesn't have yet: `--color-panel-2`, `--color-stroke-soft`, `--color-dim-2`, `--color-warm-soft`, `--color-warm-edge`, `--color-danger`. Spec Step 0.5.
+- `useEditState` reducer gains two actions (`renameBuilding`, `setBuildingFloors`); `Building` gains an optional `name?: string`. No other reducer surface changes.
+- `cameraControls.ts` gains `setProjection(kind)` and `animateToView(view)` to back the viewport-overlay buttons. The projection swap widens camera ref types from `THREE.PerspectiveCamera` to a `PerspectiveCamera | OrthographicCamera` union across `cameraControls.ts`, `TopoModel.tsx`, `useSceneInteraction.ts`, and the three raycast helpers (`pickBuildingId` / `pickGroundPoint` / `pickPoint3D`). Spec Step 9 enumerates the file list.
+- `Toolbar.tsx`, `SceneControls.tsx`, `DrawHint.tsx`, `MeasureHint.tsx` are deleted at Step 12 once their behavior has fully migrated.
+- Activating a tool other than Draw or Measure sets UI state but does NOT enter an edit mode; the underlying `EditMode` reducer stays in `idle` and the scene continues to act like Select. This adapter rule is the single most important contract of the phase — see `toolMode.ts`. Help is the explicit exception that doesn't clear the current selection; every other stub tool dispatches `deselect` on activation. Re-clicking the active tool deactivates it.
+
+**Review notes (2026-04-26, post-staging):**
+
+A pre-implementation review of this ADR + the staged spec surfaced seven gaps that were folded back into `engineering/docs/PHASE_3/SPEC.md` and `ROADMAP.md` before Phase 3 began:
+
+1. **Missing CSS tokens** — six prototype tokens weren't in engineering's `@theme` block. Added as Step 0.5.
+2. **Step 9 underestimated** — the camera-projection swap widens types across six files, not just `cameraControls.ts`. Spec Step 9 now lists each file and recommends a type-only spike before building the UI.
+3. **Cutover framing** — the original "non-breaking through Step 11" line implied a gradual transition; in fact Steps 1–10 are silent additions and Step 11 is a single big-bang cutover. Reworded to make this explicit.
+4. **Adapter rule edges** — Step 4 didn't address the tool-toggle behavior, the Help exception, or the two-state-system split (`tool` is React state, `selectedId`/`mode` are reducer state). Now spelled out in the adapter rule table.
+5. **fps source contradiction** — Step 3 said "useFps via RAF" while Risks said "reuse TopoModel's RAF, don't add a second one". Risks-side won; Step 3 now specifies a callback from TopoModel into StatusBar.
+6. **Hotkey ambiguity** — Step 5 listed letter hotkeys without saying whether they're bound. They're display-only; actual key bindings ship with their respective tool implementations in Phase 4+.
+7. **Order tweak** — added a note in Risks that Step 9 (camera swap, highest-risk) and Step 8 (tool panels, highest-volume) can be swapped to front-load risk. Either order is defensible; choice is documented in the implementer's first PR.
+
+**Status:** Accepted (with revisions above). 2026-04-26. Detailed plan in `engineering/docs/PHASE_3/SPEC.md`; sequenced step list in `ROADMAP.md`.

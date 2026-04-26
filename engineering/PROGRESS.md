@@ -2,11 +2,17 @@
 
 Living tracker. Update weekly.
 
-## Current phase: PHASE 2 — Real-world data (in progress)
+## Current phase: PHASE 3 — UI redesign to match Maquett Editor design (planned, 2026-04-26)
 
-**Goal:** Move beyond procedural seed data toward real architectural sites.
+**Goal:** Adopt the prototype shell (`design/handoff/editorPrototype/`) as the production editor UI. Wire the already-working features (select / delete / draw / measure / sun / layers / import) through the new chrome. Controls for unbuilt features render as visible no-op buttons so the visual end state is reached before the feature work behind it begins.
 
-**Status:** First Phase 2 feature — **Import from map** (issue #17) — shipped on `feature/import-from-map`. Phase 1 complete (2026-04-20); Phase 1.5 hardening complete (2026-04-20).
+**Source design:** `design/handoff/editorPrototype/project/Maquett Editor.html`.
+**Feature audit:** `design/handoff/editorPrototype/FEATURE_AUDIT.md`.
+**Detailed spec:** `engineering/docs/PHASE_3/SPEC.md`.
+**Decision record:** ADR-019 in `DECISIONS.md`.
+**Roadmap:** `ROADMAP.md` → "Phase 3 — UI redesign".
+
+**Status:** Phase 2 work complete — Import from map (#17), polygon footprints / metric world (#19), architectural picker UX (#21), multipolygon imports (#22), `building:part` + scale-aware fog (#23, #24), measure tool (#25), Phase 2 prep cleanup. Phase 3 is the next planned phase.
 
 ---
 
@@ -185,6 +191,30 @@ None.
 6. Draw mode places a new building with specified floor count at two-click corners.
 7. `npm run type-check` clean; `npm run build` succeeds.
 
+## Phase 3 Definition of Done
+
+1. Top chrome (brand · workspace tabs · undo/redo stub · import · saved indicator) renders and switches workspaces.
+2. Status bar shows live readouts (bbox, dims, counts, fps, version).
+3. Left icon rail shows 9 tools + Help + Preferences with hover tooltips and active-state styling.
+4. Right panel switches between Default / Selection / per-tool variants based on `selectedId` and active tool.
+5. Already-working features wired through the new shell unchanged: visibility toggles, sun sliders, click-to-select, delete, draw rectangle, measure, import.
+6. New real features land: PERSP/ORTHO camera swap, view presets (ISO / TOP / F / S), Frame-all, contextual hint per tool, name + floor-count edit on selected building.
+7. Tool panels for Extrude / Reshape / Roof / Paint / Terrain / Annotate / Section / Settings render in full but every input is a no-op.
+8. 2D Plan and Export workspace tabs route to placeholder screens.
+9. Old `Toolbar.tsx` / `SceneControls.tsx` / `DrawHint.tsx` / `MeasureHint.tsx` deleted.
+10. `npm run type-check` clean; `npm run build` succeeds; `npm run lint` clean.
+
 ## Notes for next phase
 
-Leave empty until Phase 1 ships. Likely candidates: image upload → terrain generation, AI edit assistant, export.
+Phase 3 ships the production shell with stubs in place. Phase 4 candidates (in feasibility order from `design/handoff/editorPrototype/FEATURE_AUDIT.md`):
+
+1. **Export workspace** — glTF / STL / PNG / SVG / PDF first; all have in-stack JS exporters.
+2. **Section cut tool** — Three.js clipping planes; high "wow", low risk; replaces the Section panel stub.
+3. **2D Plan workspace** — SVG-based; reuses building/road/contour data.
+4. **Multi-select + drag-move + duplicate** — unlocks the rest of the editing toolset.
+5. **Polygon / rotated footprints** — pipeline change in `buildings.ts` (today rectangles only); replaces the Draw panel Polygon stub.
+6. **Editable terrain heightmap** — replaces procedural noise with editable Float32Array; replaces the Terrain panel stub.
+7. **Face-level mesh editing** — pick a CSG / half-edge approach once; unlocks Extrude / per-face Paint / advanced Roof types together.
+8. **Undo / Redo + autosave** — command-pattern reducer refactor, IndexedDB persistence.
+
+Out-of-stack (defer or drop): IFC / FBX / DWG / SKP exporters, AI edit assistant.
