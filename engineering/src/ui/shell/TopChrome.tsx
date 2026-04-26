@@ -1,0 +1,122 @@
+// Top chrome — 44 px header with brand, project name, workspace tabs,
+// undo/redo, import, and an autosave indicator (display-only).
+//
+// Visual reference: design/handoff/editorPrototype/project/src/app.jsx
+// (TopChrome, lines 1–97).
+//
+// Non-breaking addition per ADR-019: nothing in App.tsx imports this yet.
+// Step 11 wires it in alongside the workspace switcher.
+
+import type { ReactNode } from "react";
+import { Icons } from "../icons";
+import type { WorkspaceTab } from "./workspaceTab";
+
+const TABS: readonly { id: WorkspaceTab; label: string; icon: ReactNode }[] = [
+  { id: "3d", label: "3D Model", icon: <Icons.Cube size={14} /> },
+  { id: "2d", label: "2D Plan", icon: <Icons.Plan size={14} /> },
+  { id: "export", label: "Export", icon: <Icons.Export size={14} /> },
+];
+
+type TopChromeProps = {
+  tab: WorkspaceTab;
+  setTab: (t: WorkspaceTab) => void;
+  projectName: string;
+  isImporting: boolean;
+  onShowSite: () => void;
+  onImport: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+};
+
+export function TopChrome({
+  tab,
+  setTab,
+  projectName,
+  isImporting,
+  onShowSite,
+  onImport,
+  onUndo,
+  onRedo,
+}: TopChromeProps) {
+  return (
+    <header className="relative flex h-11 min-h-11 items-center gap-3.5 border-b border-stroke bg-panel-2 px-3.5">
+      {/* Brand + project */}
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={onShowSite}
+          title="Show site & layers"
+          className="cursor-pointer rounded border border-transparent bg-transparent px-1.5 py-1 font-mono text-[11px] font-bold tracking-[3px] text-hi transition-all duration-100 hover:border-warm-edge hover:bg-warm-soft hover:text-warm"
+        >
+          MAQUETT
+        </button>
+        <div className="h-4 w-px bg-stroke" />
+        <button
+          type="button"
+          className="flex cursor-pointer items-center gap-2 rounded bg-transparent px-2.5 py-1 font-sans text-xs text-accent transition-colors hover:bg-[rgba(255,255,255,0.04)]"
+        >
+          <Icons.Folder size={13} />
+          <span>{projectName}</span>
+          <Icons.ChevDown size={10} />
+        </button>
+      </div>
+
+      {/* Workspace tabs — centered, absolute */}
+      <div className="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 gap-0.5 rounded-md border border-stroke bg-[rgba(0,0,0,0.25)] p-[3px]">
+        {TABS.map((t) => {
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`flex cursor-pointer items-center gap-2 rounded px-4 py-1.5 font-mono text-[11px] tracking-[1.5px] transition-all duration-100 ${
+                active
+                  ? "border border-warm-edge bg-warm-soft text-hi"
+                  : "border border-transparent text-dim hover:text-accent"
+              }`}
+            >
+              <span className={active ? "text-warm" : "text-dim"}>{t.icon}</span>
+              <span>{t.label.toUpperCase()}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Spacer pushes the right region to the edge */}
+      <div className="flex-1" />
+
+      {/* Undo / Redo / Import / autosave */}
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={onUndo}
+          title="Undo (⌘Z)"
+          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-accent transition-colors hover:bg-[rgba(255,255,255,0.04)]"
+        >
+          <Icons.Undo size={14} />
+        </button>
+        <button
+          type="button"
+          onClick={onRedo}
+          title="Redo (⌘⇧Z)"
+          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-accent transition-colors hover:bg-[rgba(255,255,255,0.04)]"
+        >
+          <Icons.Redo size={14} />
+        </button>
+        <div className="mx-1.5 h-4 w-px bg-stroke" />
+        <button
+          type="button"
+          onClick={onImport}
+          disabled={isImporting}
+          className="flex cursor-pointer items-center gap-1.5 rounded-[5px] border border-stroke bg-[rgba(0,0,0,0.2)] px-3 py-1.5 font-mono text-[11px] tracking-[0.8px] text-accent transition-colors hover:bg-[rgba(255,255,255,0.04)] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Icons.Map size={13} />
+          <span>{isImporting ? "IMPORTING…" : "IMPORT"}</span>
+        </button>
+        <div className="mx-1.5 h-4 w-px bg-stroke" />
+        <span className="px-1 font-mono text-[9px] tracking-[1px] text-dim">SAVED 2m ago</span>
+      </div>
+    </header>
+  );
+}
