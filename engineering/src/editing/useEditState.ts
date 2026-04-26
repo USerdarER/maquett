@@ -18,6 +18,8 @@ export type EditState = {
   isImporting: boolean;
 };
 
+// `renameBuilding` / `setBuildingFloors` added for Phase 3 Step 7
+// (Selection panel; wired at Step 11 per ADR-019).
 export type EditAction =
   | { type: "select"; id: string }
   | { type: "deselect" }
@@ -26,6 +28,8 @@ export type EditAction =
   | { type: "cancelDraw" }
   | { type: "addDrawPoint"; point: Vec2 }
   | { type: "setFloorCount"; n: number }
+  | { type: "renameBuilding"; id: string; name: string }
+  | { type: "setBuildingFloors"; id: string; n: number }
   | { type: "enterMeasureMode" }
   | { type: "cancelMeasure" }
   | { type: "addMeasurePoint"; point: Vec3 }
@@ -132,6 +136,23 @@ function reducer(state: EditState, action: EditAction): EditState {
     }
     case "setFloorCount": {
       return { ...state, floorCount: clampFloors(action.n) };
+    }
+    case "renameBuilding": {
+      return {
+        ...state,
+        buildings: state.buildings.map((b) =>
+          b.id === action.id ? { ...b, name: action.name } : b,
+        ),
+      };
+    }
+    case "setBuildingFloors": {
+      const n = clampFloors(action.n);
+      return {
+        ...state,
+        buildings: state.buildings.map((b) =>
+          b.id === action.id ? { ...b, floors: n } : b,
+        ),
+      };
     }
     case "startImport": {
       return { ...state, isImporting: true };
