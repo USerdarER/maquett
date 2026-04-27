@@ -62,7 +62,7 @@ export function TopoModel({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const canvasRef = useRef<HTMLElement | null>(null);
-  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | THREE.OrthographicCamera | null>(null);
   const dirLightRef = useRef<THREE.DirectionalLight | null>(null);
   const buildingsGroupRef = useRef<THREE.Group | null>(null);
   const roadsGroupRef = useRef<THREE.Group | null>(null);
@@ -118,6 +118,9 @@ export function TopoModel({
 
     const camera = new THREE.PerspectiveCamera(40, w / h, 0.1, 500);
     cameraRef.current = camera;
+    // The handle owns camera lifecycle from here on (Phase 3 Step 9).
+    // `setProjection` swaps the camera in place; `onCameraChanged` keeps
+    // `cameraRef.current` in sync for `useSceneInteraction`'s consumption.
 
     const { ambient, dirLight, fillLight } = createLights();
     scene.add(ambient);
@@ -151,7 +154,12 @@ export function TopoModel({
       dist: 90,
       target: new THREE.Vector3(50, 0, 50),
     };
-    const controls = attachCameraControls(renderer.domElement, camera, camRefs);
+    const controls = attachCameraControls(renderer.domElement, camera, camRefs, {
+      getViewport: () => ({ w: mount.clientWidth, h: mount.clientHeight }),
+      onCameraChanged: (next) => {
+        cameraRef.current = next;
+      },
+    });
     controls.updateCamera();
     controlsRef.current = controls;
 
@@ -161,15 +169,22 @@ export function TopoModel({
     const animate = () => {
       frameRef.current = requestAnimationFrame(animate);
       tickFrameClock(performance.now());
-      renderer.render(scene, camera);
+      renderer.render(scene, controls.getCamera());
     };
     animate();
 
     const onResize = () => {
       const nw = mount.clientWidth;
       const nh = mount.clientHeight;
-      camera.aspect = nw / nh;
-      camera.updateProjectionMatrix();
+      const cam = controls.getCamera();
+      if (cam instanceof THREE.PerspectiveCamera) {
+        cam.aspect = nw / nh;
+        cam.updateProjectionMatrix();
+      } else {
+        // Ortho frustum is recomputed inside controls.updateCamera() via
+        // the getViewport callback we passed at attach time.
+        controls.updateCamera();
+      }
       renderer.setSize(nw, nh);
     };
     window.addEventListener("resize", onResize);
