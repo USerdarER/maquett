@@ -151,20 +151,6 @@ export function buildTerrainMesh(): THREE.Mesh {
   return mesh;
 }
 
-export function buildBasePlatform(): THREE.Mesh {
-  const mat = new THREE.MeshStandardMaterial({
-    color: theme.platform,
-    roughness: 0.85,
-    metalness: 0.0,
-  });
-  // 20% larger than terrain so it visibly frames the model.
-  const geo = new THREE.BoxGeometry(activeTerrainW * 1.2, 2, activeTerrainH * 1.2);
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(activeTerrainW / 2, -2, activeTerrainH / 2);
-  mesh.receiveShadow = true;
-  return mesh;
-}
-
 function generateContourSegmentsRect(
   res: number,
   width: number,
