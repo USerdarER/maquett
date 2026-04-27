@@ -5,8 +5,17 @@ import { acquireMaterial, releaseMaterial, type MatRole } from "./materialCache"
 
 export type RoofShape = "pyramidal" | "conical" | "dome" | "onion";
 
+// `name` added for Phase 3 Step 7 (Selection panel; wired at Step 11 per ADR-019).
 export type Building = {
   id: string;
+  /**
+   * User-set display name. When undefined, the UI falls back to
+   * `Building #{i+1}` based on index in `state.buildings`. Optional so the
+   * existing seed/import data stays unchanged. Wired by Step 7's
+   * `SelectionPanel` via the `renameBuilding` reducer action; geometry code
+   * does not read this field.
+   */
+  name?: string;
   x: number;
   z: number;
   w: number;
