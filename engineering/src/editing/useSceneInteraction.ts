@@ -12,7 +12,7 @@ import {
 
 export type SceneInteractionRefs = {
   domElement: RefObject<HTMLElement | null>;
-  camera: RefObject<THREE.PerspectiveCamera | null>;
+  camera: RefObject<THREE.PerspectiveCamera | THREE.OrthographicCamera | null>;
   scene: RefObject<THREE.Scene | null>;
   buildingsGroup: RefObject<THREE.Group | null>;
   terrainMesh: RefObject<THREE.Mesh | null>;
