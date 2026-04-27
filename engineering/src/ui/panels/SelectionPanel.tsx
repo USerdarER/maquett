@@ -29,6 +29,8 @@
 import { useState, type ReactNode } from "react";
 import { Icons } from "../icons";
 import { Slider } from "../widgets/Slider";
+import { SectionLabel } from "../widgets/SectionLabel";
+import { NumberField } from "../widgets/NumberField";
 import { PanelShell } from "./PanelShell";
 import { useEditState } from "../../editing/useEditState";
 
@@ -238,56 +240,6 @@ export function SelectionPanel({ id }: SelectionPanelProps) {
         />
       </div>
     </PanelShell>
-  );
-}
-
-function SectionLabel({ children }: { children: ReactNode }) {
-  return (
-    <div className="mb-2.5 flex items-center justify-between">
-      <span className="font-mono text-[9px] uppercase tracking-[2px] text-dim">
-        {children}
-      </span>
-    </div>
-  );
-}
-
-function NumberField({
-  label,
-  value,
-  onChange,
-  suffix,
-  readOnly,
-}: {
-  label: string;
-  value: number;
-  onChange?: (n: number) => void;
-  suffix?: string;
-  readOnly?: boolean;
-}) {
-  return (
-    <label className="flex flex-col gap-1.5">
-      <span className="font-mono text-[10px] uppercase tracking-[1px] text-dim">
-        {label}
-      </span>
-      <div className="flex items-center gap-1 rounded border border-stroke bg-black/20 px-2 py-1.5">
-        <input
-          type="number"
-          value={value}
-          readOnly={readOnly}
-          onChange={
-            readOnly
-              ? undefined
-              : (e) => onChange?.(Number(e.target.value))
-          }
-          className={`w-full bg-transparent font-mono text-[12px] outline-none ${
-            readOnly ? "cursor-default text-dim" : "text-hi"
-          }`}
-        />
-        {suffix && (
-          <span className="font-mono text-[10px] text-dim">{suffix}</span>
-        )}
-      </div>
-    </label>
   );
 }
 
