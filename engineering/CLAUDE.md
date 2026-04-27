@@ -35,20 +35,54 @@ src/
 │   ├── terrain.ts
 │   ├── buildings.ts
 │   ├── roads.ts
+│   ├── landscape.ts
+│   ├── lighting.ts
+│   ├── materialCache.ts
 │   ├── cameraControls.ts
-│   └── lighting.ts
+│   └── frameClock.ts
 ├── editing/               # Edit-mode state + raycasting
 │   ├── useEditState.ts
+│   ├── useSceneInteraction.ts
 │   ├── selection.ts
 │   ├── drawMode.ts
+│   ├── measureMode.ts
 │   └── keybindings.ts
+├── geo/                   # Map-based import (Phase 2)
+│   ├── importOrchestrator.ts
+│   ├── osmImport.ts
+│   ├── elevationImport.ts
+│   ├── coordinateConvert.ts
+│   └── types.ts
 └── ui/                    # React UI
-    ├── SceneControls.tsx
-    ├── Toolbar.tsx
-    ├── DrawHint.tsx
-    └── widgets/
+    ├── MapPicker.tsx
+    ├── toolMode.ts
+    ├── icons/             # SVG icon set
+    │   └── index.tsx
+    ├── shell/             # Frame chrome around the workspace
+    │   ├── TopChrome.tsx
+    │   ├── StatusBar.tsx
+    │   ├── IconRail.tsx
+    │   ├── ViewportControls.tsx
+    │   ├── ContextHint.tsx
+    │   └── workspaceTab.ts
+    ├── workspaces/        # 3D / 2D / Export surfaces
+    │   ├── Workspace3D.tsx
+    │   ├── Workspace2D.tsx
+    │   └── WorkspaceExport.tsx
+    ├── panels/            # Right-side context + per-tool panels
+    │   ├── PanelShell.tsx
+    │   ├── DefaultPanel.tsx
+    │   ├── SelectionPanel.tsx
+    │   ├── ToolPanel.tsx
+    │   └── tools/         # One panel per tool (Draw, Measure, Extrude, …)
+    └── widgets/           # Form controls
         ├── Slider.tsx
-        └── Toggle.tsx
+        ├── Toggle.tsx
+        ├── NumberField.tsx
+        ├── RowToggle.tsx
+        ├── SectionLabel.tsx
+        ├── Kbd.tsx
+        └── KeybindingCard.tsx
 ```
 
 ## Commands
