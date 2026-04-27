@@ -2,7 +2,7 @@
 
 Living tracker. Update weekly.
 
-## Current phase: PHASE 3 — UI redesign to match Maquett Editor design (planned, 2026-04-26)
+## Current phase: PHASE 3 — UI redesign to match Maquett Editor design (shipped, 2026-04-27)
 
 **Goal:** Adopt the prototype shell (`design/handoff/editorPrototype/`) as the production editor UI. Wire the already-working features (select / delete / draw / measure / sun / layers / import) through the new chrome. Controls for unbuilt features render as visible no-op buttons so the visual end state is reached before the feature work behind it begins.
 
@@ -12,7 +12,7 @@ Living tracker. Update weekly.
 **Decision record:** ADR-019 in `DECISIONS.md`.
 **Roadmap:** `ROADMAP.md` → "Phase 3 — UI redesign".
 
-**Status:** Phase 2 work complete — Import from map (#17), polygon footprints / metric world (#19), architectural picker UX (#21), multipolygon imports (#22), `building:part` + scale-aware fog (#23, #24), measure tool (#25), Phase 2 prep cleanup. Phase 3 is the next planned phase.
+**Status:** Phase 3 shipped — UI redesign live in production after 12 sequential PRs (Steps 1–10 added shell components silently without wiring them, Step 11 / #57 was the big-bang cutover, Step 12 deleted the four orphaned files). Phase 2 editing foundation (Week 2–7 below) carries forward unchanged. Phase 4 not yet planned — candidates under "Notes for next phase".
 
 ---
 
@@ -178,6 +178,18 @@ None.
 - Driving the legend from `theme.ts` removes a class of "silent palette drift" bugs — change a scene color, the legend updates automatically. Phase 2 per-building color painting will need this anyway.
 
 **Next:** Phase 2 first feature — likely property panel for selected building (uses the new `--color-surface-raised`) or per-building color painting (uses the now-dynamic legend).
+
+### Week 8 (2026-04-27 →)
+**Planned:** ship Phase 3 — adopt the prototype shell as production editor UI.
+**Built:** Phase 3 closed in 12 sequential PRs against `engineering/docs/PHASE_3/SPEC.md`. **Steps 1–10 were silent** — each added new files (design tokens, icons, TopChrome, StatusBar, `toolMode.ts`, IconRail, DefaultPanel + PanelShell, SelectionPanel, ToolPanel + 11 tool sub-panels, ViewportControls + camera-handle extension, ContextHint) but `App.tsx` imported none of them, so the dev server kept showing the old UI for the entire ten-step run. **Step 11 (#57)** was the cutover: `App.tsx` switched over to `TopChrome` + active workspace + `StatusBar` in a single commit, the new chrome went live, and the four old shell files (`Toolbar` / `SceneControls` / `DrawHint` / `MeasureHint`) became orphaned. **Step 12** (this PR) deleted those four files, removed their TopoModel imports + JSX + the now-dead `liveMeasureDistance` state, and dropped the `setLiveMeasureDistance` parameter from `useSceneInteraction`. All 14 SPEC §"Verification flow" steps (lines 360–374) walk green. Module count dropped 76 → 74 in the build output — confirming no other consumers leaked references to the deleted code.
+**Learnings:**
+- The non-breaking-additions discipline of Steps 1–10 traded visible-progress-per-step for blast-radius isolation, and it earned its keep at Step 11. Each leaf was already type-checked / linted / built against the rest of the codebase in isolation before the cutover commit had to compose them. The cutover itself was almost all glue; the real risk had already been bled off across the prior PRs.
+- ADR-019's bet — "reach the visual end state before the feature work behind it begins" — held. Tool panels for Extrude / Reshape / Roof / Paint / Terrain / Annotate / Section render in full and look production, but every input is a no-op. That keeps the design surface and the engineering surface decoupled: Phase 4+ replaces stub behaviors one tool at a time without redoing the panel chrome.
+- React 19 made callback-prop camera-handle exposure (Workspace3D ↔ TopoModel) idiomatic compared to `forwardRef` + `useImperativeHandle`. The wrapped `WorkspaceCameraHandle` binds `frameAll()` to TopoModel's scene root so Workspace3D stays free of `three` imports — small surface, clean ownership.
+- React 19's new `react-hooks/set-state-in-effect` lint rule flagged the `siteRequest` counter → `setTool(null)` pattern in Workspace3D. Block-disabling with an inline justification is the right escape valve when the pattern is exactly what the SPEC prescribes (tool state lives inside Workspace3D per SPEC §Step 4 and can't be reached imperatively from App). Worth knowing as a class of friction with the new lint rules.
+- Step 12 was *strictly mechanical* (delete 4 files, drop their dependent imports/state). That's the cleanest test of whether Step 11's cutover was complete: a missed reference would have failed the build at delete time. It didn't — module count fell exactly as predicted, no compiler errors, no lint regressions.
+
+**Next:** Phase 4 candidates — see "Notes for next phase" below. The obvious first move is **Export workspace** (glTF / STL / PNG / SVG / PDF — all in-stack JS exporters, replaces the `WorkspaceExport` placeholder). **Section cut tool** is the high-wow / low-risk follow-up (Three.js clipping planes against the existing scene). **Polygon footprints + multi-select** unlock the rest of the editing toolset.
 
 ---
 

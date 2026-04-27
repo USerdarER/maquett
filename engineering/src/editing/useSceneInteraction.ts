@@ -6,7 +6,6 @@ import { buildPreviewLoop, clearPreview, pickGroundPoint } from "./drawMode";
 import {
   buildMeasureGroup,
   clearMeasureGroup,
-  distanceBetween,
   pickPoint3D,
 } from "./measureMode";
 
@@ -25,7 +24,6 @@ export function useSceneInteraction(
   ready: boolean,
   state: EditState,
   dispatch: Dispatch<EditAction>,
-  setLiveMeasureDistance: (d: number | null) => void,
 ): void {
   useEffect(() => {
     if (!ready) return;
@@ -43,7 +41,6 @@ export function useSceneInteraction(
     const measureRef = refs.measureGroup;
     if (state.mode !== "measure" || state.measurePoints.length === 0) {
       clearMeasureGroup(scene, measureRef);
-      setLiveMeasureDistance(null);
     } else if (state.measurePoints.length === 1) {
       clearMeasureGroup(scene, measureRef);
       const group = buildMeasureGroup(state.measurePoints[0], null);
@@ -55,7 +52,6 @@ export function useSceneInteraction(
       const group = buildMeasureGroup(p1, p2);
       scene.add(group);
       measureRef.current = group;
-      setLiveMeasureDistance(null);
     }
 
     const onClick = (ev: MouseEvent) => {
@@ -90,7 +86,6 @@ export function useSceneInteraction(
         const group = buildMeasureGroup(state.measurePoints[0], point);
         scene.add(group);
         refs.measureGroup.current = group;
-        setLiveMeasureDistance(distanceBetween(state.measurePoints[0], point));
       }
     };
 
@@ -100,5 +95,5 @@ export function useSceneInteraction(
       domElement.removeEventListener("click", onClick);
       domElement.removeEventListener("mousemove", onMouseMove);
     };
-  }, [refs, ready, state, dispatch, setLiveMeasureDistance]);
+  }, [refs, ready, state, dispatch]);
 }

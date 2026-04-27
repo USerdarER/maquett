@@ -22,8 +22,6 @@ import { clearPreview } from "../editing/drawMode";
 import { clearMeasureGroup } from "../editing/measureMode";
 import { useSceneInteraction, type SceneInteractionRefs } from "../editing/useSceneInteraction";
 import { tickFrameClock } from "./frameClock";
-import { DrawHint } from "../ui/DrawHint";
-import { MeasureHint } from "../ui/MeasureHint";
 
 // ---------------------------------------------------------------------------
 // Dispose helper — safely disposes geometries + deduplicated materials
@@ -98,7 +96,6 @@ export function TopoModel({
   const { state, dispatch } = useEditState();
 
   const [ready, setReady] = useState(false);
-  const [liveMeasureDistance, setLiveMeasureDistance] = useState<number | null>(null);
 
   const interactionRefs = useMemo<SceneInteractionRefs>(
     () => ({
@@ -112,7 +109,7 @@ export function TopoModel({
     }),
     [],
   );
-  useSceneInteraction(interactionRefs, ready, state, dispatch, setLiveMeasureDistance);
+  useSceneInteraction(interactionRefs, ready, state, dispatch);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -438,16 +435,6 @@ export function TopoModel({
         <span className="text-[9px] text-warm font-mono font-bold">N</span>
         <span className="text-sm text-hi leading-none">↑</span>
       </div>
-
-      {state.mode === "draw" && <DrawHint pointsPlaced={state.drawPoints.length} />}
-
-      {state.mode === "measure" && (
-        <MeasureHint
-          pointsPlaced={state.measurePoints.length as 0 | 1 | 2}
-          liveDistance={liveMeasureDistance}
-          committedDistance={state.measureDistance}
-        />
-      )}
 
       {state.buildings.length === 0 && state.mode === "idle" && (
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-dim font-mono text-xs tracking-[2px] pointer-events-none text-center">
