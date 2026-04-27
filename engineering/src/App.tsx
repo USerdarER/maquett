@@ -1,23 +1,51 @@
+// Phase 3 cutover landed at Step 11; the old shell (Toolbar + SceneControls
+// + DrawHint/MeasureHint inside TopoModel) is replaced by TopChrome + active
+// workspace + StatusBar. The four orphaned UI files are deleted in Step 12.
+//
+// State that lives at this level (per SPEC §Step 11):
+// - `tab`         : active workspace, persists across workspace remounts.
+// - `vis`         : 7-key Record<LayerId, boolean>. Buildings/Roads/Contours
+//                   reach TopoModel; the other 4 are stub layer toggles.
+// - `sun`         : { az, el }. Replaces today's `lightAngle`/`lightElevation`
+//                   scalars without changing the numerics.
+// - `siteRequest` : counter prop bumped by the brand button; flows into
+//                   Workspace3D so an effect can clear the active tool.
+// - import flow   : showMapPicker, importError — global overlays, sibling of
+//                   the workspace column.
+
 import { useState, useCallback } from "react";
 import { EditStateProvider, useEditState } from "./editing/useEditState";
 import { useKeybindings } from "./editing/keybindings";
-import { TopoModel } from "./scene/TopoModel";
-import { SceneControls } from "./ui/SceneControls";
-import { Toolbar } from "./ui/Toolbar";
+import { TopChrome } from "./ui/shell/TopChrome";
+import { StatusBar } from "./ui/shell/StatusBar";
+import type { WorkspaceTab } from "./ui/shell/workspaceTab";
+import { Workspace3D } from "./ui/workspaces/Workspace3D";
+import { Workspace2D } from "./ui/workspaces/Workspace2D";
+import { WorkspaceExport } from "./ui/workspaces/WorkspaceExport";
+import type { VisState, SunState } from "./ui/panels/DefaultPanel";
 import { MapPicker } from "./ui/MapPicker";
 import { importFromBbox } from "./geo/importOrchestrator";
 import { ImportError } from "./geo/types";
 import type { BBox } from "./geo/types";
 
+const ALL_VISIBLE: VisState = {
+  buildings: true,
+  roads: true,
+  terrain: true,
+  contours: true,
+  trees: true,
+  annotations: true,
+  sections: true,
+};
+
 function AppShell() {
   const { state, dispatch } = useEditState();
   useKeybindings(state, dispatch);
 
-  const [showBuildings, setShowBuildings] = useState(true);
-  const [showRoads, setShowRoads] = useState(true);
-  const [showContours, setShowContours] = useState(true);
-  const [lightAngle, setLightAngle] = useState(45);
-  const [lightElevation, setLightElevation] = useState(55);
+  const [tab, setTab] = useState<WorkspaceTab>("3d");
+  const [vis, setVis] = useState<VisState>(ALL_VISIBLE);
+  const [sun, setSun] = useState<SunState>({ az: 45, el: 55 });
+  const [siteRequest, setSiteRequest] = useState(0);
   const [showMapPicker, setShowMapPicker] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
 
@@ -40,52 +68,60 @@ function AppShell() {
         dispatch({ type: "importScene", scene });
       } catch (err) {
         dispatch({ type: "cancelImport" });
-        if (err instanceof ImportError) {
-          setImportError(err.message);
-        } else {
-          setImportError("An unexpected error occurred during import.");
-        }
+        setImportError(
+          err instanceof ImportError
+            ? err.message
+            : "An unexpected error occurred during import.",
+        );
       }
     },
     [dispatch],
   );
 
+  // Brand button: switch to 3D, deselect, bump siteRequest. Workspace3D
+  // listens to the counter and clears its active tool.
+  const handleShowSite = useCallback(() => {
+    setTab("3d");
+    setSiteRequest((c) => c + 1);
+    dispatch({ type: "deselect" });
+  }, [dispatch]);
+
   return (
-    <div className="w-full h-screen bg-bg flex overflow-hidden font-sans">
-      <SceneControls
-        showBuildings={showBuildings}
-        setShowBuildings={setShowBuildings}
-        showRoads={showRoads}
-        setShowRoads={setShowRoads}
-        showContours={showContours}
-        setShowContours={setShowContours}
-        lightAngle={lightAngle}
-        setLightAngle={setLightAngle}
-        lightElevation={lightElevation}
-        setLightElevation={setLightElevation}
-        buildingCount={state.buildings.length}
+    <div className="flex h-screen w-full flex-col overflow-hidden bg-bg font-sans">
+      <TopChrome
+        tab={tab}
+        setTab={setTab}
+        projectName="Untitled Project"
+        isImporting={state.isImporting}
+        onShowSite={handleShowSite}
+        onImport={handleOpenMapPicker}
+        onUndo={() => {}}
+        onRedo={() => {}}
       />
-      <div className="flex-1 relative">
-        <TopoModel
-          showBuildings={showBuildings}
-          showRoads={showRoads}
-          showContours={showContours}
-          lightAngle={lightAngle}
-          lightElevation={lightElevation}
+      {tab === "3d" && (
+        <Workspace3D
+          vis={vis}
+          setVis={setVis}
+          sun={sun}
+          setSun={setSun}
+          siteRequest={siteRequest}
         />
-        <Toolbar onImport={handleOpenMapPicker} isImporting={state.isImporting} />
-        {importError && (
-          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-panel border border-warm text-warm font-mono text-[10px] px-4 py-2 rounded-md max-w-xs text-center">
-            {importError}
-            <button
-              onClick={() => setImportError(null)}
-              className="ml-3 text-dim hover:text-hi cursor-pointer"
-            >
-              ✕
-            </button>
-          </div>
-        )}
-      </div>
+      )}
+      {tab === "2d" && <Workspace2D />}
+      {tab === "export" && <WorkspaceExport />}
+      <StatusBar tab={tab} />
+      {importError && (
+        <div className="fixed top-16 left-1/2 z-50 max-w-xs -translate-x-1/2 rounded-md border border-warm bg-panel px-4 py-2 text-center font-mono text-[10px] text-warm">
+          {importError}
+          <button
+            type="button"
+            onClick={() => setImportError(null)}
+            className="ml-3 cursor-pointer text-dim hover:text-hi"
+          >
+            ✕
+          </button>
+        </div>
+      )}
       {showMapPicker && (
         <MapPicker onConfirm={handleConfirmBbox} onCancel={handleCancelMapPicker} />
       )}

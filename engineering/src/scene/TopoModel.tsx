@@ -43,12 +43,31 @@ function disposeSceneObject(obj: THREE.Object3D): void {
   materials.forEach((m) => m.dispose());
 }
 
+// ---------------------------------------------------------------------------
+// Workspace camera handle — exposed via the `onControlsReady` prop. A wrapped
+// subset of `CameraControlsHandle` bound to the scene root, so consumers
+// don't need access to `THREE.Object3D`. Phase 3 Step 11+: Workspace3D's
+// ViewportControls calls these.
+// ---------------------------------------------------------------------------
+export type WorkspaceCameraHandle = {
+  setProjection: (kind: "persp" | "ortho") => void;
+  animateToView: (view: "iso" | "top" | "front" | "side") => void;
+  frameAll: () => void;
+};
+
 type Props = {
   showBuildings: boolean;
   showRoads: boolean;
   showContours: boolean;
   lightAngle: number;
   lightElevation: number;
+  /**
+   * Called once when the camera + scene are ready (with a scene-bound handle),
+   * and again with `null` on unmount. Optional — only Workspace3D (Phase 3
+   * Step 11+) consumes it. Wrapped because `frameAll` needs the scene root,
+   * which TopoModel owns.
+   */
+  onControlsReady?: (handle: WorkspaceCameraHandle | null) => void;
 };
 
 export function TopoModel({
@@ -57,6 +76,7 @@ export function TopoModel({
   showContours,
   lightAngle,
   lightElevation,
+  onControlsReady,
 }: Props) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -379,6 +399,24 @@ export function TopoModel({
       clearPreview(scene, previewLineRef);
     }
   }, [state.mode, state.drawPoints]);
+
+  // Publish a wrapped camera handle to the parent (Phase 3 Step 11+).
+  // Gated on `ready` so the refs are populated before we wrap. The handle
+  // binds `frameAll` to this TopoModel's scene root, keeping callers free of
+  // THREE imports. On unmount, emit `null` so the parent can clear its mirror.
+  useEffect(() => {
+    if (!ready) return;
+    const controls = controlsRef.current;
+    const scene = sceneRef.current;
+    if (!controls || !scene || !onControlsReady) return;
+    const handle: WorkspaceCameraHandle = {
+      setProjection: (kind) => controls.setProjection(kind),
+      animateToView: (view) => controls.animateToView(view),
+      frameAll: () => controls.frameAll(scene),
+    };
+    onControlsReady(handle);
+    return () => onControlsReady(null);
+  }, [ready, onControlsReady]);
 
   return (
     <div className="absolute inset-0">
