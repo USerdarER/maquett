@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { theme } from "../theme";
 import {
-  buildBasePlatform,
   buildContourGroup,
   buildTerrainMesh,
   setHeightFn,
@@ -87,7 +86,6 @@ export function TopoModel({
   const contoursGroupRef = useRef<THREE.Group | null>(null);
   const landscapeGroupRef = useRef<THREE.Group | null>(null);
   const terrainMeshRef = useRef<THREE.Mesh | null>(null);
-  const basePlatformRef = useRef<THREE.Mesh | null>(null);
   const previewLineRef = useRef<THREE.Line | null>(null);
   const measureGroupRef = useRef<THREE.Group | null>(null);
   const controlsRef = useRef<CameraControlsHandle | null>(null);
@@ -144,10 +142,6 @@ export function TopoModel({
     scene.add(dirLight);
     scene.add(fillLight);
     dirLightRef.current = dirLight;
-
-    const platform = buildBasePlatform();
-    scene.add(platform);
-    basePlatformRef.current = platform;
 
     const terrain = buildTerrainMesh();
     scene.add(terrain);
@@ -222,7 +216,6 @@ export function TopoModel({
       if (contoursGroupRef.current) disposeSceneObject(contoursGroupRef.current);
       if (roadsGroupRef.current) disposeSceneObject(roadsGroupRef.current);
       if (landscapeGroupRef.current) disposeSceneObject(landscapeGroupRef.current);
-      if (basePlatformRef.current) disposeSceneObject(basePlatformRef.current);
       // Restore fog + camera far plane so a hot-reload / next mount starts
       // from the procedural-mode defaults (mirrors resetTerrainBounds).
       if (sceneRef.current?.fog instanceof THREE.Fog) {
@@ -281,17 +274,7 @@ export function TopoModel({
     // 2. Hot-swap height function — buildings effect picks this up
     setHeightFn(makeGetHeightFromGrid(elevationGrid, worldWidth, worldHeight));
 
-    // 3. Rebuild base platform (size depends on bounds)
-    const oldPlatform = basePlatformRef.current;
-    if (oldPlatform) {
-      scene.remove(oldPlatform);
-      disposeSceneObject(oldPlatform);
-    }
-    const newPlatform = buildBasePlatform();
-    scene.add(newPlatform);
-    basePlatformRef.current = newPlatform;
-
-    // 4. Rebuild terrain mesh
+    // 3. Rebuild terrain mesh
     const oldTerrain = terrainMeshRef.current;
     if (oldTerrain) {
       scene.remove(oldTerrain);
@@ -301,7 +284,7 @@ export function TopoModel({
     scene.add(newTerrain);
     terrainMeshRef.current = newTerrain;
 
-    // 5. Rebuild contour group
+    // 4. Rebuild contour group
     const oldContours = contoursGroupRef.current;
     if (oldContours) {
       scene.remove(oldContours);
@@ -312,7 +295,7 @@ export function TopoModel({
     scene.add(newContours);
     contoursGroupRef.current = newContours;
 
-    // 6. Rebuild road group (OSM paths or procedural fallback)
+    // 5. Rebuild road group (OSM paths or procedural fallback)
     const oldRoads = roadsGroupRef.current;
     if (oldRoads) {
       scene.remove(oldRoads);
@@ -323,7 +306,7 @@ export function TopoModel({
     scene.add(newRoads);
     roadsGroupRef.current = newRoads;
 
-    // 7. Rebuild landscape group (parks, water, trees) — empty for non-imports.
+    // 6. Rebuild landscape group (parks, water, trees) — empty for non-imports.
     const oldLandscape = landscapeGroupRef.current;
     if (oldLandscape) {
       scene.remove(oldLandscape);
@@ -336,7 +319,7 @@ export function TopoModel({
     scene.add(newLandscape);
     landscapeGroupRef.current = newLandscape;
 
-    // 8. Recenter the camera at the new world centre, scale zoom limits
+    // 7. Recenter the camera at the new world centre, scale zoom limits
     const longest = Math.max(worldWidth, worldHeight);
     if (controlsRef.current) {
       // Distance ~longest dim gives a comfortable framing for any bbox.
@@ -349,7 +332,7 @@ export function TopoModel({
       );
     }
 
-    // 9. Scale fog + camera far plane to the new world. The original 150/300
+    // 8. Scale fog + camera far plane to the new world. The original 150/300
     //    fog and 500 m far plane were tuned for the procedural 100 m world;
     //    on metric imports the camera is allowed out to longest*4, easily
     //    putting the model in the fog ramp. longest*5 keeps fog as a horizon
