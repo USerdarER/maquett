@@ -22,6 +22,8 @@
 import type { ReactNode } from "react";
 import { Icons } from "../icons";
 import { Slider } from "../widgets/Slider";
+import { SectionLabel } from "../widgets/SectionLabel";
+import { RowToggle } from "../widgets/RowToggle";
 import { PanelShell } from "./PanelShell";
 import { useEditState } from "../../editing/useEditState";
 import type { BBox } from "../../geo/types";
@@ -184,23 +186,6 @@ export function DefaultPanel({
   );
 }
 
-function SectionLabel({
-  children,
-  right,
-}: {
-  children: ReactNode;
-  right?: ReactNode;
-}) {
-  return (
-    <div className="mb-2.5 flex items-center justify-between">
-      <span className="font-mono text-[9px] uppercase tracking-[2px] text-dim">
-        {children}
-      </span>
-      {right}
-    </div>
-  );
-}
-
 function LayerRow({
   id,
   count,
@@ -249,37 +234,3 @@ function LayerRow({
   );
 }
 
-function RowToggle({
-  icon,
-  label,
-  active,
-  onClick,
-}: {
-  icon: ReactNode;
-  label: string;
-  active: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`flex w-full cursor-pointer items-center gap-2 rounded-md border px-2.5 py-2 font-mono text-[11px] tracking-[0.4px] transition-all duration-150 ${
-        active
-          ? "border-warm-edge bg-warm-soft text-hi"
-          : "border-stroke bg-black/15 text-accent"
-      }`}
-    >
-      <span className={`inline-flex ${active ? "text-warm" : "text-dim"}`}>
-        {icon}
-      </span>
-      <span className="flex-1 text-left">{label}</span>
-      <span
-        className={`h-1.5 w-1.5 rounded-full border ${
-          active ? "border-warm bg-warm" : "border-dim-2 bg-transparent"
-        }`}
-      />
-    </button>
-  );
-}
