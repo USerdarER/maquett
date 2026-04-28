@@ -1,4 +1,4 @@
-import { useEffect, type Dispatch, type RefObject, type MutableRefObject } from "react";
+import { useEffect, useRef, type Dispatch, type RefObject, type MutableRefObject } from "react";
 import * as THREE from "three";
 import type { EditAction, EditState } from "./useEditState";
 import { pickBuildingId } from "./selection";
@@ -25,6 +25,17 @@ export function useSceneInteraction(
   state: EditState,
   dispatch: Dispatch<EditAction>,
 ): void {
+  // Mirror live state into a ref so the click/mousemove handlers can read the
+  // freshest reducer state without the listener-attach effect re-running on
+  // every state change. The ref update runs after every render; user events
+  // can only fire after commit, so handlers always see the latest value.
+  const latestStateRef = useRef(state);
+  useEffect(() => {
+    latestStateRef.current = state;
+  });
+
+  // Effect 1 — listener attach. Mounts click + mousemove once per
+  // ready/refs/dispatch change, never tears down on draw/measure mousemove.
   useEffect(() => {
     if (!ready) return;
     const domElement = refs.domElement.current;
@@ -34,56 +45,38 @@ export function useSceneInteraction(
     const terrainMesh = refs.terrainMesh.current;
     if (!domElement || !camera || !scene || !buildingsGroup || !terrainMesh) return;
 
-    // Overlay sync. Mirrors `state.measurePoints` to the scene so a click
-    // (which only dispatches into the reducer) gets a guaranteed rebuild
-    // even if no mousemove follows. Mousemove still owns the live cursor
-    // preview while the user is between point 1 and point 2.
-    const measureRef = refs.measureGroup;
-    if (state.mode !== "measure" || state.measurePoints.length === 0) {
-      clearMeasureGroup(scene, measureRef);
-    } else if (state.measurePoints.length === 1) {
-      clearMeasureGroup(scene, measureRef);
-      const group = buildMeasureGroup(state.measurePoints[0], null);
-      scene.add(group);
-      measureRef.current = group;
-    } else {
-      clearMeasureGroup(scene, measureRef);
-      const [p1, p2] = state.measurePoints;
-      const group = buildMeasureGroup(p1, p2);
-      scene.add(group);
-      measureRef.current = group;
-    }
-
     const onClick = (ev: MouseEvent) => {
       if (ev.button !== 0) return;
-      if (state.mode === "idle") {
+      const s = latestStateRef.current;
+      if (s.mode === "idle") {
         const id = pickBuildingId(ev, domElement, camera, buildingsGroup);
         if (id) dispatch({ type: "select", id });
-        else if (state.selectedId !== null) dispatch({ type: "deselect" });
-      } else if (state.mode === "draw") {
+        else if (s.selectedId !== null) dispatch({ type: "deselect" });
+      } else if (s.mode === "draw") {
         const point = pickGroundPoint(ev, domElement, camera, terrainMesh);
         if (point) dispatch({ type: "addDrawPoint", point });
-      } else if (state.mode === "measure") {
+      } else if (s.mode === "measure") {
         const point = pickPoint3D(ev, domElement, camera, [terrainMesh, buildingsGroup]);
         if (point) dispatch({ type: "addMeasurePoint", point });
       }
     };
 
     const onMouseMove = (ev: MouseEvent) => {
-      if (state.mode === "draw" && state.drawPoints.length === 1) {
+      const s = latestStateRef.current;
+      if (s.mode === "draw" && s.drawPoints.length === 1) {
         const point = pickGroundPoint(ev, domElement, camera, terrainMesh);
         if (!point) return;
         clearPreview(scene, refs.previewLine);
-        const line = buildPreviewLoop(state.drawPoints[0], point, 0.4);
+        const line = buildPreviewLoop(s.drawPoints[0], point, 0.4);
         scene.add(line);
         refs.previewLine.current = line;
         return;
       }
-      if (state.mode === "measure" && state.measurePoints.length === 1) {
+      if (s.mode === "measure" && s.measurePoints.length === 1) {
         const point = pickPoint3D(ev, domElement, camera, [terrainMesh, buildingsGroup]);
         if (!point) return;
         clearMeasureGroup(scene, refs.measureGroup);
-        const group = buildMeasureGroup(state.measurePoints[0], point);
+        const group = buildMeasureGroup(s.measurePoints[0], point);
         scene.add(group);
         refs.measureGroup.current = group;
       }
@@ -95,5 +88,26 @@ export function useSceneInteraction(
       domElement.removeEventListener("click", onClick);
       domElement.removeEventListener("mousemove", onMouseMove);
     };
-  }, [refs, ready, state, dispatch]);
+  }, [refs, ready, dispatch]);
+
+  // Effect 2 — measure-overlay sync. Mirrors `state.measurePoints` to the
+  // scene so a click (which only dispatches into the reducer) gets a
+  // guaranteed rebuild even if no mousemove follows. Mousemove (in effect 1)
+  // still owns the live cursor preview while the user is between points.
+  useEffect(() => {
+    if (!ready) return;
+    const scene = refs.scene.current;
+    if (!scene) return;
+    const measureRef = refs.measureGroup;
+
+    if (state.mode !== "measure" || state.measurePoints.length === 0) {
+      clearMeasureGroup(scene, measureRef);
+      return;
+    }
+    clearMeasureGroup(scene, measureRef);
+    const [p1, p2] = state.measurePoints;
+    const group = buildMeasureGroup(p1, p2 ?? null);
+    scene.add(group);
+    measureRef.current = group;
+  }, [refs, ready, state.mode, state.measurePoints]);
 }
