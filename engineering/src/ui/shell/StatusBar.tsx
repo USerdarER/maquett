@@ -13,9 +13,7 @@ import { useFrameRate } from "../../scene/frameClock";
 import type { BBox } from "../../geo/types";
 import type { WorkspaceTab } from "./workspaceTab";
 
-// Sourcing the version dynamically (Vite `define` or package.json import) is
-// intentionally deferred — see SPEC.md Step 3 fallback. Bump on release.
-const APP_VERSION = "v0.1.0-prototype";
+const APP_VERSION = `v${__APP_VERSION__}`;
 
 const PROCEDURAL_BBOX_LABEL = "PROCEDURAL · 100m × 100m";
 const PROCEDURAL_SIDE_M = 100;
