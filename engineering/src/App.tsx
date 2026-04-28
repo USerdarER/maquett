@@ -3,7 +3,9 @@
 // workspace + StatusBar. The four orphaned UI files are deleted in Step 12.
 //
 // State that lives at this level (per SPEC §Step 11):
-// - `tab`         : active workspace, persists across workspace remounts.
+// - `tab`         : active workspace. All three workspaces stay mounted;
+//                   inactive ones are toggled via `display: none` so 3D's
+//                   WebGL context, camera, and selection survive tab swaps.
 // - `vis`         : 7-key Record<LayerId, boolean>. Buildings/Roads/Contours
 //                   reach TopoModel; the other 4 are stub layer toggles.
 // - `sun`         : { az, el }. Replaces today's `lightAngle`/`lightElevation`
@@ -104,7 +106,15 @@ function AppShell() {
         onUndo={() => {}}
         onRedo={() => {}}
       />
-      {tab === "3d" && (
+      {/*
+        All three workspaces stay mounted; the inactive ones go to
+        `display: none` so 3D's WebGL context (renderer, scene, camera,
+        selection) survives a tab swap. The wrappers are the flex slots —
+        each one is `flex flex-1 min-h-0` when active so the workspace's
+        own `flex-1` root fills the available height and its inner row
+        layout (IconRail / viewport / panel) survives.
+      */}
+      <div className={tab === "3d" ? "flex flex-1 min-h-0" : "hidden"}>
         <Workspace3D
           vis={vis}
           setVis={setVis}
@@ -112,9 +122,13 @@ function AppShell() {
           setSun={setSun}
           siteRequest={siteRequest}
         />
-      )}
-      {tab === "2d" && <Workspace2D />}
-      {tab === "export" && <WorkspaceExport />}
+      </div>
+      <div className={tab === "2d" ? "flex flex-1 min-h-0" : "hidden"}>
+        <Workspace2D />
+      </div>
+      <div className={tab === "export" ? "flex flex-1 min-h-0" : "hidden"}>
+        <WorkspaceExport />
+      </div>
       <StatusBar tab={tab} />
       {importError && (
         <div className="fixed top-16 left-1/2 z-50 max-w-xs -translate-x-1/2 rounded-md border border-warm bg-panel px-4 py-2 text-center font-mono text-[10px] text-warm">
