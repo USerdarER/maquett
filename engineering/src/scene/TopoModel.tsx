@@ -12,7 +12,7 @@ import {
 import { buildRoadGroup } from "./roads";
 import { rebuildBuildingsGroup } from "./buildings";
 import { buildLandscapeGroup } from "./landscape";
-import { createLights, updateSun } from "./lighting";
+import { createLights, updateSun, updateShadowFrustum } from "./lighting";
 import { attachCameraControls, type CameraControlsHandle, type CameraRefs } from "./cameraControls";
 import { useEditState } from "../editing/useEditState";
 import { makeGetHeightFromGrid } from "../geo/elevationImport";
@@ -346,11 +346,22 @@ export function TopoModel({
       cameraRef.current.updateProjectionMatrix();
     }
 
+    // 9. Anchor sun orbit + shadow frustum to the new scene bounds. Both read
+    //    getTerrainBounds() set in step 1, so this must run after. updateSun
+    //    re-orbits around the bbox centre with a radius that scales to the
+    //    longest dim; updateShadowFrustum sizes the orthographic projection so
+    //    corner shadows are not clipped on imports > 100 m.
+    if (dirLightRef.current) {
+      updateShadowFrustum(dirLightRef.current);
+      updateSun(dirLightRef.current, lightAngle, lightElevation);
+    }
+
     return () => {
       resetHeightFn();
     };
-  // showContours / showRoads are intentionally omitted — visibility is managed
-  // by their own effects. This effect only runs on import changes.
+  // showContours / showRoads / lightAngle / lightElevation are intentionally
+  // omitted — visibility and slider changes are handled by their own effects.
+  // This effect only runs on import changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.importedScene]);
 
