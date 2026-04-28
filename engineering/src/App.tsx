@@ -26,6 +26,7 @@ import { Workspace2D } from "./ui/workspaces/Workspace2D";
 import { WorkspaceExport } from "./ui/workspaces/WorkspaceExport";
 import type { VisState, SunState } from "./ui/panels/DefaultPanel";
 import { importFromBbox } from "./geo/importOrchestrator";
+import type { ImportStep } from "./geo/importOrchestrator";
 import { ImportError } from "./geo/types";
 import type { BBox } from "./geo/types";
 
@@ -56,6 +57,7 @@ function AppShell() {
   const [siteRequest, setSiteRequest] = useState(0);
   const [showMapPicker, setShowMapPicker] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [importStep, setImportStep] = useState<ImportStep | null>(null);
 
   const handleOpenMapPicker = useCallback(() => {
     setImportError(null);
@@ -70,9 +72,10 @@ function AppShell() {
     async (bbox: BBox) => {
       setShowMapPicker(false);
       setImportError(null);
+      setImportStep(null);
       dispatch({ type: "startImport" });
       try {
-        const scene = await importFromBbox(bbox);
+        const scene = await importFromBbox(bbox, setImportStep);
         dispatch({ type: "importScene", scene });
       } catch (err) {
         dispatch({ type: "cancelImport" });
@@ -81,6 +84,8 @@ function AppShell() {
             ? err.message
             : "An unexpected error occurred during import.",
         );
+      } finally {
+        setImportStep(null);
       }
     },
     [dispatch],
@@ -101,6 +106,7 @@ function AppShell() {
         setTab={setTab}
         projectName="Untitled Project"
         isImporting={state.isImporting}
+        importStep={importStep}
         onShowSite={handleShowSite}
         onImport={handleOpenMapPicker}
         onUndo={() => {}}

@@ -10,6 +10,7 @@
 import type { ReactNode } from "react";
 import { Icons } from "../icons";
 import type { WorkspaceTab } from "./workspaceTab";
+import type { ImportStep } from "../../geo/importOrchestrator";
 
 const TABS: readonly { id: WorkspaceTab; label: string; icon: ReactNode }[] = [
   { id: "3d", label: "3D Model", icon: <Icons.Cube size={14} /> },
@@ -17,11 +18,22 @@ const TABS: readonly { id: WorkspaceTab; label: string; icon: ReactNode }[] = [
   { id: "export", label: "Export", icon: <Icons.Export size={14} /> },
 ];
 
+// Compact mono-cap labels for each import phase. The "n/3" suffix gives the
+// user a sense of forward motion across the sequential phase boundaries —
+// even though elevation+OSM run in parallel under the hood, the banner
+// advances in three discrete steps (see importOrchestrator.ts).
+const IMPORT_STEP_LABELS: Record<ImportStep, string> = {
+  elevation: "ELEVATION… 1/3",
+  osm: "MAP DATA… 2/3",
+  building: "ASSEMBLY… 3/3",
+};
+
 type TopChromeProps = {
   tab: WorkspaceTab;
   setTab: (t: WorkspaceTab) => void;
   projectName: string;
   isImporting: boolean;
+  importStep: ImportStep | null;
   onShowSite: () => void;
   onImport: () => void;
   onUndo: () => void;
@@ -33,11 +45,20 @@ export function TopChrome({
   setTab,
   projectName,
   isImporting,
+  importStep,
   onShowSite,
   onImport,
   onUndo,
   onRedo,
 }: TopChromeProps) {
+  // Fall back to the generic label when isImporting is true but no step has
+  // landed yet (the gap between dispatch("startImport") and the first
+  // onProgress("elevation") call is short but observable).
+  const importLabel = isImporting
+    ? importStep
+      ? IMPORT_STEP_LABELS[importStep]
+      : "IMPORTING…"
+    : "IMPORT";
   return (
     <header className="relative flex h-11 min-h-11 items-center gap-3.5 border-b border-stroke bg-panel-2 px-3.5">
       {/* Brand + project */}
@@ -115,7 +136,7 @@ export function TopChrome({
           className="flex cursor-pointer items-center gap-1.5 rounded-[5px] border border-stroke bg-[rgba(0,0,0,0.2)] px-3 py-1.5 font-mono text-[11px] tracking-[0.8px] text-accent transition-colors hover:bg-[rgba(255,255,255,0.04)] disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Icons.Map size={13} />
-          <span>{isImporting ? "IMPORTING…" : "IMPORT"}</span>
+          <span>{importLabel}</span>
         </button>
         <div className="mx-1.5 h-4 w-px bg-stroke" />
         <span className="px-1 font-mono text-[9px] tracking-[1px] text-dim">SAVED 2m ago</span>
