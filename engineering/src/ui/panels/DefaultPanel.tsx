@@ -26,7 +26,7 @@ import { SectionLabel } from "../widgets/SectionLabel";
 import { RowToggle } from "../widgets/RowToggle";
 import { PanelShell } from "./PanelShell";
 import { useEditState } from "../../editing/useEditState";
-import type { BBox } from "../../geo/types";
+import { formatBboxCenter } from "../format";
 
 export type LayerId =
   | "buildings"
@@ -81,16 +81,6 @@ const LAYER_LABELS: Record<LayerId, string> = {
   annotations: "Annotations",
   sections: "Section Cuts",
 };
-
-// Duplicate of StatusBar.tsx::formatBboxCenter — extracting would touch
-// StatusBar (Step 6 is non-breaking). Step 11/12 can dedupe.
-function formatBboxCenter(b: BBox): string {
-  const lat = (b.north + b.south) / 2;
-  const lng = (b.east + b.west) / 2;
-  const latStr = `${Math.abs(lat).toFixed(4)}°${lat >= 0 ? "N" : "S"}`;
-  const lngStr = `${Math.abs(lng).toFixed(4)}°${lng >= 0 ? "E" : "W"}`;
-  return `${latStr} ${lngStr}`;
-}
 
 export function DefaultPanel({
   vis,
