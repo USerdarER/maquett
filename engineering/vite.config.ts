@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
@@ -35,5 +36,14 @@ export default defineConfig({
     // warning honestly rather than ignoring it. Tighten if a new chunk
     // creeps over.
     chunkSizeWarningLimit: 1100,
+  },
+  // The reducer + projection + OSM converter wedges are pure functions, so
+  // `node` is enough — no jsdom or testing-library required. When component
+  // tests arrive (Phase 4), switch this to `jsdom` and add the deps then.
+  // See #62.
+  test: {
+    include: ['src/**/*.test.ts'],
+    environment: 'node',
+    globals: false,
   },
 })

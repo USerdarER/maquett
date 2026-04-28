@@ -1,0 +1,34 @@
+{
+  "version": 0.6,
+  "generator": "Maquett unit-test fixture (handcrafted, not from a live API)",
+  "elements": [
+    { "type": "node", "id": 1, "lat": 0.0001, "lon": 0.0001 },
+    { "type": "node", "id": 2, "lat": 0.0001, "lon": 0.0009 },
+    { "type": "node", "id": 3, "lat": 0.0009, "lon": 0.0009 },
+    { "type": "node", "id": 4, "lat": 0.0009, "lon": 0.0001 },
+    { "type": "node", "id": 5, "lat": 0.0002, "lon": 0.0002 },
+    { "type": "node", "id": 6, "lat": 0.0008, "lon": 0.0008 },
+    { "type": "node", "id": 7, "lat": 0.0003, "lon": 0.0005 },
+    { "type": "node", "id": 8, "lat": 0.0005, "lon": 0.0007 },
+    { "type": "node", "id": 9, "lat": 0.0007, "lon": 0.0005 },
+    { "type": "node", "id": 10, "lat": 0.0005, "lon": 0.0003 },
+    {
+      "type": "way",
+      "id": 100,
+      "nodes": [1, 2, 3, 4, 1],
+      "tags": { "building": "yes" }
+    },
+    {
+      "type": "way",
+      "id": 101,
+      "nodes": [5, 6],
+      "tags": { "highway": "residential" }
+    },
+    {
+      "type": "way",
+      "id": 102,
+      "nodes": [7, 8, 9, 10, 7],
+      "tags": { "leisure": "park" }
+    }
+  ]
+}
