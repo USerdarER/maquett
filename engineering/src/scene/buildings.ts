@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { getHeight } from "./terrain";
-import { theme } from "../theme";
 import { acquireMaterial, releaseMaterial, type MatRole } from "./materialCache";
 import { polygonAreaXZ } from "./geometry";
 
@@ -163,7 +162,10 @@ export function buildBuildingGroup(b: Building): THREE.Group {
   const wallTopY = wallBaseY + wallH;
 
   const mat = acquireMaterial("default");
-  const edgeMat = new THREE.LineBasicMaterial({ color: theme.edge });
+  // Edge material is shared via the cache (ADR-008 ref-count model). Acquired
+  // unconditionally per group so disposal stays uniform; the cache holds one
+  // instance regardless of how many buildings reference it.
+  const edgeMat = acquireMaterial("edge");
 
   if (b.footprint && b.footprint.length >= 3) {
     // True polygon extrusion (imported OSM buildings).
@@ -264,16 +266,15 @@ export function disposeBuildingGroup(group: THREE.Group): void {
     if (obj instanceof THREE.Mesh) {
       obj.geometry.dispose();
     } else if (obj instanceof THREE.Line) {
+      // Geometry is per-line; the material is the shared edge cache entry,
+      // released below via releaseMaterial("edge"). Disposing it here would
+      // break every other building that still references it.
       obj.geometry.dispose();
-      if (Array.isArray(obj.material)) {
-        obj.material.forEach((m) => m.dispose());
-      } else {
-        obj.material.dispose();
-      }
     }
   });
   const role = group.userData.materialRole as MatRole | undefined;
   if (role) releaseMaterial(role);
+  releaseMaterial("edge");
 }
 
 export function rebuildBuildingsGroup(
