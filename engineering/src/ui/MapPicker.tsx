@@ -613,6 +613,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
           <button
             type="button"
             onClick={() => setMode((m) => (m === "draw" ? "view" : "draw"))}
+            aria-label={mode === "draw" ? "Cancel draw" : "Draw site boundary"}
             title={mode === "draw" ? "Cancel draw" : "Draw site boundary"}
             className={`w-10 h-10 rounded-md font-mono text-base flex items-center justify-center transition-colors cursor-pointer ${
               mode === "draw"
@@ -620,15 +621,16 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
                 : "bg-panel border border-stroke text-dim hover:text-hi hover:border-accent"
             }`}
           >
-            ⛶
+            <span aria-hidden="true">⛶</span>
           </button>
           <button
             type="button"
             onClick={resetToNorth}
+            aria-label="Reset view to north"
             title="Reset view (north up, plan view)"
             className="w-10 h-10 rounded-md font-mono text-[11px] flex items-center justify-center bg-panel border border-stroke text-dim hover:text-hi hover:border-accent transition-colors cursor-pointer"
           >
-            N↑
+            <span aria-hidden="true">N↑</span>
           </button>
         </div>
       </div>

@@ -53,6 +53,7 @@ export function TopChrome({
         <div className="h-4 w-px bg-stroke" />
         <button
           type="button"
+          aria-label="Open project menu"
           className="flex cursor-pointer items-center gap-2 rounded bg-transparent px-2.5 py-1 font-sans text-xs text-accent transition-colors hover:bg-[rgba(255,255,255,0.04)]"
         >
           <Icons.Folder size={13} />
@@ -91,6 +92,7 @@ export function TopChrome({
         <button
           type="button"
           onClick={onUndo}
+          aria-label="Undo"
           title="Undo (⌘Z)"
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-accent transition-colors hover:bg-[rgba(255,255,255,0.04)]"
         >
@@ -99,6 +101,7 @@ export function TopChrome({
         <button
           type="button"
           onClick={onRedo}
+          aria-label="Redo"
           title="Redo (⌘⇧Z)"
           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-accent transition-colors hover:bg-[rgba(255,255,255,0.04)]"
         >
