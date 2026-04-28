@@ -13,7 +13,7 @@
 // - import flow   : showMapPicker, importError — global overlays, sibling of
 //                   the workspace column.
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, lazy, Suspense } from "react";
 import { EditStateProvider, useEditState } from "./editing/useEditState";
 import { useKeybindings } from "./editing/keybindings";
 import { TopChrome } from "./ui/shell/TopChrome";
@@ -23,10 +23,16 @@ import { Workspace3D } from "./ui/workspaces/Workspace3D";
 import { Workspace2D } from "./ui/workspaces/Workspace2D";
 import { WorkspaceExport } from "./ui/workspaces/WorkspaceExport";
 import type { VisState, SunState } from "./ui/panels/DefaultPanel";
-import { MapPicker } from "./ui/MapPicker";
 import { importFromBbox } from "./geo/importOrchestrator";
 import { ImportError } from "./geo/types";
 import type { BBox } from "./geo/types";
+
+// MapPicker is rare-event UI (only mounts when the user clicks Import) and
+// pulls maplibre-gl + its CSS. Lazy-loading it keeps both out of the main
+// chunk on cold load — see #65.
+const MapPicker = lazy(() =>
+  import("./ui/MapPicker").then((m) => ({ default: m.MapPicker })),
+);
 
 const ALL_VISIBLE: VisState = {
   buildings: true,
@@ -123,7 +129,9 @@ function AppShell() {
         </div>
       )}
       {showMapPicker && (
-        <MapPicker onConfirm={handleConfirmBbox} onCancel={handleCancelMapPicker} />
+        <Suspense fallback={null}>
+          <MapPicker onConfirm={handleConfirmBbox} onCancel={handleCancelMapPicker} />
+        </Suspense>
       )}
     </div>
   );
