@@ -40,7 +40,8 @@ export function bboxToProjection(bbox: BBox): Projection {
 }
 
 /**
- * Project a WGS84 lon/lat coordinate to [worldX, worldZ] in 0–100 space.
+ * Project a WGS84 lon/lat coordinate to [worldX, worldZ] in metres from the
+ * bbox SW corner (1 world unit == 1 metre, per ADR-012).
  * Z increases northward (lat increasing → Z increasing).
  */
 export function lonLatToWorld(

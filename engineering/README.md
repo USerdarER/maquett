@@ -1,6 +1,6 @@
 # Maquett — Engineering
 
-Vite + React 19 + TypeScript + Three.js codebase for the real Maquett app. Editing foundation (select / delete / draw) inherited from the prototype; upload, export, and AI features are the forward work.
+Vite + React 19 + TypeScript + Three.js codebase for the real Maquett app. Editing foundation (select / delete / draw / measure / map-import) shipped through Phase 3; Phase 4 (upload, terrain generation, export, AI) is the forward work.
 
 ---
 
@@ -28,31 +28,29 @@ npm run dev
 |---|---|---|
 | Bundler | Vite 8 | Fast scaffold, HMR survives Three.js scene edits |
 | UI | React 19 + hooks | Matches reference; smallest translation cost |
-| Language | TypeScript strict | Catches mode/selection/draw-state bugs |
-| 3D | Three.js 0.184 (raw) | Reference uses raw Three.js; R3F would force a rewrite |
-| Styling | Inline styles | Reference already has a complete inline visual language |
+| Language | TypeScript (strict, via `tsconfig.app.json`) | Catches mode/selection/draw-state bugs |
+| 3D | Three.js 0.184 (raw — no React Three Fiber) | Reference uses raw Three.js; R3F would force a rewrite |
+| Styling | Tailwind CSS v4 (`@tailwindcss/vite`) | Per ADR-010 (2026-04-21) |
+| Lint | ESLint (Vite default) | |
 
 See `DECISIONS.md` for the reasoning behind each choice.
 
 ## Folder map
 
-```
-src/
-├── main.tsx               # React root
-├── App.tsx                # Layout shell + state
-├── theme.ts               # Color tokens
-├── scene/                 # Three.js geometry + render loop
-├── editing/               # Edit-mode state, raycasting, keybindings
-└── ui/                    # React UI (sidebar, toolbar, widgets)
-```
+`src/` is split into `scene/` (Three.js geometry + render loop), `editing/` (edit-mode state + raycasting), `geo/` (map-based import), and `ui/` (React UI — `shell/`, `workspaces/`, `panels/`, `widgets/`, `icons/`).
+
+Authoritative listing in `CLAUDE.md` → "Folder map".
 
 ## Current phase
 
-**Phase 1 — Editing foundation (shipped as the prototype).** Select, delete, and draw-new-building on procedural terrain. Real-app phases (upload, terrain generation, export, AI) follow.
+**Phase 3 — UI redesign (shipped 2026-04-26).** The editor frame matches the design in `design/handoff/editorPrototype/` (top chrome, workspace switcher, icon rail, viewport controls, status bar, redesigned right panels).
+
+**Phase 4 — Upload → terrain generation, export, AI assist.** Up next.
 
 - Current status: see `PROGRESS.md`.
-- Feature spec: see `docs/PHASE_1/SPEC.md`.
+- Phase specs: see `docs/PHASE_1/SPEC.md` and `docs/PHASE_3/SPEC.md`.
 - Architecture decisions: see `DECISIONS.md`.
+- Team-level rules: see `CLAUDE.md`.
 
 ## Roadmap (project-level)
 
