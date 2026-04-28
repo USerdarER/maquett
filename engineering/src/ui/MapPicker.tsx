@@ -83,6 +83,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
   const [bbox, setBbox] = useState<BBox | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<NominatimResult[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -438,7 +439,10 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
   // ---------------------------------------------------------------------------
   const onSearchChange = useCallback((value: string) => {
     setSearchQuery(value);
-    if (!value.trim()) setSearchResults([]);
+    if (!value.trim()) {
+      setSearchResults([]);
+      setSearchError(null);
+    }
   }, []);
 
   useEffect(() => {
@@ -447,6 +451,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
     const controller = new AbortController();
     searchDebounceRef.current = setTimeout(async () => {
       setIsSearching(true);
+      setSearchError(null);
       try {
         // Browsers send Origin/Referer automatically — that's the
         // identification Nominatim's policy asks of browser-side callers.
@@ -459,12 +464,15 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
         if (res.ok) {
           const data = (await res.json()) as NominatimResult[];
           if (!controller.signal.aborted) setSearchResults(data);
+        } else if (!controller.signal.aborted) {
+          setSearchError("Search failed — try again in a moment.");
         }
       } catch (err) {
+        if (controller.signal.aborted) return;
         if (isTimeoutError(err)) {
-          console.warn("Nominatim search timed out");
+          setSearchError("Search timed out — check connection.");
         } else if (!(err instanceof DOMException && err.name === "AbortError")) {
-          console.warn("Nominatim search failed:", err);
+          setSearchError("Search failed — check connection.");
         }
       } finally {
         if (!controller.signal.aborted) setIsSearching(false);
@@ -483,6 +491,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
     map.flyTo({ center: [parseFloat(result.lon), parseFloat(result.lat)], zoom: 15 });
     setSearchQuery(result.display_name);
     setSearchResults([]);
+    setSearchError(null);
   }, []);
 
   // ---------------------------------------------------------------------------
@@ -532,6 +541,11 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
                   {r.display_name}
                 </button>
               ))}
+            </div>
+          )}
+          {searchError && searchResults.length === 0 && !isSearching && (
+            <div className="absolute top-full left-0 right-0 mt-1 bg-panel border border-warm rounded-md px-3 py-2 font-mono text-[10px] text-warm z-10">
+              {searchError}
             </div>
           )}
         </div>
