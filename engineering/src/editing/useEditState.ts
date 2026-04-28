@@ -42,7 +42,8 @@ function clampFloors(n: number): number {
   return Math.max(1, Math.min(20, Math.round(n)));
 }
 
-function reducer(state: EditState, action: EditAction): EditState {
+// Exported so unit tests can drive it as a pure function (see #62).
+export function reducer(state: EditState, action: EditAction): EditState {
   switch (action.type) {
     case "select": {
       if (state.mode !== "idle") return state;
