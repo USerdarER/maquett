@@ -25,7 +25,6 @@ import { Workspace3D } from "./ui/workspaces/Workspace3D";
 import { Workspace2D } from "./ui/workspaces/Workspace2D";
 import { WorkspaceExport } from "./ui/workspaces/WorkspaceExport";
 import type { VisState, SunState } from "./ui/panels/DefaultPanel";
-import { importFromBbox } from "./geo/importOrchestrator";
 import type { ImportStep } from "./geo/importOrchestrator";
 import { ImportError } from "./geo/types";
 import type { BBox } from "./geo/types";
@@ -75,6 +74,12 @@ function AppShell() {
       setImportStep(null);
       dispatch({ type: "startImport" });
       try {
+        // Lazy-load the geo-fetch chain (orchestrator + osm + elevation +
+        // coordinate convert) on first import so it stays out of the cold
+        // bundle. The chunk downloads in parallel with whatever the user
+        // does on the map picker, so by the time they confirm a bbox it's
+        // typically already cached. See #33.
+        const { importFromBbox } = await import("./geo/importOrchestrator");
         const scene = await importFromBbox(bbox, setImportStep);
         dispatch({ type: "importScene", scene });
       } catch (err) {
