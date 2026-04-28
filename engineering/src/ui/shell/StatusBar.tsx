@@ -10,7 +10,7 @@
 
 import { useEditState } from "../../editing/useEditState";
 import { useFrameRate } from "../../scene/frameClock";
-import type { BBox } from "../../geo/types";
+import { formatBboxCenter } from "../format";
 import type { WorkspaceTab } from "./workspaceTab";
 
 const APP_VERSION = `v${__APP_VERSION__}`;
@@ -18,14 +18,6 @@ const APP_VERSION = `v${__APP_VERSION__}`;
 const PROCEDURAL_BBOX_LABEL = "PROCEDURAL · 100m × 100m";
 const PROCEDURAL_SIDE_M = 100;
 const SEED_ROAD_COUNT = 3;
-
-function formatBboxCenter(b: BBox): string {
-  const lat = (b.north + b.south) / 2;
-  const lng = (b.east + b.west) / 2;
-  const latStr = `${Math.abs(lat).toFixed(4)}°${lat >= 0 ? "N" : "S"}`;
-  const lngStr = `${Math.abs(lng).toFixed(4)}°${lng >= 0 ? "E" : "W"}`;
-  return `${latStr} ${lngStr}`;
-}
 
 type StatusBarProps = {
   tab: WorkspaceTab;

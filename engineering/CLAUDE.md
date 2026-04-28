@@ -38,6 +38,7 @@ src/
 │   ├── landscape.ts
 │   ├── lighting.ts
 │   ├── materialCache.ts
+│   ├── geometry.ts
 │   ├── cameraControls.ts
 │   └── frameClock.ts
 ├── editing/               # Edit-mode state + raycasting
@@ -56,6 +57,7 @@ src/
 └── ui/                    # React UI
     ├── MapPicker.tsx
     ├── toolMode.ts
+    ├── format.ts
     ├── icons/             # SVG icon set
     │   └── index.tsx
     ├── shell/             # Frame chrome around the workspace

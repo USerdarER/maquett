@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { getHeight } from "./terrain";
 import { theme } from "../theme";
 import { acquireMaterial, releaseMaterial, type MatRole } from "./materialCache";
+import { polygonAreaXZ } from "./geometry";
 
 export type RoofShape = "pyramidal" | "conical" | "dome" | "onion";
 
@@ -83,14 +84,6 @@ const SEED_FOOTPRINTS: Array<Omit<Building, "id">> = [
 
 export function seedBuildings(): Building[] {
   return SEED_FOOTPRINTS.map((b) => ({ ...b, id: crypto.randomUUID() }));
-}
-
-function polygonAreaXZ(ring: Array<[number, number]>): number {
-  let a = 0;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    a += (ring[j][0] + ring[i][0]) * (ring[j][1] - ring[i][1]);
-  }
-  return Math.abs(a) / 2;
 }
 
 /**

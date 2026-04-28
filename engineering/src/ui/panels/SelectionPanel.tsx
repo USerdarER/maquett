@@ -33,6 +33,7 @@ import { SectionLabel } from "../widgets/SectionLabel";
 import { NumberField } from "../widgets/NumberField";
 import { PanelShell } from "./PanelShell";
 import { useEditState } from "../../editing/useEditState";
+import { polygonAreaXZ } from "../../scene/geometry";
 
 const FLOOR_HEIGHT_M = 3.2;
 
@@ -53,15 +54,6 @@ const MATERIALS: readonly Material[] = [
   },
   { id: "wood", label: "Timber", swatch: "#a87d54" },
 ];
-
-// Duplicate of buildings.ts::polygonAreaXZ (private). Step 11/12 can dedupe.
-function polygonAreaXZ(ring: Array<[number, number]>): number {
-  let a = 0;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    a += (ring[j][0] + ring[i][0]) * (ring[j][1] - ring[i][1]);
-  }
-  return Math.abs(a) / 2;
-}
 
 type SelectionPanelProps = {
   id: string;
