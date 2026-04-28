@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { BBox } from "../geo/types";
 import { bboxMetres } from "../geo/coordinateConvert";
+import { fetchWithTimeout, isTimeoutError } from "../geo/httpClient";
 
 // ---------------------------------------------------------------------------
 // MapPicker
@@ -447,7 +448,11 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
     searchDebounceRef.current = setTimeout(async () => {
       setIsSearching(true);
       try {
-        const res = await fetch(
+        // Browsers send Origin/Referer automatically — that's the
+        // identification Nominatim's policy asks of browser-side callers.
+        // The 30 s timeout caps a hung mirror; AbortError still flows from
+        // the user-cancel path (next keystroke or modal unmount).
+        const res = await fetchWithTimeout(
           `${NOMINATIM_URL}?q=${encodeURIComponent(searchQuery)}&format=json&limit=5`,
           { headers: { Accept: "application/json" }, signal: controller.signal },
         );
@@ -456,8 +461,9 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
           if (!controller.signal.aborted) setSearchResults(data);
         }
       } catch (err) {
-        // Ignore aborts; surface other errors to the console for now
-        if (!(err instanceof DOMException && err.name === "AbortError")) {
+        if (isTimeoutError(err)) {
+          console.warn("Nominatim search timed out");
+        } else if (!(err instanceof DOMException && err.name === "AbortError")) {
           console.warn("Nominatim search failed:", err);
         }
       } finally {

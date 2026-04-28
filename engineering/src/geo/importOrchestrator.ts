@@ -1,5 +1,6 @@
 import { bboxToProjection } from "./coordinateConvert";
 import { fetchElevationGrid } from "./elevationImport";
+import { isTimeoutError } from "./httpClient";
 import {
   fetchOsmData,
   osmFeaturesToBuildings,
@@ -31,7 +32,9 @@ export async function importFromBbox(bbox: BBox): Promise<ImportedScene> {
     elevationGrid = await fetchElevationGrid(bbox);
   } catch (err) {
     throw new ImportError(
-      "Could not fetch elevation data. Check your connection and try again.",
+      isTimeoutError(err)
+        ? "Elevation request timed out. Try a smaller area or try again later."
+        : "Could not fetch elevation data. Check your connection and try again.",
       err,
     );
   }
@@ -41,7 +44,9 @@ export async function importFromBbox(bbox: BBox): Promise<ImportedScene> {
     osmData = await fetchOsmData(bbox);
   } catch (err) {
     throw new ImportError(
-      "Could not fetch map data from OpenStreetMap. Check your connection and try again.",
+      isTimeoutError(err)
+        ? "OpenStreetMap request timed out. Try a smaller area or try again later."
+        : "Could not fetch map data from OpenStreetMap. Check your connection and try again.",
       err,
     );
   }

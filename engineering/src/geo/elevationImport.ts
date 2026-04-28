@@ -1,3 +1,4 @@
+import { fetchWithTimeout, MAQUETT_USER_AGENT } from "./httpClient";
 import type { BBox, ElevationGrid } from "./types";
 
 // Open-Meteo elevation API — Copernicus DEM GLO-30, CORS-enabled, no API key required.
@@ -36,7 +37,9 @@ async function fetchBatch(points: LatLon[]): Promise<number[]> {
   const lats = points.map((p) => p.lat.toFixed(5)).join(",");
   const lons = points.map((p) => p.lon.toFixed(5)).join(",");
   const url = `${OPEN_METEO_ELEVATION_URL}?latitude=${lats}&longitude=${lons}`;
-  const res = await fetch(url);
+  const res = await fetchWithTimeout(url, {
+    headers: { "User-Agent": MAQUETT_USER_AGENT },
+  });
   if (!res.ok) {
     throw new Error(`Open-Meteo elevation returned HTTP ${res.status}`);
   }
