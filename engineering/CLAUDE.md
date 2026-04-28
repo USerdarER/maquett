@@ -19,7 +19,7 @@ This is the engineering base for the **real Maquett app**. It ships with the edi
 - **Files:** camelCase for utilities (`terrain.ts`), PascalCase for React components (`TopoModel.tsx`), UPPERCASE for always-read docs (`CLAUDE.md`).
 - **Single source of truth for buildings:** `useEditState`. When `buildings` changes, `TopoModel.tsx` rebuilds the `buildingGroup` — the renderer, camera, terrain, and roads do NOT rebuild.
 - **Scene code is not React.** `src/scene/*.ts` modules are pure geometry builders. `TopoModel.tsx` is the React glue around them.
-- **Per-building material clone.** Each building owns its own `MeshStandardMaterial` so selection highlight is a cheap `mesh.material = selectedMat` swap.
+- **Role-keyed shared materials.** Per ADR-008, `materialCache` ref-counts two shared `MeshStandardMaterial`s (`default`, `selected`); selection swaps the role on the mesh instead of mutating colour.
 - **Raycasting identity.** Each top-level building mesh carries `userData.buildingId`.
 - **English only** in code, comments, and docs.
 
