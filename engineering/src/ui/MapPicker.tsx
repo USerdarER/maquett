@@ -29,6 +29,10 @@ type NominatimResult = {
 const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 const BBOX_WARNING_METRES = 500;
+// Hard cap above which Confirm is disabled. Both the Overpass query and the
+// elevation grid scale linearly with area; >2 km × 2 km routinely tips into
+// 50 MB+ Overpass responses and exhausts the Open-Meteo elevation rate limit.
+const BBOX_HARD_CAP_METRES = 2000;
 
 // Picker palette — kept in lockstep with `theme.ts` so the basemap previews the
 // 3D-scene aesthetic. Hex literals (not the Tailwind tokens) because they
@@ -103,6 +107,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
   // Bbox dimensions in metres for the readout
   const dims = bbox ? bboxMetres(bbox) : null;
   const bboxTooLarge = dims ? dims.width > BBOX_WARNING_METRES || dims.height > BBOX_WARNING_METRES : false;
+  const bboxOverHardCap = dims ? dims.width > BBOX_HARD_CAP_METRES || dims.height > BBOX_HARD_CAP_METRES : false;
 
   // ---------------------------------------------------------------------------
   // Map initialisation (dynamic import for code splitting)
@@ -478,8 +483,9 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
   // Confirm
   // ---------------------------------------------------------------------------
   const handleConfirm = useCallback(() => {
-    if (bbox) onConfirm(bbox);
-  }, [bbox, onConfirm]);
+    if (!bbox || bboxOverHardCap) return;
+    onConfirm(bbox);
+  }, [bbox, bboxOverHardCap, onConfirm]);
 
   // ---------------------------------------------------------------------------
   // Render
@@ -542,7 +548,11 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
               <span>Height</span>
               <span className="text-hi">{Math.round(dims.height)} m</span>
             </div>
-            {bboxTooLarge && (
+            {bboxOverHardCap ? (
+              <p className="mt-2 text-warm text-[9px]">
+                Pick a smaller area — Maquett supports up to 2 km × 2 km.
+              </p>
+            ) : bboxTooLarge && (
               <p className="mt-2 text-warm text-[9px]">
                 Large area — import may be slow and OSM data may be sparse.
               </p>
@@ -569,9 +579,9 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
           </button>
           <button
             onClick={handleConfirm}
-            disabled={!bbox}
+            disabled={!bbox || bboxOverHardCap}
             className={`flex-1 py-2 rounded-md font-mono text-[11px] transition-colors ${
-              bbox
+              bbox && !bboxOverHardCap
                 ? "bg-warm/10 border border-warm text-hi cursor-pointer hover:bg-warm/20"
                 : "border border-stroke text-stroke cursor-not-allowed opacity-50"
             }`}
