@@ -202,13 +202,22 @@ export function buildContourGroup(): THREE.Group {
   const longest = Math.max(activeTerrainW, activeTerrainH);
   const res = Math.min(CONTOUR_RES * 2, Math.max(CONTOUR_RES, Math.round(longest * 1.5)));
   const segments = generateContourSegmentsRect(res, activeTerrainW, activeTerrainH, CONTOUR_INTERVAL);
-  const mat = new THREE.LineBasicMaterial({ color: theme.contour });
-  for (let i = 0; i < segments.length; i += 2) {
-    const geo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(segments[i][0], segments[i][1] + 0.05, segments[i][2]),
-      new THREE.Vector3(segments[i + 1][0], segments[i + 1][1] + 0.05, segments[i + 1][2]),
-    ]);
-    group.add(new THREE.Line(geo, mat));
+  if (segments.length === 0) return group;
+
+  // Pack all segment endpoints into one position buffer and emit a single
+  // LineSegments. Earlier we built one THREE.Line per pair → thousands of
+  // draw calls + raycaster targets on a 300m bbox. The lift-above-terrain
+  // offset (0.05 m) is folded into the buffer to avoid z-fighting.
+  const positions = new Float32Array(segments.length * 3);
+  for (let i = 0; i < segments.length; i++) {
+    const p = segments[i];
+    positions[i * 3] = p[0];
+    positions[i * 3 + 1] = p[1] + 0.05;
+    positions[i * 3 + 2] = p[2];
   }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.LineBasicMaterial({ color: theme.contour });
+  group.add(new THREE.LineSegments(geo, mat));
   return group;
 }
