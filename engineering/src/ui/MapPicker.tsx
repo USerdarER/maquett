@@ -43,10 +43,37 @@ const BBOX_OUTLINE = "#1a1a1a";
 // (camera, hospital, etc.) read as visual noise in a survey context.
 const POI_LAYER_PREFIXES = ["poi", "aerodrome_label", "transit"];
 
+// Hand-written narrow surface of maplibre's `Map` — only the methods we read
+// off `mapRef.current`. Kept local so we don't pull maplibre types into the
+// module bundle (the runtime import is dynamic for code splitting).
+//
+// `setData` is optional because maplibre's base `Source` type (what
+// `getSource` returns) doesn't expose it — only `GeoJSONSource` does. We only
+// ever call it on the bbox-rect source we added ourselves, which is GeoJSON.
+// `id` is included so the Source-shaped object has a non-optional property in
+// common with maplibre's `Source` (without it, TypeScript's weak-type check
+// rejects the assignment of `Map` to `MapApi`).
+type MapApi = {
+  remove(): void;
+  getSource(id: string): { id: string; setData?(data: unknown): void } | undefined;
+  isStyleLoaded(): boolean | void;
+  // Mirrors maplibre's `PointLike = Point | [number, number]` accepted shape so
+  // `Map` is structurally assignable to `MapApi`. We only ever pass `{x,y}`.
+  unproject(point: { x: number; y: number } | [number, number]): { lng: number; lat: number };
+  getContainer(): HTMLElement;
+  panBy(offset: [number, number], opts?: { animate: boolean }): void;
+  getBearing(): number;
+  setBearing(b: number): void;
+  getPitch(): number;
+  setPitch(p: number): void;
+  jumpTo(opts: { bearing?: number; pitch?: number }): void;
+  easeTo(opts: { bearing?: number; pitch?: number; duration?: number }): void;
+  flyTo(opts: { center: [number, number]; zoom: number }): void;
+};
+
 export function MapPicker({ onConfirm, onCancel }: Props) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  // Store map instance as unknown to avoid importing full maplibre types at module level
-  const mapRef = useRef<unknown>(null);
+  const mapRef = useRef<MapApi | null>(null);
 
   const [bbox, setBbox] = useState<BBox | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -231,7 +258,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
     return () => {
       cancelled = true;
       if (mapRef.current) {
-        (mapRef.current as { remove(): void }).remove();
+        mapRef.current.remove();
         mapRef.current = null;
       }
     };
@@ -241,14 +268,10 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
   // Bbox drawing via mouse events on the map canvas
   // ---------------------------------------------------------------------------
   const updateRectLayer = useCallback((newBbox: BBox | null) => {
-    const map = mapRef.current as {
-      getSource(id: string): { setData(data: unknown): void } | undefined;
-      isStyleLoaded(): boolean;
-    } | null;
-
+    const map = mapRef.current;
     if (!map || !map.isStyleLoaded()) return;
     const source = map.getSource("bbox-rect");
-    if (!source) return;
+    if (!source?.setData) return;
 
     if (!newBbox) {
       source.setData({ type: "FeatureCollection", features: [] });
@@ -283,20 +306,8 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
   // Unified mouse dispatch. Right button always pans. Left button rotates in
   // view mode, draws in draw mode. Middle button is ignored.
   // ---------------------------------------------------------------------------
-  type MapApi = {
-    unproject(point: { x: number; y: number }): { lng: number; lat: number };
-    getContainer(): HTMLElement;
-    panBy(offset: [number, number], opts?: { animate: boolean }): void;
-    getBearing(): number;
-    setBearing(b: number): void;
-    getPitch(): number;
-    setPitch(p: number): void;
-    jumpTo(opts: { bearing?: number; pitch?: number }): void;
-    easeTo(opts: { bearing?: number; pitch?: number; duration?: number }): void;
-  };
-
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    const map = mapRef.current as MapApi | null;
+    const map = mapRef.current;
     if (!map) return;
 
     let kind: Gesture["kind"] | null = null;
@@ -318,7 +329,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
     (e: React.MouseEvent<HTMLDivElement>) => {
       const g = gestureRef.current;
       if (!g) return;
-      const map = mapRef.current as MapApi | null;
+      const map = mapRef.current;
       if (!map) return;
 
       const dx = e.clientX - g.lastX;
@@ -361,7 +372,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
     (e: React.MouseEvent<HTMLDivElement>) => {
       const g = gestureRef.current;
       if (!g) return;
-      const map = mapRef.current as MapApi | null;
+      const map = mapRef.current;
       if (!map) {
         gestureRef.current = null;
         return;
@@ -407,7 +418,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
   }, []);
 
   const resetToNorth = useCallback(() => {
-    const map = mapRef.current as MapApi | null;
+    const map = mapRef.current;
     if (!map) return;
     map.easeTo({ bearing: 0, pitch: 0, duration: 400 });
   }, []);
@@ -456,9 +467,7 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
   }, [searchQuery]);
 
   const flyToResult = useCallback((result: NominatimResult) => {
-    const map = mapRef.current as {
-      flyTo(opts: { center: [number, number]; zoom: number }): void;
-    } | null;
+    const map = mapRef.current;
     if (!map) return;
     map.flyTo({ center: [parseFloat(result.lon), parseFloat(result.lat)], zoom: 15 });
     setSearchQuery(result.display_name);
