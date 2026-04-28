@@ -1,5 +1,6 @@
 import type { Building, RoofShape } from "../scene/buildings";
 import { polygonToBuilding, lonLatToWorld } from "./coordinateConvert";
+import { fetchWithTimeout, isTimeoutError, MAQUETT_USER_AGENT } from "./httpClient";
 import type { BBox, LandscapeArea, Projection, RoadPath, TreePoint } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -117,9 +118,12 @@ export async function fetchOsmData(bbox: BBox): Promise<OsmResponse> {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt > 0) await sleep(3000);
       try {
-        const res = await fetch(url, {
+        const res = await fetchWithTimeout(url, {
           method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "User-Agent": MAQUETT_USER_AGENT,
+          },
           body,
         });
         if (res.ok) {
@@ -135,12 +139,21 @@ export async function fetchOsmData(bbox: BBox): Promise<OsmResponse> {
         lastError = new Error(`Overpass returned HTTP ${res.status}`);
         break;
       } catch (err) {
+        // Hard timeout — treat as transient (retry once on this endpoint, then
+        // fall over to the next mirror).
+        if (isTimeoutError(err)) {
+          lastError = err;
+          continue;
+        }
         // Network error (DNS, CORS, connection refused) — try the mirror
         lastError = err;
         break;
       }
     }
   }
+  // Re-throw the timeout DOMException as-is so the orchestrator can recognise
+  // it via isTimeoutError() and surface a timeout-specific banner.
+  if (isTimeoutError(lastError)) throw lastError;
   throw new Error(
     `Overpass API unavailable after retries${lastError instanceof Error ? `: ${lastError.message}` : ""}`,
   );
