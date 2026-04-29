@@ -19,7 +19,7 @@ See `engineering/README.md` for build commands, tech stack, and folder map.
 
 ## Roadmap
 
-The delivery is broken into five ordered steps — see `ROADMAP.md`.
+The delivery is broken into ordered phases — see `ROADMAP.md`. Phases 1 → 3 shipped; Phase 4 candidates listed at the bottom of the roadmap.
 
 ## Documentation
 
