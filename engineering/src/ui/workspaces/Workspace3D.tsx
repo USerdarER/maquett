@@ -137,6 +137,8 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest }: Props) {
           showBuildings={vis.buildings}
           showRoads={vis.roads}
           showContours={vis.contours}
+          showTerrain={vis.terrain}
+          showTrees={vis.trees}
           lightAngle={sun.az}
           lightElevation={sun.el}
           onControlsReady={setControls}

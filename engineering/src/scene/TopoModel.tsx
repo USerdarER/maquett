@@ -56,6 +56,8 @@ type Props = {
   showBuildings: boolean;
   showRoads: boolean;
   showContours: boolean;
+  showTerrain: boolean;
+  showTrees: boolean;
   lightAngle: number;
   lightElevation: number;
   /**
@@ -71,6 +73,8 @@ export function TopoModel({
   showBuildings,
   showRoads,
   showContours,
+  showTerrain,
+  showTrees,
   lightAngle,
   lightElevation,
   onControlsReady,
@@ -245,6 +249,23 @@ export function TopoModel({
     if (contoursGroupRef.current) contoursGroupRef.current.visible = showContours;
   }, [showContours]);
 
+  // Terrain mesh visibility. Note: hiding the terrain also makes Draw and
+  // Measure tools unable to pick a ground point — Three.js's raycaster skips
+  // objects with `.visible = false`. drawMode/measureMode raycast directly
+  // against terrainMesh, so a hidden terrain silently no-ops their clicks.
+  // Re-show the terrain layer to draw or measure on it again.
+  useEffect(() => {
+    if (terrainMeshRef.current) terrainMeshRef.current.visible = showTerrain;
+  }, [showTerrain]);
+
+  // Trees & Greenery visibility. Toggles the entire landscape group (parks,
+  // water, AND trees together) — see landscape.ts buildLandscapeGroup. The
+  // ref is null in procedural mode (no landscape built during init), so the
+  // toggle is a no-op there until an import populates the group.
+  useEffect(() => {
+    if (landscapeGroupRef.current) landscapeGroupRef.current.visible = showTrees;
+  }, [showTrees]);
+
   useEffect(() => {
     if (dirLightRef.current) updateSun(dirLightRef.current, lightAngle, lightElevation);
   }, [lightAngle, lightElevation]);
@@ -281,6 +302,7 @@ export function TopoModel({
       disposeSceneObject(oldTerrain);
     }
     const newTerrain = buildTerrainMesh();
+    newTerrain.visible = showTerrain;
     scene.add(newTerrain);
     terrainMeshRef.current = newTerrain;
 
@@ -316,6 +338,7 @@ export function TopoModel({
       state.importedScene.landscape ?? [],
       state.importedScene.trees ?? [],
     );
+    newLandscape.visible = showTrees;
     scene.add(newLandscape);
     landscapeGroupRef.current = newLandscape;
 
@@ -359,9 +382,9 @@ export function TopoModel({
     return () => {
       resetHeightFn();
     };
-  // showContours / showRoads / lightAngle / lightElevation are intentionally
-  // omitted — visibility and slider changes are handled by their own effects.
-  // This effect only runs on import changes.
+  // showContours / showRoads / showTerrain / showTrees / lightAngle /
+  // lightElevation are intentionally omitted — visibility and slider changes
+  // are handled by their own effects. This effect only runs on import changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.importedScene]);
 

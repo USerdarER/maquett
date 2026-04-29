@@ -12,12 +12,13 @@
 // into Workspace3D. The panel is purely presentational — every toggle
 // dispatches a fresh record to setVis / setLocked, every slider patches sun.
 //
-// Real-vs-stub note (matters at Step 11, not here): of the 7 layer eyes,
-// Buildings / Roads / Contours are wired into TopoModel render props at
-// Step 11; Terrain / Trees / Annotations / Sections are dead bits whose
-// toggle visually flips but does not affect the scene. All 7 lock toggles
-// are stubs in this phase. Ground grid + Shadows render hardcoded — they
-// look like toggles but onClick is a no-op (mirrors the prototype).
+// Real-vs-stub note: of the 7 layer eyes, Buildings / Roads / Contours
+// were wired into TopoModel render props at Step 11; Terrain / Trees were
+// wired in the follow-up fix (issue #96). Annotations / Sections remain
+// dead bits whose toggle visually flips but does not affect the scene —
+// those layers have no scene representation yet. All 7 lock toggles are
+// stubs in this phase. Ground grid + Shadows render hardcoded — they look
+// like toggles but onClick is a no-op (mirrors the prototype).
 
 import type { ReactNode } from "react";
 import { Icons } from "../icons";
