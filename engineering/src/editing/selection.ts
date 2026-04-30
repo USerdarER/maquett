@@ -27,6 +27,17 @@ export function pickBuildingId(
   return null;
 }
 
+/**
+ * Apply all per-building visual state derived from `selectedId`:
+ *  - shell/roof material role on `userData.role === "mainBox" | "roof"` meshes
+ *  - visibility on `userData.role === "floorLine"` lines (selected only)
+ *
+ * The floor-line visibility loop runs BEFORE the material early-return on
+ * purpose: when buildings rebuild but `selectedId` is unchanged, every fresh
+ * group starts with `materialRole = "default"`, so the early-return would
+ * otherwise skip the visibility update on a previously-selected, now-rebuilt
+ * group. Keep this ordering.
+ */
 export function applySelectionHighlight(
   buildingsGroup: THREE.Group,
   selectedId: string | null,
@@ -35,6 +46,13 @@ export function applySelectionHighlight(
     if (!(child instanceof THREE.Group)) continue;
     const id = child.userData.buildingId as string | undefined;
     const isSelected = id !== undefined && id === selectedId;
+
+    for (const part of child.children) {
+      if (part instanceof THREE.Line && part.userData.role === "floorLine") {
+        part.visible = isSelected;
+      }
+    }
+
     const newRole: MatRole = isSelected ? "selected" : "default";
     const oldRole = child.userData.materialRole as MatRole | undefined;
     if (oldRole === newRole) continue;
