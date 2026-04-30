@@ -8,10 +8,12 @@ import {
   resetHeightFn,
   setTerrainBounds,
   resetTerrainBounds,
+  setWaterCarvings,
+  resetWaterCarvings,
 } from "./terrain";
 import { buildRoadGroup } from "./roads";
 import { rebuildBuildingsGroup } from "./buildings";
-import { buildLandscapeGroup } from "./landscape";
+import { buildLandscapeGroup, prepareWaterCarvings } from "./landscape";
 import { createLights, updateSun, updateShadowFrustum } from "./lighting";
 import { attachCameraControls, type CameraControlsHandle, type CameraRefs } from "./cameraControls";
 import { useEditState } from "../editing/useEditState";
@@ -231,6 +233,7 @@ export function TopoModel({
         cameraRef.current.updateProjectionMatrix();
       }
       resetTerrainBounds();
+      resetWaterCarvings();
       renderer.dispose();
       if (mount.contains(renderer.domElement)) mount.removeChild(renderer.domElement);
       canvasRef.current = null;
@@ -295,6 +298,17 @@ export function TopoModel({
     // 2. Hot-swap height function — buildings effect picks this up
     setHeightFn(makeGetHeightFromGrid(elevationGrid, worldWidth, worldHeight));
 
+    // 2b. Compute water carvings using the just-installed height grid, then
+    //     register them with terrain so the next buildTerrainMesh +
+    //     buildContourGroup carve basins under each water polygon. The
+    //     same carvings get passed to buildLandscapeGroup at step 6 so
+    //     water mesh and terrain agree on a single per-polygon surfaceY.
+    const waterCarvings = prepareWaterCarvings(
+      state.importedScene.landscape ?? [],
+      { width: worldWidth, height: worldHeight },
+    );
+    setWaterCarvings(waterCarvings);
+
     // 3. Rebuild terrain mesh
     const oldTerrain = terrainMeshRef.current;
     if (oldTerrain) {
@@ -337,6 +351,8 @@ export function TopoModel({
     const newLandscape = buildLandscapeGroup(
       state.importedScene.landscape ?? [],
       state.importedScene.trees ?? [],
+      { width: worldWidth, height: worldHeight },
+      waterCarvings,
     );
     newLandscape.visible = showTrees;
     scene.add(newLandscape);

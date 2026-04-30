@@ -121,23 +121,226 @@ export function resetTerrainBounds(): void {
   activeTerrainH = DEFAULT_TERRAIN_H;
 }
 
+// ---------------------------------------------------------------------------
+// Water-polygon carving.
+//
+// Each registered water polygon comes with an `surfaceY` (the elevation grid
+// value sampled inside the polygon, before carving). buildTerrainMesh and
+// buildContourGroup query getCarvedHeight, which returns
+// `surfaceY - WATER_DEPTH` for any (x, z) inside a registered ring. The
+// terrain mesh therefore sits in a real basin below the water mesh — the
+// bilinear-interp ripples that pulled embankment heights toward the shore
+// can no longer poke through the water surface from above.
+//
+// Same single-instance caveat as activeGetHeight applies. The registry is
+// reset implicitly on each import (the orchestrator overwrites it before
+// rebuilding terrain).
+// ---------------------------------------------------------------------------
+
+export type WaterCarvingInput = {
+  ring: Array<[number, number]>;
+  surfaceY: number;
+};
+
+type WaterCarving = WaterCarvingInput & {
+  aabb: [number, number, number, number]; // minX, minZ, maxX, maxZ
+};
+
+const WATER_DEPTH = 1.5; // metres — basin depth carved under each water polygon
+
+let activeWaterCarvings: WaterCarving[] = [];
+
+export function setWaterCarvings(carvings: WaterCarvingInput[]): void {
+  activeWaterCarvings = carvings.map((c) => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const [x, z] of c.ring) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    return { ring: c.ring, surfaceY: c.surfaceY, aabb: [minX, minZ, maxX, maxZ] };
+  });
+}
+
+export function resetWaterCarvings(): void {
+  activeWaterCarvings = [];
+}
+
+function pointInRingXZ(
+  px: number,
+  pz: number,
+  ring: Array<[number, number]>,
+): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i];
+    const [xj, zj] = ring[j];
+    const intersects =
+      zi > pz !== zj > pz &&
+      px < ((xj - xi) * (pz - zi)) / (zj - zi || Number.EPSILON) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Terrain elevation with water carving applied. Identical to `getHeight`
+ * outside any water polygon; returns `surfaceY - WATER_DEPTH` inside one.
+ * Used by the terrain mesh and contour generator so they share one carved
+ * surface; landscape's water mesh queries the surface elevation directly,
+ * not via this function.
+ */
+function getCarvedHeight(x: number, z: number): number {
+  for (const c of activeWaterCarvings) {
+    if (x < c.aabb[0] || x > c.aabb[2] || z < c.aabb[1] || z > c.aabb[3]) continue;
+    if (pointInRingXZ(x, z, c.ring)) return c.surfaceY - WATER_DEPTH;
+  }
+  return activeGetHeight(x, z);
+}
+
 export function buildTerrainMesh(): THREE.Mesh {
+  // Closed solid (heightmap top + 4 vertical walls + flat base), so the
+  // terrain reads as a 3D massing model rather than a paper-thin sheet.
+  //
   // Subdivision count scales with the larger dimension so vertex spacing stays
   // ~constant in metres regardless of bbox size. Capped at 2× default to keep
   // GPU cost predictable on large bboxes.
-  const longest = Math.max(activeTerrainW, activeTerrainH);
+  const W = activeTerrainW;
+  const H = activeTerrainH;
+  const longest = Math.max(W, H);
   const segs = Math.min(TERRAIN_RES * 2, Math.max(TERRAIN_RES, Math.round(longest * 2)));
-  const geo = new THREE.PlaneGeometry(activeTerrainW, activeTerrainH, segs, segs);
-  geo.rotateX(-Math.PI / 2);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i) + activeTerrainW / 2;
-    const z = pos.getZ(i) + activeTerrainH / 2;
-    pos.setY(i, getHeight(x, z));
-    pos.setX(i, x);
-    pos.setZ(i, z);
+  const N = segs + 1;
+
+  const vertCount = N * N + 8 * N + 4;
+  const triCount = 2 * segs * segs + 8 * segs + 2;
+  const positions = new Float32Array(vertCount * 3);
+  // Vertex count exceeds Uint16 (>65k) at large bboxes — must be Uint32.
+  const indices = new Uint32Array(triCount * 3);
+
+  // Position-buffer regions: TOP, then 4 walls, then bottom.
+  const wallWBase = N * N;
+  const wallEBase = wallWBase + 2 * N;
+  const wallSBase = wallEBase + 2 * N;
+  const wallNBase = wallSBase + 2 * N;
+  const bottomBase = wallNBase + 2 * N;
+
+  // Top grid. Track relief here to avoid a second pass.
+  let minH = Infinity;
+  let maxH = -Infinity;
+  for (let j = 0; j <= segs; j++) {
+    for (let i = 0; i <= segs; i++) {
+      const x = (i / segs) * W;
+      const z = (j / segs) * H;
+      const y = getCarvedHeight(x, z);
+      if (y < minH) minH = y;
+      if (y > maxH) maxH = y;
+      const o = (j * N + i) * 3;
+      positions[o] = x;
+      positions[o + 1] = y;
+      positions[o + 2] = z;
+    }
   }
+
+  // baseDepth: ~half the visible relief, capped to 5% of the bbox horizontal
+  // extent so dramatic DEMs don't produce a base taller than the site is wide.
+  // 2 m floor so flat procedural noise still has a visible plinth.
+  const baseDepth = Math.max(2, Math.min((maxH - minH) * 0.5, longest * 0.05));
+  const bottomY = minH - baseDepth;
+
+  // Wall vertices — each wall stores [top_0..top_N-1, bot_0..bot_N-1]. Y on
+  // the top edge is COPIED from the matching TOP vertex (no re-sample) so the
+  // seam has no cracks. Perimeter vertices are intentionally duplicated so
+  // computeVertexNormals produces a sharp 90° edge instead of averaging top
+  // and wall normals.
+  for (let k = 0; k <= segs; k++) {
+    const tW = (k * N) * 3;        // TOP[k, 0]   — west edge
+    const tE = (k * N + segs) * 3; // TOP[k, segs] — east edge
+    const tS = k * 3;              // TOP[0, k]   — south edge
+    const tN = (segs * N + k) * 3; // TOP[segs, k] — north edge
+
+    let o = (wallWBase + k) * 3;
+    positions[o] = 0; positions[o + 1] = positions[tW + 1]; positions[o + 2] = positions[tW + 2];
+    o = (wallWBase + N + k) * 3;
+    positions[o] = 0; positions[o + 1] = bottomY; positions[o + 2] = positions[tW + 2];
+
+    o = (wallEBase + k) * 3;
+    positions[o] = W; positions[o + 1] = positions[tE + 1]; positions[o + 2] = positions[tE + 2];
+    o = (wallEBase + N + k) * 3;
+    positions[o] = W; positions[o + 1] = bottomY; positions[o + 2] = positions[tE + 2];
+
+    o = (wallSBase + k) * 3;
+    positions[o] = positions[tS]; positions[o + 1] = positions[tS + 1]; positions[o + 2] = 0;
+    o = (wallSBase + N + k) * 3;
+    positions[o] = positions[tS]; positions[o + 1] = bottomY; positions[o + 2] = 0;
+
+    o = (wallNBase + k) * 3;
+    positions[o] = positions[tN]; positions[o + 1] = positions[tN + 1]; positions[o + 2] = H;
+    o = (wallNBase + N + k) * 3;
+    positions[o] = positions[tN]; positions[o + 1] = bottomY; positions[o + 2] = H;
+  }
+
+  // Bottom corners (BL, BR, TR, TL).
+  positions[bottomBase * 3 + 0] = 0; positions[bottomBase * 3 + 1] = bottomY; positions[bottomBase * 3 + 2] = 0;
+  positions[(bottomBase + 1) * 3 + 0] = W; positions[(bottomBase + 1) * 3 + 1] = bottomY; positions[(bottomBase + 1) * 3 + 2] = 0;
+  positions[(bottomBase + 2) * 3 + 0] = W; positions[(bottomBase + 2) * 3 + 1] = bottomY; positions[(bottomBase + 2) * 3 + 2] = H;
+  positions[(bottomBase + 3) * 3 + 0] = 0; positions[(bottomBase + 3) * 3 + 1] = bottomY; positions[(bottomBase + 3) * 3 + 2] = H;
+
+  // Top indices — CCW from +Y, same effective triangulation as PlaneGeometry.
+  let idx = 0;
+  for (let j = 0; j < segs; j++) {
+    for (let i = 0; i < segs; i++) {
+      const a = j * N + i;
+      const b = j * N + i + 1;
+      const c = (j + 1) * N + i;
+      const d = (j + 1) * N + i + 1;
+      indices[idx++] = a; indices[idx++] = c; indices[idx++] = b;
+      indices[idx++] = b; indices[idx++] = c; indices[idx++] = d;
+    }
+  }
+
+  // Wall indices — outward winding differs per wall.
+  // WALL_W (-X) and WALL_N (+Z) wind one way; WALL_E (+X) and WALL_S (-Z) the
+  // other (verified by face-normal cross product against the outward axis).
+  const writeWall = (base: number, flip: boolean) => {
+    for (let k = 0; k < segs; k++) {
+      const t0 = base + k;
+      const t1 = base + k + 1;
+      const b0 = base + N + k;
+      const b1 = base + N + k + 1;
+      if (flip) {
+        indices[idx++] = t0; indices[idx++] = t1; indices[idx++] = b0;
+        indices[idx++] = t1; indices[idx++] = b1; indices[idx++] = b0;
+      } else {
+        indices[idx++] = t0; indices[idx++] = b0; indices[idx++] = t1;
+        indices[idx++] = t1; indices[idx++] = b0; indices[idx++] = b1;
+      }
+    }
+  };
+  writeWall(wallWBase, false);
+  writeWall(wallEBase, true);
+  writeWall(wallSBase, true);
+  writeWall(wallNBase, false);
+
+  // Bottom — two triangles, normal points -Y.
+  const bl = bottomBase;
+  const br = bottomBase + 1;
+  const tr = bottomBase + 2;
+  const tl = bottomBase + 3;
+  indices[idx++] = bl; indices[idx++] = br; indices[idx++] = tr;
+  indices[idx++] = bl; indices[idx++] = tr; indices[idx++] = tl;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
   geo.computeVertexNormals();
+  // Picker hot path raycasts every mousemove — precompute bounds so the first
+  // interaction doesn't hitch.
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
 
   const mat = new THREE.MeshStandardMaterial({
     color: theme.terrain,
@@ -166,10 +369,10 @@ function generateContourSegmentsRect(
       const z0 = j * stepZ;
       const x1 = (i + 1) * stepX;
       const z1 = (j + 1) * stepZ;
-      const h00 = getHeight(x0, z0);
-      const h10 = getHeight(x1, z0);
-      const h01 = getHeight(x0, z1);
-      const h11 = getHeight(x1, z1);
+      const h00 = getCarvedHeight(x0, z0);
+      const h10 = getCarvedHeight(x1, z0);
+      const h01 = getCarvedHeight(x0, z1);
+      const h11 = getCarvedHeight(x1, z1);
       const hMin = Math.floor(Math.min(h00, h10, h01, h11) / interval) * interval;
       const hMax = Math.ceil(Math.max(h00, h10, h01, h11) / interval) * interval;
       for (let level = hMin; level <= hMax; level += interval) {
@@ -206,13 +409,23 @@ export function buildContourGroup(): THREE.Group {
 
   // Pack all segment endpoints into one position buffer and emit a single
   // LineSegments. Earlier we built one THREE.Line per pair → thousands of
-  // draw calls + raycaster targets on a 300m bbox. The lift-above-terrain
-  // offset (0.05 m) is folded into the buffer to avoid z-fighting.
+  // draw calls + raycaster targets on a 300m bbox.
+  //
+  // The lift-above-terrain offset must clear two bbox-scaled effects:
+  //   1. Perspective depth-buffer precision degrades as ~D² with view distance.
+  //      At a 1300 m bbox viewed from ~800 m the resolvable Δz is ~0.4 m;
+  //      a fixed 0.05 m offset is well below that floor and z-fights.
+  //   2. The contour grid (res ≈ longest × 1.5) is coarser than the terrain
+  //      mesh grid (segs ≈ longest × 2), so the two bilinear reconstructions
+  //      of getCarvedHeight diverge by tenths of a metre at intermediate XZ.
+  // Scaling lift with bbox keeps contours visually surface-hugging at small
+  // sites and pulls them clear of both effects at large ones.
+  const lift = Math.max(0.1, Math.max(activeTerrainW, activeTerrainH) * 0.001);
   const positions = new Float32Array(segments.length * 3);
   for (let i = 0; i < segments.length; i++) {
     const p = segments[i];
     positions[i * 3] = p[0];
-    positions[i * 3 + 1] = p[1] + 0.05;
+    positions[i * 3 + 1] = p[1] + lift;
     positions[i * 3 + 2] = p[2];
   }
   const geo = new THREE.BufferGeometry();
