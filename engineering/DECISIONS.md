@@ -366,3 +366,92 @@ A pre-implementation review of this ADR + the staged spec surfaced seven gaps th
 7. **Order tweak** — added a note in Risks that Step 9 (camera swap, highest-risk) and Step 8 (tool panels, highest-volume) can be swapped to front-load risk. Either order is defensible; choice is documented in the implementer's first PR.
 
 **Status:** Accepted (with revisions above). 2026-04-26. Detailed plan in `engineering/docs/PHASE_3/SPEC.md`; sequenced step list in `ROADMAP.md`.
+
+---
+
+## ADR-020 — Park polygon draping over rolling terrain (grid rasterization)
+
+**Decision:** Park / forest landscape polygons drape over the imported terrain instead of sitting on a single flat slab. Rasterize each polygon against a global `PARK_GRID_M = 8` lattice; for each grid cell, clip the polygon by the cell with Sutherland–Hodgman, fan-triangulate the clipped sub-polygon, and sample `getHeight(x, z)` per vertex. Park triangles whose all three vertices fall inside a registered water ring are dropped — the park slab gets water-shaped holes so the underlying water mesh shows through. `polygonOffset: -1, -1` on `parkMat` resolves the depth-test tie at slope seams and the shoreline strip. Water keeps the centroid-snap path because a constant-elevation water surface is physically correct.
+
+**Why:** `buildLandscapeGroup` rendered every park as a flat `ShapeGeometry` slab anchored at one elevation (the polygon centroid sampled via `getHeight`). On flat sites this looked correct; on imported real terrain it was systematic — big parks visibly floated above low spots and sank below hills. Issue #98.
+
+Earcut on the whole polygon plus interior Steiner points was tried first and failed: earcut produces a fan radiating from one ring vertex, and once per-vertex heights kick in, every triangle gets its own face normal and the fan reads as radial creases across the park surface. Splitting existing earcut triangles 1→3 around Steiner points inherits the fan topology and doesn't fix it. Grid rasterization has no fan apex — interior cells are 2-triangle squares with corners on a global lattice, so adjacent cells share corners and the surface looks like a heightmap. Boundary cells inherit a tiny localized fan (≤ 6 triangles inside an 8 m cell), too small to read as a crease at world scale.
+
+The water-rings subtraction on park triangles handles a separate OSM artifact: large parks (Central Park) are tagged as multipolygon relations with the lake/reservoir as an **inner** ring, but `relationOuterRings` only takes outer members. Without subtraction, the park polygon overlapped the reservoir entirely and park's per-vertex draping won the depth tie almost everywhere. The all-three-vertices-inside test keeps boundary triangles (the shoreline strip) so terrain doesn't peek through at the sawtooth fringe between green and blue.
+
+A first sub-attempt to fix terrain peeking through water mid-basin was to **lift** the water surface to `max(getHeight)` over a 17×17 interior grid + perimeter, plus a small `WATER_EPSILON`. It worked but felt like a hack — water sat visibly higher than its source elevation grid in steep basins. Replaced by the carving approach in ADR-021.
+
+**Alternatives considered:**
+- *Earcut + Steiner points.* See above — inherits fan apex, visible creases.
+- *Drop park triangles by centroid-in-water-ring.* The boundary triangles whose centroid sits inside water but whose corners straddle the shore would be dropped, exposing terrain underneath — a sawtooth fringe. The all-three-vertices test keeps the shore strip covered.
+- *Lift water surface (the early hack)*. Visually OK but breaks the "water is at sea level" property and produces wrong contour-line topology near the basin. See ADR-021 for the replacement.
+
+**Status:** Accepted. 2026-04-29. Implementation tracked as GitHub issue #98 (commit 86dfb36, then continued on `fix/landscapeTerrainConformance`).
+
+---
+
+## ADR-021 — Volumetric terrain mesh + water-polygon basin carving
+
+**Decision:** Two coupled changes to `terrain.ts`. First, `buildTerrainMesh` emits a **closed solid** instead of a paper-thin sheet: heightmap top (N×N) + four vertical walls (2N each) + flat base (4 corners at `minH − baseDepth`). Wall top edges copy Y from the heightmap top edge directly (not re-sampled) so the seam is zero-gap. Per-wall winding flipped per face direction so all face normals point outward. `baseDepth = clamp(0.5 × (maxH − minH), 2 m, longest × 0.05)` — the cap prevents a ~150 m base on a dramatic 1300 m bbox; the floor handles flat-elevation procedural mode. Indices are `Uint32Array` (vertex count exceeds Uint16 on large bboxes).
+
+Second, water polygons carve a basin into the terrain. New module-level `activeWaterCarvings` registry (mirrors the existing `activeGetHeight` / `activeTerrainW` pattern), populated by `setWaterCarvings(carvings)` before `buildTerrainMesh` runs. New internal `getCarvedHeight(x, z)` runs an AABB pre-filter then ray-cast point-in-polygon; returns `surfaceY − WATER_DEPTH` (1.5 m) inside any registered ring, else `activeGetHeight(x, z)`. `buildTerrainMesh` and `generateContourSegmentsRect` switched from `getHeight` to `getCarvedHeight`, so terrain mesh + contour lines both follow the basin. `landscape.ts`'s `prepareWaterCarvings` produces the registry input — clips water rings to the bbox and computes per-polygon `surfaceY` as the min of `getHeight` over a 17×17 interior grid (perimeter mean fallback for very narrow rings).
+
+**Why:**
+- *Volumetric block.* User reported imported terrain reading as a paper-thin sheet — buildings and trees apparently suspended at the bbox edge with nothing below them. Architectural-massing convention is a 3D-printed-style block. Closed solid is the smallest visual change that lands the convention. Tying wall top Y to the heightmap top edge directly (not re-sampling via `getCarvedHeight`) is what keeps the seam tight when water is carved at the bbox edge — re-sampling would dip the wall top into the basin and leave a visible seam.
+- *Basin carving.* The earlier "lift water to local terrain max" hack from ADR-020 was visually wrong in steep basins. The fix is to make the terrain physically dip below the water surface inside any water polygon — flat water slab sits at its true `surfaceY + WATER_EPSILON`, terrain mesh underneath is `WATER_DEPTH` lower, no overlap. The `min`-over-interior-grid surface-Y picks the un-carved low point of the polygon, ignoring bilinear creep toward the embankment that would push the surface artificially high.
+
+**Alternatives considered:**
+- *Re-sample `getCarvedHeight` for wall tops.* Would dip the wall top edge into any basin that touches the bbox, leaving a visible seam between wall and top. Copying Y from the heightmap row keeps the wall top welded to the rendered terrain edge.
+- *Static `baseDepth`.* A constant "looks fine on Eminönü" depth becomes either tooling-tape on flat sites or a 100m crate on dramatic sites. The clamp is two cheap math operations and adapts.
+- *`setWaterCarvings` as orchestrator-passed argument instead of module-level state.* Considered for cleanliness; rejected because `terrain.ts` already uses module-level mutable state for `activeGetHeight` / `activeTerrainW` / `activeTerrainH` — adding a fourth registry kept the pattern consistent. The single-instance caveat documented inline.
+- *Per-vertex water draping (like parks).* Wrong physically — water surfaces are constant-elevation, not following terrain. A river that "ripples" over a hill reads as visibly broken.
+
+**Status:** Accepted. 2026-04-30. Branch `fix/landscapeTerrainConformance`, follow-up to issue #98.
+
+---
+
+## ADR-022 — OSM road bbox clipping + mitered ribbon rendering
+
+**Decision:** Two related changes. First, road polylines are clipped to the bbox AABB before reaching the renderer. New `clipSegmentToBbox` (Liang–Barsky) + `clipPolylineToBbox` in `osmImport.ts`; `osmFeaturesToRoadPaths` walks each way's projected polyline, splits it into sub-paths at each bbox crossing, and emits one `RoadPath` per inside-interval. Each sub-path preserves the parent OSM `class` for downstream width selection.
+
+Second, road rendering switches from per-segment `BoxGeometry` to mitered ribbons merged into a single `BufferGeometry` / `Mesh`. New helpers in `roads.ts`: `dedupeCoords` (drop consecutive duplicate coords; zero-length segments would NaN the miter math via div-by-zero) and `computeMiterOffsets` (endpoint perpendicular at first/last vertex; angle-bisector miter at internal vertices, length `halfW / dot(miter, n_in)`, clamped to `4 × halfW`; near-180° hairpins fall back to the outgoing normal directly when the bisector is degenerate). Two-pass build: count vertices/triangles in pass 1, allocate `Float32Array(positions)` and `Uint32Array(indices)`, fill in pass 2. Triangle winding `(a, c, b) / (b, c, d)` produces +Y face normals (the first implementation used `(a, b, c) / (c, b, d)` which gave -Y normals — every road was back-facing and culled, so the layer panel showed N roads but the scene rendered nothing).
+
+**Why:**
+- *Clipping.* Once ADR-021's volumetric terrain block made the bbox edge a real, visible boundary, roads bleeding past the edge read as visibly broken. The procedural-mode infinite plane masked this for months. Liang-Barsky per segment with sub-path emission is the standard answer; mirrors the same algorithm used for landscape clipping.
+- *Mitered ribbons.* Per-segment `BoxGeometry` rotated about Y produces end caps perpendicular to each segment's own direction. At every internal vertex of a polyline these caps don't tile — outer edge gets a triangular gap, inner edge gets an overlapping notch. Long curves following a riverbank rendered as a scalloped chain of straight boxes. Single-mesh mitered ribbons eliminate every internal joint within a single path; junctions between distinct paths still have caps (deferred — needs shared-coord detection across paths). Net draw-call reduction on a 1000-road import: ~10 k → 1.
+
+The triangle winding bug deserves a learning-pattern note: it compiles cleanly, lints cleanly, passes existing unit tests (which exercise the math, not the render pipeline). The visible symptom is "layer count > 0, scene shows nothing" — i.e. silent culling. Re-deriving face normals via cross product on test segments in each cardinal direction is the cheapest insurance.
+
+**Alternatives considered:**
+- *Bevel join at sharp turns (>150°).* The miter clamp at `4 × halfW` is acceptable for OSM data; bevel is polish.
+- *Junction filler at shared road endpoints.* Where two distinct ribbons meet at an intersection, perpendicular caps still produce small visual seams. Phase B; needs shared-coord detection across paths and union polygons per junction. Out of scope for this branch.
+- *Variable width along a road* (turn-lane taper). Not in OSM data structure; defer.
+- *One mesh per `RoadPath` instead of one merged mesh.* Roads have no per-segment metadata or raycast targeting, so merging breaks no consumer. The draw-call win is meaningful at city scale.
+
+**Status:** Accepted. 2026-04-30. Branch `fix/landscapeTerrainConformance`, follow-up to issue #98.
+
+---
+
+## ADR-023 — Synthesise sea polygons from OSM `natural=coastline`
+
+**Decision:** Add `way["natural"="coastline"]` to the Overpass query, then synthesise sea polygons from the returned coastline ways. New `synthesiseSeaPolygons(resp, proj)` helper in `osmImport.ts`:
+
+1. Concatenate coastline ways into longer chains by shared end nodes (mirrors `assembleRings` but does NOT force-close — open chains stay open; most coastlines extend well past our bbox).
+2. Project each open chain to world `(x, z)` and clip to `[0, W] × [0, H]` via the existing `clipPolylineToBbox` helper. Closed chains entirely inside the bbox (islands) are skipped in v1.
+3. Walk each open clipped arc forward (in OSM node order) and traverse the bbox boundary CW between arcs. CW around the bbox keeps the bbox interior — i.e. the sea — on math-right; OSM's "land-on-left, sea-on-right" rule under the `+lat → +z` projection puts sea on math-right of the arc direction. Both contributions are consistent, so the closed walk produces a CW polygon.
+4. Emit one `LandscapeArea { kind: "water" }` per disconnected sea region. The existing `prepareWaterCarvings` → `setWaterCarvings` → `buildFlatSlab` pipeline (ADR-021) handles them unchanged.
+
+A code-review pass caught a critical bug in the bbox-corner emission step: corners were being pushed in source-array order `[(0,0), (0,H), (W,H), (W,0)]` instead of the geometric CW order from the arc's exit point. Multi-corner walks (typical: Bosphorus + Golden Horn wraps three corners) produced self-intersecting rings. Fixed by sorting candidates by wrap-adjusted CW distance before pushing.
+
+**Why:** User imported Eminönü, Istanbul (peninsula at the Bosphorus / Golden Horn / Sea of Marmara confluence). Buildings, roads, terrain, contour lines, trees, parks all imported correctly — but the sea was rendered as ordinary terrain. Investigation: the Overpass query asked only for `natural=water` / `water=*` / `waterway=riverbank|dock`. **OSM does not model the open sea as a polygon.** Sea is the implicit right-hand side of `natural=coastline` ways. Tools that need a sea polygon synthesise it; the global "water-polygons" shapefile from osmdata.openstreetmap.de is a precomputed product, not raw OSM.
+
+This is a coastal-cities blocker: same defect for any Istanbul, Lisbon, Rio, San Francisco, Sydney, etc. import. Synthesising at the import-data boundary keeps the rendering pipeline unchanged — sea polygons enter the same `LandscapeArea`-based flow as inland water.
+
+**Alternatives considered:**
+- *Use osmdata's precomputed water-polygons shapefile.* Adds a CDN/static-asset dependency, no incremental import-time benefit at city-bbox scale, and requires shapefile parsing. The synthesis algorithm is O(coastline-segments × bbox-perimeter); even on a multi-arc bbox like Eminönü it runs in milliseconds. Not worth the dependency.
+- *Render a flat blue plane covering the entire bbox at sea level.* Simpler — no synthesis. Cons: terrain mesh already covers the bbox, so the plane would either fight the terrain mesh on z (visible flicker) or sit just above it and "flood" any low-elevation land near the coast. The carving system that makes terrain a basin under water doesn't apply since the plane covers everything. Rejected.
+- *Closed-loop coastlines as island cutouts.* Subtracting an island's interior from the sea polygon (so an island within the bbox renders as land surrounded by water) requires inner-ring support in `LandscapeArea` + `THREE.Shape.holes` plumbing. Real benefit small for typical city-scale bboxes; punted.
+- *Add a separate "Water" layer toggle to `DefaultPanel.tsx`.* Today water rides under "Trees & Greenery" because both live in `landscapeGroup`. Fine for v1; users want sea visible by default, not toggle-able.
+- *Detect "bbox entirely in sea"* (no coastlines crossing). Would need a probe query for adjacent coastlines outside the bbox. Defer — architecture-student bbox of "open sea with no land" is not a real use case.
+
+**Status:** Accepted. 2026-04-30. Branch `fix/landscapeTerrainConformance`. Follow-up to user-reported coastal-cities import gap.

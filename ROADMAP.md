@@ -226,6 +226,30 @@ Detailed spec lives in `engineering/docs/PHASE_3/SPEC.md`.
 
 ---
 
+## Phase 3.5 — Import-pipeline polish (issue #98, 2026-04-28 → 2026-04-30)
+
+User-reported visual defects on imported scenes triggered an eight-round polish on `fix/landscapeTerrainConformance`. Park float-over-hill (the seed report) was issue #98; the rest accumulated as the user iterated visually on Paris, Central Park, and Istanbul/Eminönü imports. ADR-020, ADR-021, ADR-022, ADR-023.
+
+- [x] **Park draping over rolling terrain.** Grid rasterization with per-vertex `getHeight` sampling replaces centroid-snap flat slab. Park triangles whose all three vertices fall in any water ring drop out (Central Park reservoir-as-inner-ring case). `polygonOffset: -1, -1` on `parkMat` for slope and shoreline depth-test ties. ADR-020.
+- [x] **Volumetric terrain block.** `buildTerrainMesh` emits a closed solid (heightmap top + 4 walls + base). Walls copy Y from heightmap top edge (zero-gap seam); per-wall winding flipped per face direction; `baseDepth` clamped to `longest × 0.05`. ADR-021.
+- [x] **Water carved into terrain.** New `setWaterCarvings(carvings)` registry + `getCarvedHeight(x, z)` in `terrain.ts`. Terrain mesh + contour lines both follow the basin under any registered ring. Replaces an earlier "lift water surface" hack. ADR-021.
+- [x] **OSM road bbox clipping.** New `clipSegmentToBbox` (Liang–Barsky) + `clipPolylineToBbox` in `osmImport.ts`. Roads no longer overflow the bbox edge once volumetric terrain made it visible. ADR-022.
+- [x] **Mitered road ribbons.** `buildRoadGroup` rewrite — one mitered ribbon per `RoadPath`, all paths merged into one mesh. Endpoint perpendicular + angle-bisector miter at internal vertices, clamped to `4 × halfW`. ~10 k draw calls collapsed to 1. Triangle winding fix included (`(a, c, b) / (b, c, d)` for +Y normal). ADR-022.
+- [x] **Sea synthesis from `natural=coastline`.** Coastline added to Overpass query; new `synthesiseSeaPolygons` helper concatenates coastline ways into chains, clips to bbox, walks each open arc forward + bbox edges CW between arcs to close one polygon per disconnected sea region. Synthesised polygons feed the existing `LandscapeArea`-based pipeline. Coastal cities (Istanbul, Lisbon, Rio, SF) now render the sea as a continuous blue surface. ADR-023.
+- [x] **Code-review punch list (4 fixes).** Critical: `walkBboxCWAddCorners` corner-emission ordering — sort candidates by wrap-adjusted CW distance before pushing, not source order. Plus `resetWaterCarvings()` on TopoModel unmount, `console.warn` on off-boundary sea-arc endpoints, and a stale `+Z is "south"` comment fixed in `landscape.ts`.
+
+### Out of scope (acknowledged, deferred)
+
+- Closed-loop coastline → island subtraction in `LandscapeArea` (needs inner-ring support + `THREE.Shape.holes`).
+- Junction filler at shared road endpoints (perpendicular caps where two ribbons meet at an intersection).
+- Building polygon clipping at bbox edge (Sutherland-Hodgman) and tree-point clipping.
+- Bevel join at sharp turns (>150°) — current miter clamp acceptable.
+- Buildings still centroid-snap (`buildings.ts:153`) — separate ticket.
+- "Water" as a separate layer toggle in `DefaultPanel.tsx` — water rides under "Trees & Greenery" today.
+- Detecting "bbox entirely in sea" (no coastlines crossing).
+
+---
+
 ## Phase 4+ candidates (not scheduled)
 
 Picks once Phase 3 ships. Most are unblocked by the new shell. Ranked by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md` §8.

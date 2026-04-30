@@ -6,50 +6,120 @@ import type { LandscapeArea, TreePoint } from "../geo/types";
 /**
  * Build a render group for OSM landscape (parks/forests/water) and trees.
  *
- * Areas are kind-branched:
- *   - **Parks/forests** drape over the terrain. Each polygon is rasterized
- *     against a global lattice (PARK_GRID_M); for every grid cell we clip the
- *     polygon by the cell using Sutherland–Hodgman, then triangulate the
- *     clipped sub-polygon. Every vertex samples `getHeight(x, z)`, so the
- *     slab follows rolling terrain. The grid-aligned interior is what
- *     replaces the prior earcut-then-Steiner-point approach: earcut on the
- *     whole polygon produced a fan that, once per-vertex heights kicked in,
- *     showed up as visible radial creases. Cell-by-cell rasterization has no
- *     fan apex. See `buildDrapedPolygon` below.
- *   - **Water** stays flat (centroid snap). Real water surfaces are
- *     constant-elevation; per-vertex draping makes rivers ripple over hills,
- *     which looks worse than the current behavior. See `buildFlatSlab`.
+ * Water polygons are NOT taken from `areas` at render time — they come in
+ * already-clipped via `carvings`, each carrying a pre-computed `surfaceY`.
+ * The same carvings get registered with terrain.ts via `setWaterCarvings`
+ * BEFORE the terrain mesh is built, so the terrain physically sits in a
+ * basin under water. That removes the older "lift water to local terrain
+ * max" hack: water is a flat slab at its true surface elevation, terrain
+ * underneath is carved low, no bilinear ripple can poke through.
  *
- * Z-fighting against terrain is handled by a tiny PARK_EPSILON lift plus
- * `polygonOffset` on parkMat — the slab's triangulation still won't match the
- * terrain's exactly, so we lean on depth-bias for ties.
+ * Areas (kind=park) drape per-vertex over a PARK_GRID_M lattice. For each
+ * grid cell we Sutherland–Hodgman-clip the polygon by the cell and
+ * fan-triangulate the result. Every vertex samples `getHeight(x, z)` (the
+ * raw, un-carved elevation) so park follows real terrain. Grid cells have
+ * no fan apex, so per-vertex height variation does not produce the radial
+ * creases that earcut on the full polygon used to show.
  *
- * Trees use InstancedMesh with per-tree height sampling — they're points, so
- * sampling once per tree is trivially correct.
+ * Park triangles whose all three vertices fall inside any water ring are
+ * dropped — that gives the park slab water-shaped holes (OSM models the
+ * reservoir as an inner ring of the park multipolygon, but
+ * `relationOuterRings` ignores inner members, so without this the park
+ * slab would cover the water mesh wholesale). Boundary triangles are kept
+ * so park covers the shore strip; `polygonOffset` on parkMat makes park
+ * win the depth-test tie there.
+ *
+ * Trees use InstancedMesh with per-tree height sampling.
  *
  * Known follow-ups (non-blocking):
- *   - Each park is its own draw call; could merge by material if scenes get dense.
- *   - Adjacent parks compute normals independently → faint crease at shared
- *     edges. Cosmetic.
- *   - Buildings (buildings.ts:153) have the same centroid-snap pattern — worth
- *     a separate fix if footprints visibly drift on steep slopes.
- *   - Park polygons can overlap building footprints in OSM data; combined
- *     with buildings still centroid-snapping, this looks like a park dipping
- *     into a building. The fix is on the buildings side, not here.
+ *   - Each park is its own draw call; could merge by material.
+ *   - Buildings ([buildings.ts:153](buildings.ts:153)) still centroid-snap
+ *     — separate fix if footprints visibly drift on steep slopes.
  *
- * Plan: ~/.claude/plans/buildings-roads-and-contour-happy-simon.md
+ * Plan: ~/.claude/plans/curently-greenery-seems-to-jazzy-shannon.md
  */
+export type WaterCarving = {
+  ring: Array<[number, number]>;
+  surfaceY: number;
+};
+
 export function buildLandscapeGroup(
   areas: LandscapeArea[],
   trees: TreePoint[],
+  bounds?: { width: number; height: number },
+  carvings?: WaterCarving[],
 ): THREE.Group {
   const group = new THREE.Group();
   group.userData.kind = "landscape";
 
-  if (areas.length > 0) group.add(buildAreaSlabs(areas));
+  if (areas.length > 0 || (carvings && carvings.length > 0)) {
+    group.add(buildAreaSlabs(areas, bounds, carvings ?? []));
+  }
   if (trees.length > 0) group.add(buildTreeInstances(trees));
 
   return group;
+}
+
+/**
+ * Pre-import hook: clip OSM water polygons to the bbox and compute each
+ * polygon's water-surface elevation by sampling the (already-installed)
+ * height function inside the polygon. Min over interior samples ignores
+ * the bilinear interpolation creep toward the embankment that would push
+ * the surface artificially high. Result feeds terrain.ts via
+ * `setWaterCarvings` BEFORE buildTerrainMesh, and feeds buildLandscapeGroup
+ * so the water mesh and terrain mesh agree on a single surfaceY per polygon.
+ */
+export function prepareWaterCarvings(
+  areas: LandscapeArea[],
+  bounds: { width: number; height: number },
+): WaterCarving[] {
+  const bboxClipper: Array<[number, number]> = [
+    [0, 0],
+    [bounds.width, 0],
+    [bounds.width, bounds.height],
+    [0, bounds.height],
+  ];
+  const out: WaterCarving[] = [];
+  for (const area of areas) {
+    if (area.kind !== "water") continue;
+    const ring = sutherlandHodgmanClip(area.ring, bboxClipper);
+    if (ring.length < 3) continue;
+    out.push({ ring, surfaceY: computeWaterSurfaceY(ring) });
+  }
+  return out;
+}
+
+const WATER_SURFACE_SAMPLES = 16;
+
+function computeWaterSurfaceY(ring: Array<[number, number]>): number {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const [x, z] of ring) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  let minY = Infinity;
+  for (let i = 0; i <= WATER_SURFACE_SAMPLES; i++) {
+    for (let j = 0; j <= WATER_SURFACE_SAMPLES; j++) {
+      const sx = minX + ((maxX - minX) * i) / WATER_SURFACE_SAMPLES;
+      const sz = minZ + ((maxZ - minZ) * j) / WATER_SURFACE_SAMPLES;
+      if (!pointInRingXZ(sx, sz, ring)) continue;
+      const h = getHeight(sx, sz);
+      if (h < minY) minY = h;
+    }
+  }
+  // Tiny polygons may straddle every grid sample without an interior hit.
+  // Fall back to perimeter mean — better than +Infinity.
+  if (!Number.isFinite(minY)) {
+    let sum = 0;
+    for (const [x, z] of ring) sum += getHeight(x, z);
+    minY = sum / ring.length;
+  }
+  return minY;
 }
 
 // Tiny lift so the slab sits visually above terrain. With grid-aligned
@@ -65,14 +135,19 @@ const WATER_EPSILON = 0.02;
 // the seam dedup across parks too.
 const PARK_GRID_M = 8;
 
-function buildAreaSlabs(areas: LandscapeArea[]): THREE.Group {
+function buildAreaSlabs(
+  areas: LandscapeArea[],
+  bounds: { width: number; height: number } | undefined,
+  carvings: WaterCarving[],
+): THREE.Group {
   const group = new THREE.Group();
   const parkMat = new THREE.MeshStandardMaterial({
     color: theme.park,
     roughness: 0.95,
     metalness: 0.0,
-    // Bias depth toward the camera so the slab wins ties against the terrain
-    // mesh on slopes where the two triangulations don't match exactly.
+    // Bias depth toward the camera so park wins the tie against terrain on
+    // slopes, and against water at the shoreline strip where boundary park
+    // triangles overlap the water mesh.
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
@@ -83,46 +158,68 @@ function buildAreaSlabs(areas: LandscapeArea[]): THREE.Group {
     metalness: 0.0,
   });
 
-  for (const area of areas) {
-    const mesh =
-      area.kind === "water"
-        ? buildFlatSlab(area, waterMat)
-        : buildDrapedPolygon(area, parkMat);
+  // Bbox quad as a CCW convex clipper for park rings. Water rings arrive
+  // already clipped via `carvings` (and that clipping was done in
+  // `prepareWaterCarvings` so terrain.ts and landscape.ts agree on the
+  // exact polygon used for both carving and rendering).
+  const bboxClipper: Array<[number, number]> | null = bounds
+    ? [
+        [0, 0],
+        [bounds.width, 0],
+        [bounds.width, bounds.height],
+        [0, bounds.height],
+      ]
+    : null;
+
+  const waterRings = carvings.map((c) => c.ring);
+
+  // Water meshes — flat slab at the carving's surfaceY + a small lift so
+  // depth ties resolve against the carved terrain underneath.
+  for (const c of carvings) {
+    const mesh = buildFlatSlab(c.ring, c.surfaceY, waterMat);
     if (!mesh) continue;
     mesh.receiveShadow = true;
     group.add(mesh);
   }
+
+  // Park meshes — clip rings to bbox, drape with water-ring subtraction.
+  for (const area of areas) {
+    if (area.kind !== "park") continue;
+    const ring = bboxClipper
+      ? sutherlandHodgmanClip(area.ring, bboxClipper)
+      : area.ring.slice();
+    if (ring.length < 3) continue;
+    const mesh = buildDrapedPolygon({ kind: "park", ring }, parkMat, waterRings);
+    if (!mesh) continue;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+
   return group;
 }
 
 /**
- * Centroid-snapped flat slab — kept for water. Geometry comes from THREE.Shape
- * (note the `-z` flip: Shape coords treat Y as screen-down; we flip back when
- * rotating into world XZ).
+ * Flat water slab. Geometry comes from THREE.Shape (note the `-z` flip:
+ * Shape coords treat Y as screen-down; we flip back when rotating into
+ * world XZ). Y snaps to the supplied `surfaceY` plus WATER_EPSILON; that
+ * surfaceY was sampled before terrain carving, so the carved terrain
+ * underneath sits WATER_DEPTH metres lower and can't poke through.
  */
 function buildFlatSlab(
-  area: LandscapeArea,
+  ring: Array<[number, number]>,
+  surfaceY: number,
   mat: THREE.MeshStandardMaterial,
-): THREE.Mesh {
+): THREE.Mesh | null {
+  if (ring.length < 3) return null;
   const shape = new THREE.Shape();
-  shape.moveTo(area.ring[0][0], -area.ring[0][1]);
-  for (let i = 1; i < area.ring.length; i++) {
-    shape.lineTo(area.ring[i][0], -area.ring[i][1]);
+  shape.moveTo(ring[0][0], -ring[0][1]);
+  for (let i = 1; i < ring.length; i++) {
+    shape.lineTo(ring[i][0], -ring[i][1]);
   }
   const geo = new THREE.ShapeGeometry(shape);
   geo.rotateX(-Math.PI / 2);
-
-  let cx = 0;
-  let cz = 0;
-  for (const [x, z] of area.ring) {
-    cx += x;
-    cz += z;
-  }
-  cx /= area.ring.length;
-  cz /= area.ring.length;
-
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.y = getHeight(cx, cz) + WATER_EPSILON;
+  mesh.position.y = surfaceY + WATER_EPSILON;
   return mesh;
 }
 
@@ -150,13 +247,17 @@ function buildFlatSlab(
  * Returns null on empty input or when nothing survives clipping (rare —
  * happens if the ring is a single point or a sliver thinner than the lattice).
  *
- * Winding subtlety: same as before — a CCW ring in (x, z) gives a -Y normal
- * in 3D (because +Z is "south", not "up"). We detect via signed area and
- * reverse triangle indices if needed to get an upward face normal.
+ * Winding subtlety: in this codebase the projection puts +Z = north
+ * (coordinateConvert.ts: lat-increasing maps to z-increasing) and +Y is
+ * up. A math-CCW ring in (x, z) traces in the same rotational sense as a
+ * CCW loop "viewed from -Y", which produces a -Y face normal in 3D. We
+ * detect winding via signed area and reverse triangle indices when needed
+ * so the face normal points +Y (upward).
  */
 function buildDrapedPolygon(
   area: LandscapeArea,
   mat: THREE.MeshStandardMaterial,
+  waterRings: Array<Array<[number, number]>> = [],
 ): THREE.Mesh | null {
   if (area.ring.length < 3) return null;
 
@@ -206,6 +307,24 @@ function buildDrapedPolygon(
     vb: [number, number],
     vc: [number, number],
   ): void => {
+    // Drop a park triangle only when all three of its vertices land inside
+    // a water polygon. Boundary triangles (any vertex outside water) are
+    // kept so park covers the shoreline strip — water mesh ends at the
+    // exact OSM ring, but park triangles at the shore can extend a couple
+    // of metres past that ring; if we dropped them on a centroid test, the
+    // out-of-water half of those triangles would expose terrain as a
+    // sawtooth fringe between green and blue.
+    if (waterRings.length > 0) {
+      for (const wRing of waterRings) {
+        if (
+          pointInRingXZ(va[0], va[1], wRing) &&
+          pointInRingXZ(vb[0], vb[1], wRing) &&
+          pointInRingXZ(vc[0], vc[1], wRing)
+        ) {
+          return;
+        }
+      }
+    }
     const ia = addVertex(va[0], va[1]);
     const ib = addVertex(vb[0], vb[1]);
     const ic = addVertex(vc[0], vc[1]);
@@ -259,6 +378,29 @@ function buildDrapedPolygon(
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return new THREE.Mesh(geo, mat);
+}
+
+/**
+ * Standard ray-casting point-in-polygon test for an open ring of (x, z)
+ * tuples. Closing edge implicit. Used to carve water-shaped holes out of the
+ * park slab: triangles whose centroid lands inside any water ring are
+ * dropped, so the underlying water mesh shows through.
+ */
+function pointInRingXZ(
+  px: number,
+  pz: number,
+  ring: Array<[number, number]>,
+): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i];
+    const [xj, zj] = ring[j];
+    const intersects =
+      zi > pz !== zj > pz &&
+      px < ((xj - xi) * (pz - zi)) / (zj - zi || Number.EPSILON) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
 }
 
 /**
