@@ -125,7 +125,10 @@ export function TopoModel({
     renderer.setSize(w, h);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // PCFSoftShadowMap was deprecated in three.js r184; the renderer silently
+    // falls back to PCFShadowMap. Use PCFShadowMap explicitly + shadow.radius
+    // (set in createLights) for soft edges.
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
     renderer.setClearColor(theme.sceneClear);
