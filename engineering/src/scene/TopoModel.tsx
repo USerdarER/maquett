@@ -472,7 +472,7 @@ export function TopoModel({
   //   3. section.hideBack === false    → preview: clear clipping, show ghost
   //
   // No side-flip logic here: every scene material is created `side =
-  // DoubleSide` + `shadowSide = FrontSide` from the start, so the cut
+  // DoubleSide` + `shadowSide = BackSide` from the start, so the cut
   // shows filled interior walls without runtime mutation. The
   // "Show cut hatch" toggle in SectionPanel is a UI placeholder for a
   // future SketchUp-style cap renderer (real flat caps with hatch lines).
