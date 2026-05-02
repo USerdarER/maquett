@@ -1,5 +1,5 @@
 import { createContext, useContext, useReducer, useMemo, type Dispatch, type ReactNode, createElement } from "react";
-import { seedBuildings, type Building } from "../scene/buildings";
+import type { Building } from "../scene/buildings";
 import type { ImportedScene } from "../geo/types";
 
 export type Vec2 = [number, number];
@@ -182,7 +182,7 @@ export function reducer(state: EditState, action: EditAction): EditState {
 const initialState: EditState = {
   mode: "idle",
   selectedId: null,
-  buildings: seedBuildings(),
+  buildings: [],
   drawPoints: [],
   floorCount: 3,
   measurePoints: [],

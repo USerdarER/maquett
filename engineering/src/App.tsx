@@ -15,7 +15,7 @@
 // - import flow   : showMapPicker, importError — global overlays, sibling of
 //                   the workspace column.
 
-import { useState, useCallback, lazy, Suspense } from "react";
+import { useState, useCallback } from "react";
 import { EditStateProvider, useEditState } from "./editing/useEditState";
 import { useKeybindings } from "./editing/keybindings";
 import { TopChrome } from "./ui/shell/TopChrome";
@@ -28,13 +28,11 @@ import type { VisState, SunState } from "./ui/panels/DefaultPanel";
 import type { ImportStep } from "./geo/importOrchestrator";
 import { ImportError } from "./geo/types";
 import type { BBox } from "./geo/types";
-
-// MapPicker is rare-event UI (only mounts when the user clicks Import) and
-// pulls maplibre-gl + its CSS. Lazy-loading it keeps both out of the main
-// chunk on cold load — see #65.
-const MapPicker = lazy(() =>
-  import("./ui/MapPicker").then((m) => ({ default: m.MapPicker })),
-);
+// MapPicker is now the cold-start landing — eager-imported so the first
+// paint shows the picker immediately, not a Suspense fallback. Phase 5
+// (import-first entry, ADR-025) supersedes the lazy-load logic from #65.
+import { MapPicker } from "./ui/MapPicker";
+import { ImportLanding } from "./ui/ImportLanding";
 
 const ALL_VISIBLE: VisState = {
   buildings: true,
@@ -48,7 +46,10 @@ const ALL_VISIBLE: VisState = {
 
 function AppShell() {
   const { state, dispatch } = useEditState();
-  useKeybindings(state, dispatch);
+  // Keybindings are scoped to the editor only — D / M / Esc / Delete should
+  // never fire while the user is on the landing screen, since the reducer
+  // would silently transition `mode` while no scene is mounted to react.
+  useKeybindings(state, dispatch, state.importedScene !== null);
 
   const [tab, setTab] = useState<WorkspaceTab>("3d");
   const [vis, setVis] = useState<VisState>(ALL_VISIBLE);
@@ -104,59 +105,72 @@ function AppShell() {
     dispatch({ type: "deselect" });
   }, [dispatch]);
 
+  // Phase 5 (ADR-025): app boots to the landing when no scene is imported.
+  // Editor chrome (TopChrome / Workspaces / StatusBar) only mounts once
+  // `state.importedScene` is non-null. Re-import from the editor still goes
+  // through the modal MapPicker overlay path (`showMapPicker`) below.
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-bg font-sans">
-      <TopChrome
-        tab={tab}
-        setTab={setTab}
-        projectName="Untitled Project"
-        isImporting={state.isImporting}
-        importStep={importStep}
-        onShowSite={handleShowSite}
-        onImport={handleOpenMapPicker}
-        onUndo={() => {}}
-        onRedo={() => {}}
-      />
-      {/*
-        All three workspaces stay mounted; the inactive ones go to
-        `display: none` so 3D's WebGL context (renderer, scene, camera,
-        selection) survives a tab swap. The wrappers are the flex slots —
-        each one is `flex flex-1 min-h-0` when active so the workspace's
-        own `flex-1` root fills the available height and its inner row
-        layout (IconRail / viewport / panel) survives.
-      */}
-      <div className={tab === "3d" ? "flex flex-1 min-h-0" : "hidden"}>
-        <Workspace3D
-          vis={vis}
-          setVis={setVis}
-          sun={sun}
-          setSun={setSun}
-          siteRequest={siteRequest}
+      {state.importedScene === null ? (
+        <ImportLanding
+          onConfirm={handleConfirmBbox}
+          importError={importError}
+          onDismissError={() => setImportError(null)}
+          isImporting={state.isImporting}
         />
-      </div>
-      <div className={tab === "2d" ? "flex flex-1 min-h-0" : "hidden"}>
-        <Workspace2D />
-      </div>
-      <div className={tab === "export" ? "flex flex-1 min-h-0" : "hidden"}>
-        <WorkspaceExport />
-      </div>
-      <StatusBar tab={tab} />
-      {importError && (
-        <div className="fixed top-16 left-1/2 z-50 max-w-xs -translate-x-1/2 rounded-md border border-warm bg-panel px-4 py-2 text-center font-mono text-[10px] text-warm">
-          {importError}
-          <button
-            type="button"
-            onClick={() => setImportError(null)}
-            className="ml-3 cursor-pointer text-dim hover:text-hi"
-          >
-            ✕
-          </button>
-        </div>
-      )}
-      {showMapPicker && (
-        <Suspense fallback={null}>
-          <MapPicker onConfirm={handleConfirmBbox} onCancel={handleCancelMapPicker} />
-        </Suspense>
+      ) : (
+        <>
+          <TopChrome
+            tab={tab}
+            setTab={setTab}
+            projectName="Untitled Project"
+            isImporting={state.isImporting}
+            importStep={importStep}
+            onShowSite={handleShowSite}
+            onImport={handleOpenMapPicker}
+            onUndo={() => {}}
+            onRedo={() => {}}
+          />
+          {/*
+            All three workspaces stay mounted; the inactive ones go to
+            `display: none` so 3D's WebGL context (renderer, scene, camera,
+            selection) survives a tab swap. The wrappers are the flex slots —
+            each one is `flex flex-1 min-h-0` when active so the workspace's
+            own `flex-1` root fills the available height and its inner row
+            layout (IconRail / viewport / panel) survives.
+          */}
+          <div className={tab === "3d" ? "flex flex-1 min-h-0" : "hidden"}>
+            <Workspace3D
+              vis={vis}
+              setVis={setVis}
+              sun={sun}
+              setSun={setSun}
+              siteRequest={siteRequest}
+            />
+          </div>
+          <div className={tab === "2d" ? "flex flex-1 min-h-0" : "hidden"}>
+            <Workspace2D />
+          </div>
+          <div className={tab === "export" ? "flex flex-1 min-h-0" : "hidden"}>
+            <WorkspaceExport />
+          </div>
+          <StatusBar tab={tab} />
+          {importError && (
+            <div className="fixed top-16 left-1/2 z-50 max-w-xs -translate-x-1/2 rounded-md border border-warm bg-panel px-4 py-2 text-center font-mono text-[10px] text-warm">
+              {importError}
+              <button
+                type="button"
+                onClick={() => setImportError(null)}
+                className="ml-3 cursor-pointer text-dim hover:text-hi"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+          {showMapPicker && (
+            <MapPicker onConfirm={handleConfirmBbox} onCancel={handleCancelMapPicker} />
+          )}
+        </>
       )}
     </div>
   );

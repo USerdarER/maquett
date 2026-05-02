@@ -268,6 +268,36 @@ Deferred to v2 (logged in ADR-024): stencil-based filled cap hatch ("Show cut ha
 
 ---
 
+## Phase 5 — Import-first entry (GitHub issue [#107](https://github.com/USerdarER/maquett/issues/107), 2026-05-02)
+
+Replace the Phase-1 procedural cold-start (ADR-004) with the Phase-2 map-import flow as the app's actual entry point. Cold load shows `MapPicker` full-screen; the editor chrome and Three.js scene mount only after a successful import. ADR-025.
+
+- [x] App.tsx top-level gate on `state.importedScene` — landing branch renders `ImportLanding`, editor branch renders the existing AppShell content.
+- [x] `src/ui/ImportLanding.tsx` — full-screen `MapPicker` + import-error banner, no Cancel button. Threads `isImporting` through.
+- [x] `MapPicker.onCancel` made optional; Cancel button hidden when omitted (landing).
+- [x] `MapPicker.isImporting` added; disables the Import button and shows `IMPORTING…` while the pipeline runs (landing only — the modal re-import path closes on confirm).
+- [x] `MapPicker` switched from `lazy` to eager import; `lazy` and `Suspense` no longer used in `App.tsx`.
+- [x] `seedBuildings()` + `SEED_FOOTPRINTS` deleted from `src/scene/buildings.ts`; initial `state.buildings` is `[]`.
+- [x] `generateRoadPaths()` + `PROCEDURAL_ROAD_WIDTH` deleted from `src/scene/roads.ts`; `buildRoadGroup` falls back to `[]`; `widthFor(undefined)` falls back to `DEFAULT_ROAD_WIDTH`.
+- [x] Procedural `buildTerrainMesh` / `buildContourGroup` / `buildRoadGroup` calls removed from `TopoModel.tsx` mount effect; the imported-scene effect handles initial geometry creation via its existing null-safe dispose.
+- [x] `NO BUILDINGS` overlay scoped to `state.importedScene !== null` so it does not flash before the imported-scene effect commits.
+- [x] `!ready` overlay text renamed `LOADING SCENE...`.
+- [x] `PROCEDURAL_BBOX_LABEL` / `PROCEDURAL_SIDE_M` / `SEED_ROAD_COUNT` constants and `"PROCEDURAL"` fallbacks removed from `StatusBar.tsx` + `DefaultPanel.tsx`. Both null-guard `state.importedScene` and return `null` if missing (unreachable post-Phase-5).
+- [x] `ImportedScene.bbox` made required (was optional for the procedural case).
+- [x] `useKeybindings` gated on `state.importedScene !== null` so D / M / Esc / Delete do not silently mutate reducer mode while no scene is mounted.
+
+Spec: `engineering/docs/PHASE_5/SPEC.md`. ADR-025 in `engineering/DECISIONS.md`.
+
+### Out of scope (deferred)
+
+- Persistence — refresh still returns to landing.
+- "Use sample location" preset on the landing (UX hardening).
+- "Reset to landing" affordance from the editor (would need a new reducer action that nulls `importedScene`).
+- Image upload → terrain generation — sibling of map-selection, still in Phase 4+ candidates.
+- Re-import-modal `isImporting` state (closes on confirm, so unnecessary).
+
+---
+
 ## Phase 4+ candidates (not scheduled)
 
 Picks once the section tool ships. Most are unblocked by the new shell. Ranked by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md` §8.

@@ -57,34 +57,6 @@ export type Building = {
 
 const FLOOR_HEIGHT = 3.2;
 
-const SEED_FOOTPRINTS: Array<Omit<Building, "id">> = [
-  { x: 30, z: 45, w: 6, d: 4, floors: 3 },
-  { x: 38, z: 48, w: 4, d: 8, floors: 5 },
-  { x: 33, z: 55, w: 5, d: 5, floors: 2 },
-  { x: 45, z: 40, w: 8, d: 5, floors: 4 },
-  { x: 50, z: 52, w: 3, d: 3, floors: 7 },
-  { x: 55, z: 48, w: 6, d: 4, floors: 3 },
-  { x: 60, z: 55, w: 5, d: 6, floors: 2 },
-  { x: 42, z: 60, w: 4, d: 4, floors: 6 },
-  { x: 65, z: 42, w: 7, d: 5, floors: 4 },
-  { x: 70, z: 50, w: 4, d: 7, floors: 3 },
-  { x: 25, z: 38, w: 5, d: 3, floors: 2 },
-  { x: 48, z: 35, w: 3, d: 5, floors: 5 },
-  { x: 72, z: 58, w: 6, d: 4, floors: 3 },
-  { x: 58, z: 62, w: 4, d: 4, floors: 4 },
-  { x: 38, z: 32, w: 5, d: 6, floors: 2 },
-  { x: 80, z: 45, w: 5, d: 5, floors: 3 },
-  { x: 28, z: 62, w: 4, d: 3, floors: 4 },
-  { x: 62, z: 35, w: 3, d: 6, floors: 6 },
-  { x: 52, z: 44, w: 2, d: 2, floors: 8 },
-  { x: 54, z: 43, w: 3, d: 2, floors: 10 },
-  { x: 51, z: 42, w: 2, d: 3, floors: 6 },
-];
-
-export function seedBuildings(): Building[] {
-  return SEED_FOOTPRINTS.map((b) => ({ ...b, id: crypto.randomUUID() }));
-}
-
 /**
  * Build a roof-cap mesh sitting on top of a wall, given a resolved cap height.
  *

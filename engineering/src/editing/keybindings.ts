@@ -8,8 +8,13 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || target.isContentEditable;
 }
 
-export function useKeybindings(state: EditState, dispatch: Dispatch<EditAction>): void {
+export function useKeybindings(
+  state: EditState,
+  dispatch: Dispatch<EditAction>,
+  enabled: boolean,
+): void {
   useEffect(() => {
+    if (!enabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (state.mode === "draw") dispatch({ type: "cancelDraw" });
@@ -27,5 +32,5 @@ export function useKeybindings(state: EditState, dispatch: Dispatch<EditAction>)
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [state.mode, state.selectedId, dispatch]);
+  }, [enabled, state.mode, state.selectedId, dispatch]);
 }

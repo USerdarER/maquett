@@ -485,3 +485,30 @@ The earlier iteration toggled `.side` at runtime when the user flipped "Show cut
 - *Auto-position the slider to the bbox centre on tool activation.* Considered; rejected for v1 to keep state behaviour predictable. The user can drag once; the value persists across tool toggles.
 
 **Status:** Accepted. 2026-05-02. Branch `feature/section-tool`. Issue [#104](https://github.com/USerdarER/maquett/issues/104).
+
+---
+
+## ADR-025 — Boot to import landing (replace procedural-mode entry)
+
+**Decision:** App's cold-start screen is the existing full-screen `MapPicker`. The editor chrome and Three.js scene only mount once `state.importedScene` is non-null. No seed buildings, no procedural terrain / contours / roads on initial load. After a successful import the editor renders for the first time; re-import from the editor (TopChrome `IMPORT` button → modal `MapPicker`) keeps working unchanged.
+
+**Why:** Maquett's product direction is "user starts by importing or uploading a real-world site" (see Phase 4+ candidates: image upload → terrain generation, sibling of map-selection). Auto-loading a fictional procedural model on every cold start conflicted with that story and made the entry point ambiguous. Phase 5 makes the import flow the entry flow, reusing the map-import UI shipped in Phase 2 with no new geometry pipeline.
+
+**Alternatives considered:**
+- *Keep procedural model as a "demo" entry alongside import.* Adds a fork in the entry-flow story that we'd later have to remove. No real product value beyond a one-time first-load demo.
+- *Render an empty-scene editor with no model and require IMPORT click.* Same UX as today's landing minus the chrome. The full-screen MapPicker is more discoverable than a tiny header button, and it removes the question "what is the user supposed to do here."
+- *Wait for upload → terrain generation to land first.* That work is months out; meanwhile every demo of the app starts on a fictional model. Decoupling unblocks the entry-flow rework now, and the upload variant slots in alongside the map variant when it ships.
+
+**Consequences:**
+- `seedBuildings()`, `SEED_FOOTPRINTS` (`scene/buildings.ts`), `generateRoadPaths()`, `PROCEDURAL_ROAD_WIDTH` (`scene/roads.ts`), and the `PROCEDURAL` fallbacks in `StatusBar.tsx` + `DefaultPanel.tsx` are deleted as dead code.
+- `MapPicker` is now eager-imported (no longer `lazy` + `Suspense`) — first paint shows the picker rather than a black flash. Cold bundle grows by maplibre-gl's chunk (~273 KB gzipped, still split out by Vite). Acceptable tradeoff for first-impression UX; revisit if perf regresses.
+- The procedural Three.js builders (`buildTerrainMesh`, `buildContourGroup`, `buildRoadGroup`) remain — they are now invoked exclusively from `TopoModel`'s imported-scene effect, which already had null-safe dispose logic for the empty-refs case on first import.
+- `ImportedScene.bbox` becomes required (was `BBox | undefined` for the procedural-mode case). All construction sites already pass it.
+- `useKeybindings` accepts an `enabled: boolean` parameter and is gated on `state.importedScene !== null` so Esc / Delete / D / M cannot silently mutate reducer mode while no scene is mounted.
+- `MapPicker.onCancel` becomes optional. The Cancel button only renders when `onCancel` is provided — the landing call site omits it, the modal re-import call site keeps it.
+- `MapPicker.isImporting` is a new optional prop. Disables the Import button and shows `IMPORTING…` while the pipeline runs. Used by the landing flow only; the modal re-import path closes the picker on confirm and lets TopChrome surface the progress label.
+- Persistence is still in-memory; refresh returns to landing. Out of scope for this ADR.
+
+**Supersedes:** the in-app entry-point aspect of ADR-004 (Phase 1's procedural terrain on cold load). The procedural rendering primitives themselves remain available for the imported-scene effect; this ADR only changes how the cold-start screen is constituted.
+
+**Status:** Accepted. 2026-05-02. Branch `feat/import-first-entry`. Issue [#107](https://github.com/USerdarER/maquett/issues/107).
