@@ -250,9 +250,11 @@ User-reported visual defects on imported scenes triggered an eight-round polish 
 
 ---
 
-## Phase 4 — Section cut tool (GitHub issue #104, 2026-05-02)
+## Phase 4 — Section cut tool (GitHub issue #104, shipped 2026-05-02)
 
 First Phase 4 stub-replacement: wire the Phase 3 `SectionPanel` to a real Three.js section cut. ADR-024.
+
+**Framing — developer aid.** Built so anyone working on the codebase can drag through the model in-app to verify what's inside (solid terrain block, building extrusion depth, water carving, parks). The student-facing presentation use case is a secondary benefit. Current behaviour is **accepted as final** — the v2 follow-ups below stay deferred indefinitely unless a concrete user need re-prioritises them.
 
 - [x] **`src/ui/sectionState.ts`** — `SectionState` type, `INITIAL_SECTION`, pure `buildSectionPlane(state, target)`. `axis` ∈ {x, y, z} maps to a normal `(cosθ, 0, sinθ)` / `(0, cosθ, sinθ)` / `(sinθ, 0, cosθ)`; constant `= -position`.
 - [x] **State in Workspace3D** — `useState<SectionState>(INITIAL_SECTION)`. State persists across tool toggles; only the prop into `<TopoModel/>` is gated on `tool === "section"`.

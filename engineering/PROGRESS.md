@@ -2,13 +2,15 @@
 
 Living tracker. Update weekly.
 
-## Current phase: PHASE 4 — first stub-replacement (section cut tool, in flight 2026-05-02)
+## Current phase: PHASE 4 — first stub-replacement shipped (section cut tool, 2026-05-02)
 
 **Goal:** Start replacing Phase 3's no-op tool stubs with real behaviour, ordered by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md §8` and the "Notes for next phase" list at the bottom of this file.
 
-**First pick:** Section cut tool — `feature/section-tool` / issue [#104](https://github.com/USerdarER/maquett/issues/104). High "wow", low risk via Three.js clipping planes. Replaces the Phase 3 `SectionPanel` stub with real wiring while keeping the panel layout unchanged. Spec: `engineering/docs/superpowers/specs/2026-05-02-section-tool-design.md`. ADR-024.
+**First pick:** Section cut tool — issue [#104](https://github.com/USerdarER/maquett/issues/104). Shipped 2026-05-02. High "wow", low risk via Three.js clipping planes. Replaces the Phase 3 `SectionPanel` stub with real wiring while keeping the panel layout unchanged. Spec: `engineering/docs/superpowers/specs/2026-05-02-section-tool-design.md`. ADR-024.
 
-**Status:** Section cut tool implementation complete on branch; review pending.
+**Framing:** The tool is treated as a **developer aid** — it exists so anyone touching the import / lighting / material code can drag through the model to verify what's actually inside (solid terrain block, building extrusion depth, water carving, parks). The end-user / student presentation use case is a secondary benefit. Current behaviour is **accepted as final** — the v2 polish items (stencil-cap hatch, bbox-scaled slider range, hotkey, multi-plane) stay deferred indefinitely until a concrete user need re-prioritises them.
+
+**Status:** Shipped to `main`. Next stub-replacement TBD (Export workspace is the natural follow-up — see "Notes for next phase").
 
 ---
 
@@ -210,7 +212,7 @@ None.
 
 ### Week 10 (2026-05-02 →)
 **Planned:** start picking off the Phase 4 candidates from the previous "Notes for next phase" list.
-**Built:** **Section cut tool** (issue [#104](https://github.com/USerdarER/maquett/issues/104), branch `feature/section-tool`). Wires the Phase 3 stub `SectionPanel` to a real Three.js section cut.
+**Built:** **Section cut tool** (issue [#104](https://github.com/USerdarER/maquett/issues/104), shipped to `main`). Wires the Phase 3 stub `SectionPanel` to a real Three.js section cut. Framed and accepted as a **developer aid** — it gives anyone working on the codebase an in-app way to verify what's inside the geometry (solid terrain block, building extrusion depth, water carving) without an external mesh-viewer round-trip. Student-facing presentation use is a secondary benefit. Current state is final; v2 polish items stay deferred unless a concrete need re-prioritises them.
 
 - New `src/ui/sectionState.ts` — `SectionState` type + `INITIAL_SECTION` + pure `buildSectionPlane(state, target)` that mutates a caller-owned `THREE.Plane` from `{axis, position, angle}`.
 - State lives in `Workspace3D` next to `vis` / `sun`, **not** in `useEditState` — section is non-modal scene-appearance state. `SectionPanel` becomes controlled (props `{ section, setSection }`); `ToolPanel` threads them through; `Workspace3D` passes `tool === "section" ? section : null` to `<TopoModel/>` so deactivating the tool clears the cut while preserving the parameter values.
@@ -223,7 +225,7 @@ None.
 - Mutating a single `THREE.Plane` instance every slider tick beats reallocating the `clippingPlanes` array. `WebGLClipping.projectPlanes` re-reads `plane.normal` and `plane.constant` each frame, so mutation is picked up; the array reference doesn't change so no program recompile.
 - Section state in `Workspace3D` (next to `vis` / `sun`) keeps the buildings rebuild effect uncoupled from cut parameters. Putting it in `useEditState` would have re-keyed `useEffect([state.buildings, ...])` on every position-slider drag.
 
-**Next:** PR review + merge. Phase 4 candidates from the prior "Notes" list still open — Export workspace remains the natural follow-up.
+**Next:** Pick the next stub-replacement from the prior "Notes" list — Export workspace remains the natural follow-up.
 
 ---
 
@@ -254,7 +256,7 @@ None.
 
 Phase 3 shipped the production shell with stubs in place. Phase 4 picks them off in feasibility order (per `design/handoff/editorPrototype/FEATURE_AUDIT.md`):
 
-1. **Section cut tool** — Three.js clipping planes; high "wow", low risk; replaces the Section panel stub. ✅ Implementation complete (`feature/section-tool`, issue [#104](https://github.com/USerdarER/maquett/issues/104), 2026-05-02). Pending review.
+1. **Section cut tool** — Three.js clipping planes; replaces the Section panel stub. ✅ Shipped 2026-05-02 (issue [#104](https://github.com/USerdarER/maquett/issues/104)). Treated as a developer aid — current state accepted, v2 polish deferred.
 2. **Export workspace** — glTF / STL / PNG / SVG / PDF first; all have in-stack JS exporters.
 3. **2D Plan workspace** — SVG-based; reuses building/road/contour data.
 4. **Multi-select + drag-move + duplicate** — unlocks the rest of the editing toolset.

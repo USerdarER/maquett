@@ -213,6 +213,7 @@ export function buildRoadGroup(externalPaths?: RoadPath[]): THREE.Group {
     metalness: 0.0,
   });
   mat.side = THREE.DoubleSide;
+  mat.shadowSide = THREE.BackSide;
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   // Flat ribbon casts negligible shadow at normal sun angles; skip the

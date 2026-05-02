@@ -349,10 +349,11 @@ export function buildTerrainMesh(): THREE.Mesh {
     flatShading: false,
   });
   // DoubleSide so the section cut shows filled terrain interior. shadowSide
-  // left at default (Three.js auto-picks BackSide for DoubleSide materials),
-  // which records the far side in the shadow map — keeps front faces lit
-  // reliably with no self-shadow acne. ADR-024.
+  // pinned to BackSide so the shadow pass records the far side of the solid
+  // — front fragments stay reliably lit (auto would resolve DoubleSide to
+  // DoubleSide-shadow, which self-shadows into cardboard stripes). ADR-024.
   mat.side = THREE.DoubleSide;
+  mat.shadowSide = THREE.BackSide;
   const mesh = new THREE.Mesh(geo, mat);
   mesh.castShadow = true;
   mesh.receiveShadow = true;

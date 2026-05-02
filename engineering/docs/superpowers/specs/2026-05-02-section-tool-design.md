@@ -1,13 +1,15 @@
 # Section Cut Tool — Design Spec
 
 **Date:** 2026-05-02
-**Status:** Implemented (feature/section-tool branch — issue [#104](https://github.com/USerdarER/maquett/issues/104))
+**Status:** Shipped 2026-05-02 (issue [#104](https://github.com/USerdarER/maquett/issues/104), merged to `main`). Current behaviour accepted as final for now — no further polish planned.
+
+**Framing:** Built primarily as a **developer aid** — gives anyone working on the codebase an in-app way to inspect the interior of the model (terrain block, building extrusions, the relationship between roads / parks / water and the ground) without firing up an external mesh viewer. The student-facing presentation use case (slice a site for a crit) is a secondary benefit. This framing is what justifies leaving the v2 polish (stencil-cap hatch, bbox-scaled slider range, hotkey, multi-plane) deferred indefinitely.
 
 ---
 
 ## Problem
 
-Phase 3 shipped a fully-rendered but no-op `SectionPanel` and a "Section cut" entry on the icon rail (kbd "S", `<Icons.Section/>`). Architecture students lost the ability to look inside the model — a section cut through buildings + terrain is a core workflow for explaining a site. `ROADMAP.md` → "Phase 4+ candidates → Visible wins, in-stack" called this out as the highest-leverage in-stack follow-up: high "wow", low risk via Three.js clipping planes.
+Phase 3 shipped a fully-rendered but no-op `SectionPanel` and a "Section cut" entry on the icon rail (kbd "S", `<Icons.Section/>`). Developers working on import / lighting / material code lacked any in-app way to verify what was happening inside the geometry — every "is the terrain block actually solid?", "does the building extrude all the way down?", "does the water carve through?" question required either a Blender round-trip or trusting the visible silhouette. Wiring the existing stub to real `renderer.clippingPlanes` made all of those questions answerable in a single drag.
 
 ---
 
