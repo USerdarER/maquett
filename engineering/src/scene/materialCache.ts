@@ -16,10 +16,10 @@ const cache = new Map<MatRole, Entry>();
 // cut tool's clipping plane reveals filled interior walls (not hollow shells)
 // without needing to mutate `.side` at runtime. Visually identical to
 // FrontSide for normal viewing — the depth test discards the back face of
-// any solid the camera sits outside of. shadowSide is pinned to FrontSide
-// so the shadow map keeps using front-face-only geometry; otherwise
-// DoubleSide defaults shadow casting to BackSide and the terrain self-
-// shadows the scene below it. See ADR-024.
+// any solid the camera sits outside of. shadowSide is left at the default
+// (null), which Three.js auto-resolves to BackSide for DoubleSide materials
+// — recording the FAR side of solids in the shadow map keeps front faces
+// reliably lit (no self-shadow acne). See ADR-024.
 function create(role: MatRole): THREE.Material {
   switch (role) {
     case "default": {
@@ -29,7 +29,6 @@ function create(role: MatRole): THREE.Material {
         metalness: 0.0,
       });
       m.side = THREE.DoubleSide;
-      m.shadowSide = THREE.FrontSide;
       return m;
     }
     case "selected": {
@@ -39,7 +38,6 @@ function create(role: MatRole): THREE.Material {
         metalness: 0.0,
       });
       m.side = THREE.DoubleSide;
-      m.shadowSide = THREE.FrontSide;
       return m;
     }
     case "edge":
