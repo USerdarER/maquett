@@ -15,25 +15,26 @@ import type { WorkspaceTab } from "./workspaceTab";
 
 const APP_VERSION = `v${__APP_VERSION__}`;
 
-const PROCEDURAL_BBOX_LABEL = "PROCEDURAL · 100m × 100m";
-const PROCEDURAL_SIDE_M = 100;
-const SEED_ROAD_COUNT = 3;
-
 type StatusBarProps = {
   tab: WorkspaceTab;
 };
 
+// StatusBar mounts inside the editor branch of App.tsx, which only renders
+// once `state.importedScene` is non-null (Phase 5 / ADR-025). The procedural
+// fallbacks the bar used to carry are unreachable.
 export function StatusBar({ tab }: StatusBarProps) {
   const { state } = useEditState();
   const fps = useFrameRate(60);
 
   const scene = state.importedScene;
-  const bboxLabel = scene?.bbox ? formatBboxCenter(scene.bbox) : PROCEDURAL_BBOX_LABEL;
-  const sideW = scene ? scene.worldWidth : PROCEDURAL_SIDE_M;
-  const sideH = scene ? scene.worldHeight : PROCEDURAL_SIDE_M;
+  if (!scene) return null;
+
+  const bboxLabel = formatBboxCenter(scene.bbox);
+  const sideW = scene.worldWidth;
+  const sideH = scene.worldHeight;
   const buildingCount = state.buildings.length;
-  const roadCount = scene?.roadPaths.length ?? SEED_ROAD_COUNT;
-  const treeCount = scene?.trees?.length ?? 0;
+  const roadCount = scene.roadPaths.length;
+  const treeCount = scene.trees?.length ?? 0;
 
   const rightEdge =
     tab === "3d"

@@ -173,18 +173,11 @@ export function TopoModel({
     scene.add(fillLight);
     dirLightRef.current = dirLight;
 
-    const terrain = buildTerrainMesh();
-    scene.add(terrain);
-    terrainMeshRef.current = terrain;
-
-    const contours = buildContourGroup();
-    scene.add(contours);
-    contoursGroupRef.current = contours;
-
-    const roads = buildRoadGroup();
-    scene.add(roads);
-    roadsGroupRef.current = roads;
-
+    // Phase 5 (ADR-025): TopoModel only mounts after `state.importedScene` is
+    // non-null, so terrain / contours / roads / landscape are no longer
+    // pre-built procedurally on mount. The imported-scene effect below builds
+    // them from the bbox payload on first commit. The buildings group still
+    // gets created empty here so the buildings effect has a parent to populate.
     const buildings = new THREE.Group();
     scene.add(buildings);
     buildingsGroupRef.current = buildings;
@@ -561,7 +554,7 @@ export function TopoModel({
         <span className="text-sm text-hi leading-none">↑</span>
       </div>
 
-      {state.buildings.length === 0 && state.mode === "idle" && (
+      {state.importedScene !== null && state.buildings.length === 0 && state.mode === "idle" && (
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-dim font-mono text-xs tracking-[2px] pointer-events-none text-center">
           NO BUILDINGS
           <br />
@@ -571,7 +564,7 @@ export function TopoModel({
 
       {!ready && (
         <div className="absolute inset-0 flex items-center justify-center bg-bg z-10">
-          <div className="text-dim font-mono text-xs tracking-[2px]">GENERATING TERRAIN...</div>
+          <div className="text-dim font-mono text-xs tracking-[2px]">LOADING SCENE...</div>
         </div>
       )}
     </div>

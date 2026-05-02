@@ -50,9 +50,6 @@ type DefaultPanelProps = {
   setSun: (next: SunState) => void;
 };
 
-const PROCEDURAL_SIDE_M = 100;
-const SEED_ROAD_COUNT = 3;
-
 const LAYER_ORDER: readonly LayerId[] = [
   "buildings",
   "roads",
@@ -92,19 +89,23 @@ export function DefaultPanel({
   setSun,
 }: DefaultPanelProps) {
   const { state } = useEditState();
+  // DefaultPanel mounts inside the editor branch of App.tsx, which only
+  // renders once `state.importedScene` is non-null (Phase 5 / ADR-025).
   const scene = state.importedScene;
-  const sideW = scene ? scene.worldWidth : PROCEDURAL_SIDE_M;
-  const sideH = scene ? scene.worldHeight : PROCEDURAL_SIDE_M;
+  if (!scene) return null;
+
+  const sideW = scene.worldWidth;
+  const sideH = scene.worldHeight;
   const area = sideW * sideH;
-  const bboxLabel = scene?.bbox ? formatBboxCenter(scene.bbox) : "PROCEDURAL";
+  const bboxLabel = formatBboxCenter(scene.bbox);
   const subtitle = `${bboxLabel} · ${sideW.toFixed(0)}m × ${sideH.toFixed(0)}m · ${area.toLocaleString()} m²`;
 
   const counts: Record<LayerId, ReactNode> = {
     buildings: state.buildings.length,
-    roads: scene?.roadPaths.length ?? SEED_ROAD_COUNT,
+    roads: scene.roadPaths.length,
     terrain: 1,
     contours: "1m",
-    trees: scene?.trees?.length ?? 0,
+    trees: scene.trees?.length ?? 0,
     annotations: 0,
     sections: 0,
   };

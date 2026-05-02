@@ -14,7 +14,14 @@ import { fetchWithTimeout, isTimeoutError } from "../geo/httpClient";
 
 type Props = {
   onConfirm: (bbox: BBox) => void;
-  onCancel: () => void;
+  onCancel?: () => void;
+  /**
+   * When true, the Import button is disabled and labelled "IMPORTING…".
+   * Used by the landing flow (Phase 5 / ADR-025) where the picker stays
+   * mounted during the import pipeline; the modal re-import path closes
+   * the picker on confirm and leaves this undefined.
+   */
+  isImporting?: boolean;
 };
 
 type NominatimResult = {
@@ -76,7 +83,7 @@ type MapApi = {
   flyTo(opts: { center: [number, number]; zoom: number }): void;
 };
 
-export function MapPicker({ onConfirm, onCancel }: Props) {
+export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapApi | null>(null);
 
@@ -591,22 +598,24 @@ export function MapPicker({ onConfirm, onCancel }: Props) {
 
         {/* Actions */}
         <div className="flex gap-2">
-          <button
-            onClick={onCancel}
-            className="flex-1 py-2 rounded-md border border-stroke font-mono text-[11px] text-dim hover:text-hi hover:border-accent cursor-pointer transition-colors"
-          >
-            Cancel
-          </button>
+          {onCancel && (
+            <button
+              onClick={onCancel}
+              className="flex-1 py-2 rounded-md border border-stroke font-mono text-[11px] text-dim hover:text-hi hover:border-accent cursor-pointer transition-colors"
+            >
+              Cancel
+            </button>
+          )}
           <button
             onClick={handleConfirm}
-            disabled={!bbox || bboxOverHardCap}
+            disabled={isImporting || !bbox || bboxOverHardCap}
             className={`flex-1 py-2 rounded-md font-mono text-[11px] transition-colors ${
-              bbox && !bboxOverHardCap
+              !isImporting && bbox && !bboxOverHardCap
                 ? "bg-warm/10 border border-warm text-hi cursor-pointer hover:bg-warm/20"
                 : "border border-stroke text-stroke cursor-not-allowed opacity-50"
             }`}
           >
-            Import
+            {isImporting ? "IMPORTING…" : "Import"}
           </button>
         </div>
       </div>

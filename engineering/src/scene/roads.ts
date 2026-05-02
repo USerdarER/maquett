@@ -3,35 +3,6 @@ import { getHeight } from "./terrain";
 import { theme } from "../theme";
 import type { RoadPath } from "../geo/types";
 
-function generateRoadPaths(): RoadPath[] {
-  const roads: RoadPath[] = [];
-  const road1: Array<[number, number]> = [];
-  for (let t = 0; t <= 1; t += 0.01) {
-    const x = 5 + t * 90;
-    const z = 50 + Math.sin(t * Math.PI * 2.3) * 15 + Math.sin(t * Math.PI * 5) * 3;
-    road1.push([x, z]);
-  }
-  roads.push({ coords: road1 });
-
-  const road2: Array<[number, number]> = [];
-  for (let t = 0; t <= 1; t += 0.01) {
-    const z = 8 + t * 84;
-    const x = 35 + Math.sin(t * Math.PI * 1.8) * 12 + Math.cos(t * Math.PI * 4) * 3;
-    road2.push([x, z]);
-  }
-  roads.push({ coords: road2 });
-
-  const road3: Array<[number, number]> = [];
-  for (let t = 0; t <= 1; t += 0.015) {
-    const x = 55 + t * 35;
-    const z = 25 + t * 40 + Math.sin(t * Math.PI * 3) * 5;
-    road3.push([x, z]);
-  }
-  roads.push({ coords: road3 });
-
-  return roads;
-}
-
 // OSM `highway=*` → carriageway width in metres. Reflects typical urban
 // design dimensions; widen freeways slightly so they read as distinct.
 // Footways/paths/cycleways ride as thin strips so they read as paths, not
@@ -59,10 +30,9 @@ const ROAD_WIDTH_BY_CLASS: Record<string, number> = {
   cycleway: 2,
 };
 const DEFAULT_ROAD_WIDTH = 5;
-const PROCEDURAL_ROAD_WIDTH = 2.5; // matches the pre-Phase-D look
 
 function widthFor(roadClass: string | undefined): number {
-  if (!roadClass) return PROCEDURAL_ROAD_WIDTH;
+  if (!roadClass) return DEFAULT_ROAD_WIDTH;
   return ROAD_WIDTH_BY_CLASS[roadClass] ?? DEFAULT_ROAD_WIDTH;
 }
 
@@ -135,16 +105,14 @@ function computeMiterOffsets(coords: Pt[], halfW: number): Pt[] {
 }
 
 /**
- * Build the road mesh group.
- * When `externalPaths` is provided and non-empty the procedural paths are
- * replaced with the imported OSM road paths. Each path renders as one
- * mitered ribbon; all paths are merged into a single BufferGeometry / Mesh
- * so the road network draws in one call regardless of OSM way count.
+ * Build the road mesh group from imported OSM road paths. Each path renders
+ * as one mitered ribbon; all paths are merged into a single BufferGeometry /
+ * Mesh so the road network draws in one call regardless of OSM way count.
+ * When `externalPaths` is empty or undefined, the group is empty.
  */
 export function buildRoadGroup(externalPaths?: RoadPath[]): THREE.Group {
   const group = new THREE.Group();
-  const paths: RoadPath[] =
-    externalPaths && externalPaths.length > 0 ? externalPaths : generateRoadPaths();
+  const paths: RoadPath[] = externalPaths ?? [];
 
   // Pass 1 — dedupe coords, count vertices/triangles.
   const prepared: Array<{ coords: Pt[]; halfW: number }> = [];

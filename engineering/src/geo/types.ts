@@ -78,8 +78,8 @@ export type ImportedScene = {
   landscape?: LandscapeArea[];
   /** Standalone tree positions. Optional — older scenes lack it. */
   trees?: TreePoint[];
-  /** Source WGS84 bbox the scene was imported from. Procedural scenes leave this undefined. */
-  bbox?: BBox;
+  /** Source WGS84 bbox the scene was imported from. */
+  bbox: BBox;
 };
 
 export class ImportError extends Error {
