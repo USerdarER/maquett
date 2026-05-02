@@ -56,6 +56,14 @@ const GHOST_BASE_NORMAL = new THREE.Vector3(0, 0, 1);
 // which culls the back-facing wall the cut exposes). Side change requires
 // shader recompile (the program cache key includes flipSided/doubleSided),
 // so `needsUpdate = true` is required.
+//
+// `shadowSide` is pinned to FrontSide regardless. With DoubleSide, the back
+// face of every solid (terrain underside, building floors-as-roof) becomes
+// a shadow caster — the terrain block self-shadows the entire scene below
+// it. Pinning shadowSide=FrontSide tells the shadow map pass to keep using
+// the original front-only geometry for shadow generation while the lit
+// pass uses both sides. Standard Three.js recipe for "DoubleSide without
+// the shadow side-effect."
 function setSceneMaterialSide(
   scene: THREE.Scene,
   side: THREE.Side,
@@ -70,6 +78,7 @@ function setSceneMaterialSide(
       if (m instanceof THREE.MeshStandardMaterial && !seen.has(m) && m.side !== side) {
         seen.add(m);
         m.side = side;
+        m.shadowSide = THREE.FrontSide;
         m.needsUpdate = true;
       }
     }
