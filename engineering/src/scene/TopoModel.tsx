@@ -358,57 +358,6 @@ export function TopoModel({
     if (dirLightRef.current) updateSun(dirLightRef.current, lightAngle, lightElevation);
   }, [lightAngle, lightElevation]);
 
-  // Section cut — wires `section` prop to the renderer's global clipping
-  // plane (ADR-024). Three states:
-  //   1. section === null              → tool inactive: clear clipping, hide ghost
-  //   2. section.hideBack === true     → real cut: install plane, hide ghost
-  //   3. section.hideBack === false    → preview: clear clipping, show ghost
-  //
-  // "Show cut hatch" is a v1 stand-in for the deferred stencil-based cap
-  // (see ADR-024): when on, scene MeshStandardMaterials switch to DoubleSide
-  // so the cut shows the back of the wall (filled look) instead of the
-  // hollow interior (default FrontSide culls the back face). The
-  // `state.importedScene` dep is here so post-import the new terrain / roads
-  // / landscape materials inherit the right side; cached building materials
-  // are mutated in place so a building add/delete (which doesn't trigger
-  // this effect) still picks up the active side.
-  useEffect(() => {
-    const renderer = rendererRef.current;
-    const scene = sceneRef.current;
-    const ghost = sectionGhostRef.current;
-    if (!renderer || !scene || !ghost) return;
-
-    const desiredSide =
-      section !== null && section.showHatch ? THREE.DoubleSide : THREE.FrontSide;
-    setSceneMaterialSide(scene, desiredSide, ghost);
-
-    if (section === null) {
-      renderer.clippingPlanes = [];
-      ghost.visible = false;
-      return;
-    }
-
-    const plane = sectionPlaneRef.current;
-    buildSectionPlane(section, plane);
-
-    if (section.hideBack) {
-      renderer.clippingPlanes = [plane];
-      ghost.visible = false;
-    } else {
-      renderer.clippingPlanes = [];
-      // Position + orient the ghost to coincide with the section plane.
-      // PlaneGeometry's natural normal is +Z; rotate it to match plane.normal.
-      // Scale it to comfortably cover the active world (procedural 100m or
-      // imported bbox) plus headroom for tilt.
-      plane.coplanarPoint(ghost.position);
-      ghost.quaternion.setFromUnitVectors(GHOST_BASE_NORMAL, plane.normal);
-      const { width, height } = getTerrainBounds();
-      const span = Math.max(width, height) * 2;
-      ghost.scale.set(span, span, 1);
-      ghost.visible = true;
-    }
-  }, [section, state.importedScene]);
-
   // ---------------------------------------------------------------------------
   // Terrain + roads hot-swap when an ImportedScene arrives
   // Must be declared BEFORE the buildings effect so setHeightFn is active
@@ -551,6 +500,63 @@ export function TopoModel({
     if (!buildingsGroupRef.current) return;
     applySelectionHighlight(buildingsGroupRef.current, state.selectedId);
   }, [state.selectedId]);
+
+  // Section cut — wires `section` prop to the renderer's global clipping
+  // plane (ADR-024). Three states:
+  //   1. section === null              → tool inactive: clear clipping, hide ghost
+  //   2. section.hideBack === true     → real cut: install plane, hide ghost
+  //   3. section.hideBack === false    → preview: clear clipping, show ghost
+  //
+  // "Show cut hatch" is a v1 stand-in for the deferred stencil-based cap
+  // (see ADR-024): when on, scene MeshStandardMaterials switch to DoubleSide
+  // so the cut shows the back of the wall (filled look) instead of the
+  // hollow interior (default FrontSide culls the back face).
+  //
+  // Declared AFTER the buildings effect so it runs second on the same
+  // commit when state.buildings / state.selectedId change. materialCache
+  // disposes a cached material when its ref count hits 0; the buildings
+  // rebuild flow goes release → re-acquire, briefly hitting 0, which
+  // disposes the cached MeshStandardMaterial we just flipped to DoubleSide.
+  // Re-acquire then creates a fresh material with the FrontSide default.
+  // Re-running the side flip after the rebuild restores the active side.
+  // state.importedScene is here for the same reason: post-import, fresh
+  // terrain/roads/landscape materials inherit the active side.
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    const scene = sceneRef.current;
+    const ghost = sectionGhostRef.current;
+    if (!renderer || !scene || !ghost) return;
+
+    const desiredSide =
+      section !== null && section.showHatch ? THREE.DoubleSide : THREE.FrontSide;
+    setSceneMaterialSide(scene, desiredSide, ghost);
+
+    if (section === null) {
+      renderer.clippingPlanes = [];
+      ghost.visible = false;
+      return;
+    }
+
+    const plane = sectionPlaneRef.current;
+    buildSectionPlane(section, plane);
+
+    if (section.hideBack) {
+      renderer.clippingPlanes = [plane];
+      ghost.visible = false;
+    } else {
+      renderer.clippingPlanes = [];
+      // Position + orient the ghost to coincide with the section plane.
+      // PlaneGeometry's natural normal is +Z; rotate it to match plane.normal.
+      // Scale it to comfortably cover the active world (procedural 100m or
+      // imported bbox) plus headroom for tilt.
+      plane.coplanarPoint(ghost.position);
+      ghost.quaternion.setFromUnitVectors(GHOST_BASE_NORMAL, plane.normal);
+      const { width, height } = getTerrainBounds();
+      const span = Math.max(width, height) * 2;
+      ghost.scale.set(span, span, 1);
+      ghost.visible = true;
+    }
+  }, [section, state.importedScene, state.buildings, state.selectedId]);
 
   useEffect(() => {
     if (!controlsRef.current) return;
