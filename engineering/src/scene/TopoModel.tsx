@@ -49,6 +49,33 @@ function disposeSceneObject(obj: THREE.Object3D): void {
 // space normal.
 const GHOST_BASE_NORMAL = new THREE.Vector3(0, 0, 1);
 
+// Walk the scene and flip MeshStandardMaterial.side on every cached and
+// inline material (skipping `exclude`, which is the section ghost — it owns
+// its own DoubleSide setting). Used by the section effect to make sliced
+// solids look filled (DoubleSide) instead of hollow (default FrontSide,
+// which culls the back-facing wall the cut exposes). Side change requires
+// shader recompile (the program cache key includes flipSided/doubleSided),
+// so `needsUpdate = true` is required.
+function setSceneMaterialSide(
+  scene: THREE.Scene,
+  side: THREE.Side,
+  exclude: THREE.Object3D | null,
+): void {
+  const seen = new Set<THREE.MeshStandardMaterial>();
+  scene.traverse((obj) => {
+    if (obj === exclude) return;
+    if (!(obj instanceof THREE.Mesh)) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const m of mats) {
+      if (m instanceof THREE.MeshStandardMaterial && !seen.has(m) && m.side !== side) {
+        seen.add(m);
+        m.side = side;
+        m.needsUpdate = true;
+      }
+    }
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Workspace camera handle — exposed via the `onControlsReady` prop. A wrapped
 // subset of `CameraControlsHandle` bound to the scene root, so consumers
@@ -327,10 +354,24 @@ export function TopoModel({
   //   1. section === null              → tool inactive: clear clipping, hide ghost
   //   2. section.hideBack === true     → real cut: install plane, hide ghost
   //   3. section.hideBack === false    → preview: clear clipping, show ghost
+  //
+  // "Show cut hatch" is a v1 stand-in for the deferred stencil-based cap
+  // (see ADR-024): when on, scene MeshStandardMaterials switch to DoubleSide
+  // so the cut shows the back of the wall (filled look) instead of the
+  // hollow interior (default FrontSide culls the back face). The
+  // `state.importedScene` dep is here so post-import the new terrain / roads
+  // / landscape materials inherit the right side; cached building materials
+  // are mutated in place so a building add/delete (which doesn't trigger
+  // this effect) still picks up the active side.
   useEffect(() => {
     const renderer = rendererRef.current;
+    const scene = sceneRef.current;
     const ghost = sectionGhostRef.current;
-    if (!renderer || !ghost) return;
+    if (!renderer || !scene || !ghost) return;
+
+    const desiredSide =
+      section !== null && section.showHatch ? THREE.DoubleSide : THREE.FrontSide;
+    setSceneMaterialSide(scene, desiredSide, ghost);
 
     if (section === null) {
       renderer.clippingPlanes = [];
@@ -357,7 +398,7 @@ export function TopoModel({
       ghost.scale.set(span, span, 1);
       ghost.visible = true;
     }
-  }, [section]);
+  }, [section, state.importedScene]);
 
   // ---------------------------------------------------------------------------
   // Terrain + roads hot-swap when an ImportedScene arrives
