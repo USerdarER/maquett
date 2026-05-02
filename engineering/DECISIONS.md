@@ -455,3 +455,28 @@ This is a coastal-cities blocker: same defect for any Istanbul, Lisbon, Rio, San
 - *Detect "bbox entirely in sea"* (no coastlines crossing). Would need a probe query for adjacent coastlines outside the bbox. Defer — architecture-student bbox of "open sea with no land" is not a real use case.
 
 **Status:** Accepted. 2026-04-30. Branch `fix/landscapeTerrainConformance`. Follow-up to user-reported coastal-cities import gap.
+
+---
+
+## ADR-024 — Section cut tool via global `renderer.clippingPlanes`
+
+**Decision:** Wire the Phase 3 stub `SectionPanel` to a real Three.js section cut. State (`{axis, position, angle, showHatch, hideBack}`) lives in `Workspace3D` next to `vis` / `sun`, not in the `useEditState` reducer. `TopoModel` gets the section state as a prop (gated on `tool === "section"` so deactivating the tool clears the cut) and translates it to a single shared `THREE.Plane` it mutates in place; the renderer's `clippingPlanes` array points at that plane while the cut is active. When `hideBack` is off, clipping is disabled and a translucent ghost-plane mesh visualises where the cut would land.
+
+**Why:**
+- `useEditState` holds modal editing state — buildings, selection, in-progress draw / measure points. Section is non-modal scene-appearance state (orbit / pan / select still work while a cut is active), and shoehorning it into the reducer would couple it to the `state.buildings` rebuild effect for no benefit. `vis` and `sun` already establish the precedent for "scene parameters live in `Workspace3D` and flow down to `TopoModel`."
+- Three.js applies the renderer's `clippingPlanes` to every built-in material (MeshStandardMaterial, LineBasicMaterial, MeshBasicMaterial) without per-material opt-in — the `clipping` boolean is a `ShaderMaterial` concept, not on `Material`. Confirmed in the Three.js r184 source: `Material.js` initialises `clipShadows`, `clippingPlanes`, `clipIntersection` but not `clipping`. Setting the global array is therefore the smallest possible touch — buildings, terrain, contours, roads, parks, water, and trees all clip together with no scene-module changes.
+- One shared `THREE.Plane` mutated in place across slider drags keeps the array reference stable; Three.js's `WebGLClipping` re-projects the plane every frame, so mutation is picked up without forcing a program recompile.
+
+**Limitations / explicit follow-ups:**
+- **No filled cap hatch (v2).** A proper hatched cap requires a stencil pass (per the Three.js `webgl_clipping_stencil` example). The "Show cut hatch" toggle is wired through state but the rendering is a no-op for v1 — buildings show their hollow back-face interior at the cut. Acceptable on the dark scene background; tracked as a v2 follow-up.
+- **Slider range fixed at 0–100 m.** Matches the procedural world's full extent (and the design stub's defaults). Imported scenes larger than 100 m clamp the slider; v2 should scale the range to `getTerrainBounds()` along the chosen axis.
+- **No keyboard nudge / "S" hotkey.** Phase 3 left rail hotkeys display-only across all tools; section follows that.
+- **Single-plane only.** Multi-plane intersections, per-element clipping ("buildings only"), and animated reveal are deferred.
+
+**Alternatives considered:**
+- *Section state in the reducer.* Forces every parameter change through `dispatch` and couples the buildings rebuild effect to section state via `state` dependency. Rejected — section never changes the editing model.
+- *Per-material `clippingPlanes` + `localClippingEnabled`.* Identical visual result, more invasive: requires assigning the plane array onto every material across `materialCache` / `terrain` / `roads` / `landscape`. Rejected as gratuitous indirection.
+- *Stencil-based cap rendering for v1.* Materially larger surface (a stencil pass per clipped solid), the visual win is "filled cap" vs the current "open interior", and the rest of the section tool reads correctly without it. Deferred.
+- *Auto-position the slider to the bbox centre on tool activation.* Considered; rejected for v1 to keep state behaviour predictable. The user can drag once; the value persists across tool toggles.
+
+**Status:** Accepted. 2026-05-02. Branch `feature/section-tool`. Issue [#104](https://github.com/USerdarER/maquett/issues/104).

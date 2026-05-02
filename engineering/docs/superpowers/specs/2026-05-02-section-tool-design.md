@@ -1,0 +1,131 @@
+# Section Cut Tool — Design Spec
+
+**Date:** 2026-05-02
+**Status:** Implemented (feature/section-tool branch — issue [#104](https://github.com/USerdarER/maquett/issues/104))
+
+---
+
+## Problem
+
+Phase 3 shipped a fully-rendered but no-op `SectionPanel` and a "Section cut" entry on the icon rail (kbd "S", `<Icons.Section/>`). Architecture students lost the ability to look inside the model — a section cut through buildings + terrain is a core workflow for explaining a site. `ROADMAP.md` → "Phase 4+ candidates → Visible wins, in-stack" called this out as the highest-leverage in-stack follow-up: high "wow", low risk via Three.js clipping planes.
+
+---
+
+## Solution
+
+A single shared `THREE.Plane` lives in a `useRef` inside `TopoModel`. When the section tool is active, the renderer's `clippingPlanes` array points at it; sliders mutate the plane in place per frame. When the tool deactivates, the array is reset to `[]` and the model becomes whole again.
+
+When **Hide back half** is off, the renderer-level clipping is disabled and a translucent ghost plane mesh is positioned and rotated to coincide with where the cut would land — the user can preview the plane without losing geometry.
+
+---
+
+## Data model
+
+```ts
+// src/ui/sectionState.ts
+export type SectionAxis = "x" | "y" | "z";
+export type SectionState = {
+  axis: SectionAxis;
+  position: number;   // metres along the chosen axis (0..100 in v1)
+  angle: number;      // degrees (-45..+45)
+  showHatch: boolean; // wired but cap rendering deferred to v2
+  hideBack: boolean;  // when false → preview-only mode (ghost plane)
+};
+export const INITIAL_SECTION: SectionState = {
+  axis: "x", position: 42, angle: 0, showHatch: true, hideBack: true,
+};
+```
+
+State lives in `Workspace3D` next to `vis` / `sun`, **not** in `useEditState`. Section is non-modal scene-appearance state — the user can still orbit, pan, and select buildings while a cut is active. See ADR-024 for the full rationale.
+
+---
+
+## Plane math
+
+Three.js convention: `+Y` up, `XZ` horizontal. The `THREE.Plane(normal, constant)` plane equation is `normal·p + constant = 0`; clipping discards points where `normal·p + constant < 0`.
+
+| Axis | Normal at angle 0 | Tilt around | Constant |
+|---|---|---|---|
+| `"x"` | `(cosθ, 0, sinθ)` | Y (vertical) | `-position` |
+| `"y"` | `(0, cosθ, sinθ)` | X | `-position` |
+| `"z"` | `(sinθ, 0, cosθ)` | Y | `-position` |
+
+Setting `constant = -position` keeps the front half (everything with `axis · p < position`) and clips the back, matching the user-facing "Hide back half" mental model. `buildSectionPlane(state, target)` mutates the caller-owned plane in place — no allocation per slider tick.
+
+---
+
+## Why global `renderer.clippingPlanes`
+
+Three.js applies the renderer-level array to every built-in material (MeshStandardMaterial, LineBasicMaterial, MeshBasicMaterial, instanced material on `THREE.InstancedMesh`) without per-material opt-in. The `Material.clipping` boolean is a `ShaderMaterial` concept — confirmed in r184 source: `Material.js` initialises `clipShadows`, `clippingPlanes`, `clipIntersection` but **not** `clipping`. The boolean only appears on `ShaderMaterial`, where it controls whether the user's shader receives the `clippingPlanes` uniform.
+
+This means buildings, terrain, contour lines, roads, parks, water polygons, and tree instances all clip with **zero scene-module changes**. The implementation is contained in `sectionState.ts` (new) + `TopoModel.tsx` + the panel/ToolPanel/Workspace3D wiring.
+
+---
+
+## Architecture
+
+### New files
+
+| File | Purpose |
+|---|---|
+| `src/ui/sectionState.ts` | `SectionState` type, `INITIAL_SECTION`, `buildSectionPlane(state, target)` — pure, no DOM, no React |
+
+### Modified files
+
+| File | What changed |
+|---|---|
+| `src/ui/panels/tools/SectionPanel.tsx` | Now controlled — accepts `{ section, setSection }` props; falls back to `INITIAL_SECTION` if rendered standalone |
+| `src/ui/panels/ToolPanel.tsx` | Threads `section` + `setSection` through to `SectionPanel` |
+| `src/ui/workspaces/Workspace3D.tsx` | Owns `useState<SectionState>(INITIAL_SECTION)`; passes `tool === "section" ? section : null` to `<TopoModel/>` |
+| `src/scene/TopoModel.tsx` | New `section: SectionState \| null` prop, `sectionPlaneRef`, `sectionGhostRef`, and a section `useEffect` that wires the three states (null / hideBack / preview) |
+
+---
+
+## Ghost plane
+
+`THREE.PlaneGeometry(1, 1)` → unit plane scaled per-update to `Math.max(width, height) * 2` along its X/Y, sized off `getTerrainBounds()` so it covers the active world (procedural 100×100 → 200; imported bbox → `2 × longest`). PlaneGeometry's natural normal is `+Z`; we rotate the mesh's quaternion via `setFromUnitVectors(GHOST_BASE_NORMAL, plane.normal)`. Position is set from `plane.coplanarPoint(ghost.position)`.
+
+Material: `MeshBasicMaterial` with the warm UI accent (`#d4a574`), `transparent: true`, `opacity: 0.18`, `side: DoubleSide`, `depthWrite: false`. `renderOrder = 999` so the ghost draws on top of the otherwise-opaque scene without writing to the depth buffer (no flicker against terrain edges).
+
+---
+
+## State transitions
+
+```
+section === null              → renderer.clippingPlanes = [];  ghost.visible = false
+section.hideBack === true     → buildPlane(); renderer.clippingPlanes = [plane];  ghost.visible = false
+section.hideBack === false    → buildPlane(); renderer.clippingPlanes = [];       position+orient+show ghost
+```
+
+The plane is mutated in place across slider drags; the `clippingPlanes` array reference itself only flips when `hideBack` toggles or the tool deactivates. `WebGLClipping` re-projects the plane every frame, so mutation is picked up without forcing a program recompile.
+
+---
+
+## Verification
+
+Manual walk in `npm run dev`:
+
+1. Cold load → DefaultPanel.
+2. Click **Section** on the rail → SectionPanel appears, X-axis cut at 42 m visible immediately.
+3. Drag **Position** 0 → 100 — smooth sweep, no flicker.
+4. Drag **Angle** −45 → +45 — plane tilts; rotation around Y for X/Z axes, around X for Y axis.
+5. Click **Y-Axis** with a small position (~5 m) — horizontal floor-plan-style cut.
+6. **Hide back half** off — model whole, translucent warm ghost appears at the cut location.
+7. **Show cut hatch** flip — no visual change in v1 (documented limitation).
+8. Switch to Draw / Measure → cut disappears. Switch back to Section → state preserved.
+9. Brand-button reset → section deactivates, model whole.
+10. Trigger an Import → section still works on imported scenes (slider clamped at 100 m for >100 m bboxes — known limitation).
+
+Type-check + build + lint clean.
+
+---
+
+## Out of scope (deferred)
+
+- **Stencil-based filled cap hatch.** "Show cut hatch" is wired to state but renders nothing. Three.js's `webgl_clipping_stencil` example is the pattern; it's a meaningfully larger implementation surface (per-clipped-solid stencil pass) and the cut reads correctly without it on the dark scene background.
+- **Slider range scaling with bbox.** v1 uses fixed 0–100 m. v2 should derive the range from `getTerrainBounds()` along the chosen axis (and re-clamp `section.position` after import).
+- **`S` keyboard shortcut.** Phase 3 left rail hotkeys display-only across the board; section follows that convention.
+- **Multi-plane intersections, per-element clipping** ("buildings only"), animated reveal.
+- **Default position derived from bbox centre** (rather than the panel's initial `42`).
+
+See ADR-024 for the full alternatives analysis.

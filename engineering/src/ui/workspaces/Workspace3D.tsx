@@ -37,6 +37,7 @@ import {
 import { SelectionPanel } from "../panels/SelectionPanel";
 import { ToolPanel } from "../panels/ToolPanel";
 import { applyToolTransition, type ActiveTool } from "../toolMode";
+import { INITIAL_SECTION, type SectionState } from "../sectionState";
 
 type Props = {
   vis: VisState;
@@ -68,6 +69,10 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest }: Props) {
   const [controls, setControls] = useState<WorkspaceCameraHandle | null>(null);
   const [projection, setProjection] = useState<Projection>("persp");
   const [activeView, setActiveView] = useState<ViewPreset | null>(null);
+  // Section parameters persist across tool toggles — re-activating Section
+  // restores the last cut. Only the prop passed to TopoModel is gated on
+  // tool === "section", so clipping disappears when the tool deactivates.
+  const [section, setSection] = useState<SectionState>(INITIAL_SECTION);
 
   // Brand-button reset (SPEC §Step 2): App.tsx bumps `siteRequest` on the
   // brand-button click; this effect observes the bump and clears local tool
@@ -115,7 +120,7 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest }: Props) {
     tool === "help" ? (
       <ToolPanel tool="help" />
     ) : tool != null ? (
-      <ToolPanel tool={tool} />
+      <ToolPanel tool={tool} section={section} setSection={setSection} />
     ) : state.selectedId != null ? (
       <SelectionPanel key={state.selectedId} id={state.selectedId} />
     ) : (
@@ -141,6 +146,7 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest }: Props) {
           showTrees={vis.trees}
           lightAngle={sun.az}
           lightElevation={sun.el}
+          section={tool === "section" ? section : null}
           onControlsReady={setControls}
         />
         <ViewportControls

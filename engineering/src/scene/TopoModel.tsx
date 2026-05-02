@@ -10,6 +10,7 @@ import {
   resetTerrainBounds,
   setWaterCarvings,
   resetWaterCarvings,
+  getTerrainBounds,
 } from "./terrain";
 import { buildRoadGroup } from "./roads";
 import { rebuildBuildingsGroup } from "./buildings";
@@ -23,6 +24,7 @@ import { clearPreview } from "../editing/drawMode";
 import { clearMeasureGroup } from "../editing/measureMode";
 import { useSceneInteraction, type SceneInteractionRefs } from "../editing/useSceneInteraction";
 import { tickFrameClock } from "./frameClock";
+import { buildSectionPlane, type SectionState } from "../ui/sectionState";
 
 // ---------------------------------------------------------------------------
 // Dispose helper — safely disposes geometries + deduplicated materials
@@ -41,6 +43,11 @@ function disposeSceneObject(obj: THREE.Object3D): void {
   });
   materials.forEach((m) => m.dispose());
 }
+
+// THREE.PlaneGeometry's geometry-local normal is +Z; we rotate the ghost
+// mesh's quaternion so its local +Z aligns with the section plane's world-
+// space normal.
+const GHOST_BASE_NORMAL = new THREE.Vector3(0, 0, 1);
 
 // ---------------------------------------------------------------------------
 // Workspace camera handle — exposed via the `onControlsReady` prop. A wrapped
@@ -63,6 +70,13 @@ type Props = {
   lightAngle: number;
   lightElevation: number;
   /**
+   * Section cut state. `null` when the section tool is inactive — clipping is
+   * fully disabled (renderer.clippingPlanes = []) and the ghost-plane preview
+   * is hidden. When non-null, ADR-024's effect either applies the cut or shows
+   * the ghost depending on `hideBack`.
+   */
+  section: SectionState | null;
+  /**
    * Called once when the camera + scene are ready (with a scene-bound handle),
    * and again with `null` on unmount. Optional — only Workspace3D (Phase 3
    * Step 11+) consumes it. Wrapped because `frameAll` needs the scene root,
@@ -79,6 +93,7 @@ export function TopoModel({
   showTrees,
   lightAngle,
   lightElevation,
+  section,
   onControlsReady,
 }: Props) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -96,6 +111,12 @@ export function TopoModel({
   const measureGroupRef = useRef<THREE.Group | null>(null);
   const controlsRef = useRef<CameraControlsHandle | null>(null);
   const frameRef = useRef<number | null>(null);
+  // Section tool — one shared THREE.Plane mutated in place so the renderer's
+  // clippingPlanes array reference is stable across slider drags. The ghost
+  // mesh visualises the cut when `hideBack` is off (no real clipping then).
+  // ADR-024.
+  const sectionPlaneRef = useRef<THREE.Plane>(new THREE.Plane());
+  const sectionGhostRef = useRef<THREE.Mesh | null>(null);
 
   const { state, dispatch } = useEditState();
 
@@ -168,6 +189,23 @@ export function TopoModel({
     scene.add(buildings);
     buildingsGroupRef.current = buildings;
 
+    // Section ghost — a translucent unit plane scaled and oriented per-update
+    // when "Hide back half" is off. Hidden by default; the section effect
+    // toggles visibility. Color matches the warm UI accent (#d4a574) used
+    // for selection / focus.
+    const ghostMat = new THREE.MeshBasicMaterial({
+      color: 0xd4a574,
+      transparent: true,
+      opacity: 0.18,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ghost = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), ghostMat);
+    ghost.visible = false;
+    ghost.renderOrder = 999;
+    scene.add(ghost);
+    sectionGhostRef.current = ghost;
+
     const camRefs: CameraRefs = {
       theta: Math.PI / 5,
       phi: Math.PI / 5.5,
@@ -225,6 +263,14 @@ export function TopoModel({
       if (contoursGroupRef.current) disposeSceneObject(contoursGroupRef.current);
       if (roadsGroupRef.current) disposeSceneObject(roadsGroupRef.current);
       if (landscapeGroupRef.current) disposeSceneObject(landscapeGroupRef.current);
+      // Section-tool cleanup: clear renderer-level clipping so a hot-reload
+      // doesn't leave the next mount with a clipped scene; dispose the ghost.
+      renderer.clippingPlanes = [];
+      if (sectionGhostRef.current) {
+        scene.remove(sectionGhostRef.current);
+        disposeSceneObject(sectionGhostRef.current);
+        sectionGhostRef.current = null;
+      }
       // Restore fog + camera far plane so a hot-reload / next mount starts
       // from the procedural-mode defaults (mirrors resetTerrainBounds).
       if (sceneRef.current?.fog instanceof THREE.Fog) {
@@ -275,6 +321,43 @@ export function TopoModel({
   useEffect(() => {
     if (dirLightRef.current) updateSun(dirLightRef.current, lightAngle, lightElevation);
   }, [lightAngle, lightElevation]);
+
+  // Section cut — wires `section` prop to the renderer's global clipping
+  // plane (ADR-024). Three states:
+  //   1. section === null              → tool inactive: clear clipping, hide ghost
+  //   2. section.hideBack === true     → real cut: install plane, hide ghost
+  //   3. section.hideBack === false    → preview: clear clipping, show ghost
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    const ghost = sectionGhostRef.current;
+    if (!renderer || !ghost) return;
+
+    if (section === null) {
+      renderer.clippingPlanes = [];
+      ghost.visible = false;
+      return;
+    }
+
+    const plane = sectionPlaneRef.current;
+    buildSectionPlane(section, plane);
+
+    if (section.hideBack) {
+      renderer.clippingPlanes = [plane];
+      ghost.visible = false;
+    } else {
+      renderer.clippingPlanes = [];
+      // Position + orient the ghost to coincide with the section plane.
+      // PlaneGeometry's natural normal is +Z; rotate it to match plane.normal.
+      // Scale it to comfortably cover the active world (procedural 100m or
+      // imported bbox) plus headroom for tilt.
+      plane.coplanarPoint(ghost.position);
+      ghost.quaternion.setFromUnitVectors(GHOST_BASE_NORMAL, plane.normal);
+      const { width, height } = getTerrainBounds();
+      const span = Math.max(width, height) * 2;
+      ghost.scale.set(span, span, 1);
+      ghost.visible = true;
+    }
+  }, [section]);
 
   // ---------------------------------------------------------------------------
   // Terrain + roads hot-swap when an ImportedScene arrives
