@@ -49,42 +49,6 @@ function disposeSceneObject(obj: THREE.Object3D): void {
 // space normal.
 const GHOST_BASE_NORMAL = new THREE.Vector3(0, 0, 1);
 
-// Walk the scene and flip MeshStandardMaterial.side on every cached and
-// inline material (skipping `exclude`, which is the section ghost — it owns
-// its own DoubleSide setting). Used by the section effect to make sliced
-// solids look filled (DoubleSide) instead of hollow (default FrontSide,
-// which culls the back-facing wall the cut exposes). Side change requires
-// shader recompile (the program cache key includes flipSided/doubleSided),
-// so `needsUpdate = true` is required.
-//
-// `shadowSide` is pinned to FrontSide regardless. With DoubleSide, the back
-// face of every solid (terrain underside, building floors-as-roof) becomes
-// a shadow caster — the terrain block self-shadows the entire scene below
-// it. Pinning shadowSide=FrontSide tells the shadow map pass to keep using
-// the original front-only geometry for shadow generation while the lit
-// pass uses both sides. Standard Three.js recipe for "DoubleSide without
-// the shadow side-effect."
-function setSceneMaterialSide(
-  scene: THREE.Scene,
-  side: THREE.Side,
-  exclude: THREE.Object3D | null,
-): void {
-  const seen = new Set<THREE.MeshStandardMaterial>();
-  scene.traverse((obj) => {
-    if (obj === exclude) return;
-    if (!(obj instanceof THREE.Mesh)) return;
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-    for (const m of mats) {
-      if (m instanceof THREE.MeshStandardMaterial && !seen.has(m) && m.side !== side) {
-        seen.add(m);
-        m.side = side;
-        m.shadowSide = THREE.FrontSide;
-        m.needsUpdate = true;
-      }
-    }
-  });
-}
-
 // ---------------------------------------------------------------------------
 // Workspace camera handle — exposed via the `onControlsReady` prop. A wrapped
 // subset of `CameraControlsHandle` bound to the scene root, so consumers
@@ -507,29 +471,15 @@ export function TopoModel({
   //   2. section.hideBack === true     → real cut: install plane, hide ghost
   //   3. section.hideBack === false    → preview: clear clipping, show ghost
   //
-  // "Show cut hatch" is a v1 stand-in for the deferred stencil-based cap
-  // (see ADR-024): when on, scene MeshStandardMaterials switch to DoubleSide
-  // so the cut shows the back of the wall (filled look) instead of the
-  // hollow interior (default FrontSide culls the back face).
-  //
-  // Declared AFTER the buildings effect so it runs second on the same
-  // commit when state.buildings / state.selectedId change. materialCache
-  // disposes a cached material when its ref count hits 0; the buildings
-  // rebuild flow goes release → re-acquire, briefly hitting 0, which
-  // disposes the cached MeshStandardMaterial we just flipped to DoubleSide.
-  // Re-acquire then creates a fresh material with the FrontSide default.
-  // Re-running the side flip after the rebuild restores the active side.
-  // state.importedScene is here for the same reason: post-import, fresh
-  // terrain/roads/landscape materials inherit the active side.
+  // No side-flip logic here: every scene material is created `side =
+  // DoubleSide` + `shadowSide = FrontSide` from the start, so the cut
+  // shows filled interior walls without runtime mutation. The
+  // "Show cut hatch" toggle in SectionPanel is a UI placeholder for a
+  // future SketchUp-style cap renderer (real flat caps with hatch lines).
   useEffect(() => {
     const renderer = rendererRef.current;
-    const scene = sceneRef.current;
     const ghost = sectionGhostRef.current;
-    if (!renderer || !scene || !ghost) return;
-
-    const desiredSide =
-      section !== null && section.showHatch ? THREE.DoubleSide : THREE.FrontSide;
-    setSceneMaterialSide(scene, desiredSide, ghost);
+    if (!renderer || !ghost) return;
 
     if (section === null) {
       renderer.clippingPlanes = [];
@@ -556,7 +506,7 @@ export function TopoModel({
       ghost.scale.set(span, span, 1);
       ghost.visible = true;
     }
-  }, [section, state.importedScene, state.buildings, state.selectedId]);
+  }, [section]);
 
   useEffect(() => {
     if (!controlsRef.current) return;

@@ -152,11 +152,15 @@ function buildAreaSlabs(
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
+  parkMat.side = THREE.DoubleSide;
+  parkMat.shadowSide = THREE.FrontSide;
   const waterMat = new THREE.MeshStandardMaterial({
     color: theme.water,
     roughness: 0.4,
     metalness: 0.0,
   });
+  waterMat.side = THREE.DoubleSide;
+  waterMat.shadowSide = THREE.FrontSide;
 
   // Bbox quad as a CCW convex clipper for park rings. Water rings arrive
   // already clipped via `carvings` (and that clipping was done in
@@ -499,11 +503,15 @@ function buildTreeInstances(trees: TreePoint[]): THREE.Group {
     roughness: 0.95,
     metalness: 0.0,
   });
+  trunkMat.side = THREE.DoubleSide;
+  trunkMat.shadowSide = THREE.FrontSide;
   const canopyMat = new THREE.MeshStandardMaterial({
     color: theme.tree,
     roughness: 0.85,
     metalness: 0.0,
   });
+  canopyMat.side = THREE.DoubleSide;
+  canopyMat.shadowSide = THREE.FrontSide;
   // Unit primitives — per-instance matrix scales them by the tree's radius.
   const trunkGeo = new THREE.CylinderGeometry(0.15, 0.2, 1, 6);
   trunkGeo.translate(0, 0.5, 0);

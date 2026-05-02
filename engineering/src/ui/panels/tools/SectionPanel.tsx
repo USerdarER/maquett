@@ -75,9 +75,10 @@ export function SectionPanel({ section, setSection }: Props) {
       />
 
       <div className="my-4 h-px bg-stroke" />
-      {/* Show cut hatch — toggle is wired through state but cap rendering is
-          a v2 follow-up (stencil pass). Flipping has no visual effect today;
-          documented in DECISIONS.md ADR-024. */}
+      {/* Show cut hatch — UI placeholder for a future SketchUp-style flat
+          cap with hatch lines. The cut already shows filled interior walls
+          (every scene material is DoubleSide by default per ADR-024), so
+          this toggle has no current visual effect. */}
       <RowToggle
         icon={<Icons.Section size={13} />}
         label="Show cut hatch"

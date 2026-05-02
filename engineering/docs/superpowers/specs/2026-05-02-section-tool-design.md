@@ -60,6 +60,16 @@ Three.js applies the renderer-level array to every built-in material (MeshStanda
 
 This means buildings, terrain, contour lines, roads, parks, water polygons, and tree instances all clip with **zero scene-module changes**. The implementation is contained in `sectionState.ts` (new) + `TopoModel.tsx` + the panel/ToolPanel/Workspace3D wiring.
 
+## Why DoubleSide is the construction default
+
+Every scene `MeshStandardMaterial` is created `side: DoubleSide` + `shadowSide: FrontSide`. With FrontSide (the Three.js default), a clipped solid shows nothing where the cut exposes the back-facing interior wall — the renderer culls back faces, leaving a hollow "hole" through the model. DoubleSide makes the cut surfaces render their interior wall in the same exterior material; the model reads as filled.
+
+Crucially, DoubleSide is **visually identical to FrontSide for normal viewing**: the depth test discards the back face of any solid the camera sits outside of. There is no brightness change, no extra shadow contribution (because `shadowSide: FrontSide` keeps the shadow map identical), no perf hit beyond the cut-pixel fragment cost. The change is invisible until the user activates a section.
+
+`shadowSide: FrontSide` is critical. Without it, Three.js defaults the shadow pass to `BackSide` for DoubleSide materials — the terrain block's underside becomes a shadow caster and self-shadows the entire scene below it.
+
+This sidesteps two problems the earlier "runtime side flip" approach hit: (1) a perceptual brightness shift the moment the user activated section (cut suddenly exposing dim interior pixels that weren't visible before); (2) needing to re-apply the side after every building rebuild, because `materialCache` disposes cached materials when ref counts hit 0.
+
 ---
 
 ## Architecture
@@ -111,7 +121,7 @@ Manual walk in `npm run dev`:
 4. Drag **Angle** −45 → +45 — plane tilts; rotation around Y for X/Z axes, around X for Y axis.
 5. Click **Y-Axis** with a small position (~5 m) — horizontal floor-plan-style cut.
 6. **Hide back half** off — model whole, translucent warm ghost appears at the cut location.
-7. **Show cut hatch** on (default) — sliced building/terrain solids look filled (back-facing wall visible). Flip off → the cut shows the hollow interior. The toggle re-walks the scene and flips `MeshStandardMaterial.side` between `DoubleSide` and `FrontSide`.
+7. **Show cut hatch** — toggle has no current visual effect (UI placeholder for a future SketchUp-style flat cap). Cuts always show filled interior walls because every material is DoubleSide by default.
 8. Switch to Draw / Measure → cut disappears. Switch back to Section → state preserved.
 9. Brand-button reset → section deactivates, model whole.
 10. Trigger an Import → section still works on imported scenes (slider clamped at 100 m for >100 m bboxes — known limitation).
@@ -122,7 +132,7 @@ Type-check + build + lint clean.
 
 ## Out of scope (deferred)
 
-- **True architectural cap (SketchUp-style).** Today "Show cut hatch" toggles `MeshStandardMaterial.side` between `DoubleSide` (filled-look cut: back wall visible) and `FrontSide` (hollow cut). A real cap is a flat lid mesh sitting on the section plane, computed per-solid from the cross-section polygon — that needs a half-edge mesh or a CSG library (`three-bvh-csg` etc.) to compute per-solid intersections. Adding the geometry tooling is a separate spike. As a side benefit, real caps export as 2D polylines (DXF/DWG section export, which architects actually use).
+- **True architectural cap (SketchUp-style).** Cuts today show the back-facing interior wall in the same exterior material — readable but not the flat grey cap with diagonal hatch lines architects expect from a CAD section. A real cap is a flat lid mesh sitting on the section plane, computed per-solid from the cross-section polygon — that needs a half-edge mesh or a CSG library (`three-bvh-csg` etc.) to compute per-solid intersections. Adding the geometry tooling is a separate spike. As a side benefit, real caps export as 2D polylines (DXF/DWG section export, which architects actually use). The "Show cut hatch" toggle is held in the UI as a placeholder for this work.
 - **Slider range scaling with bbox.** v1 uses fixed 0–100 m. v2 should derive the range from `getTerrainBounds()` along the chosen axis (and re-clamp `section.position` after import).
 - **`S` keyboard shortcut.** Phase 3 left rail hotkeys display-only across the board; section follows that convention.
 - **Multi-plane intersections, per-element clipping** ("buildings only"), animated reveal.

@@ -12,20 +12,36 @@ type Entry = { material: THREE.Material; count: number };
 
 const cache = new Map<MatRole, Entry>();
 
+// Every scene material is created DoubleSide from the start so the section
+// cut tool's clipping plane reveals filled interior walls (not hollow shells)
+// without needing to mutate `.side` at runtime. Visually identical to
+// FrontSide for normal viewing — the depth test discards the back face of
+// any solid the camera sits outside of. shadowSide is pinned to FrontSide
+// so the shadow map keeps using front-face-only geometry; otherwise
+// DoubleSide defaults shadow casting to BackSide and the terrain self-
+// shadows the scene below it. See ADR-024.
 function create(role: MatRole): THREE.Material {
   switch (role) {
-    case "default":
-      return new THREE.MeshStandardMaterial({
+    case "default": {
+      const m = new THREE.MeshStandardMaterial({
         color: theme.building,
         roughness: 0.6,
         metalness: 0.0,
       });
-    case "selected":
-      return new THREE.MeshStandardMaterial({
+      m.side = THREE.DoubleSide;
+      m.shadowSide = THREE.FrontSide;
+      return m;
+    }
+    case "selected": {
+      const m = new THREE.MeshStandardMaterial({
         color: theme.buildingSelected,
         roughness: 0.5,
         metalness: 0.0,
       });
+      m.side = THREE.DoubleSide;
+      m.shadowSide = THREE.FrontSide;
+      return m;
+    }
     case "edge":
       return new THREE.LineBasicMaterial({ color: theme.edge });
   }

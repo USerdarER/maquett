@@ -348,6 +348,10 @@ export function buildTerrainMesh(): THREE.Mesh {
     metalness: 0.0,
     flatShading: false,
   });
+  // DoubleSide so the section cut shows filled terrain interior; shadowSide
+  // pinned to FrontSide so the terrain doesn't self-shadow. ADR-024.
+  mat.side = THREE.DoubleSide;
+  mat.shadowSide = THREE.FrontSide;
   const mesh = new THREE.Mesh(geo, mat);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
