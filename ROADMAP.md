@@ -250,13 +250,30 @@ User-reported visual defects on imported scenes triggered an eight-round polish 
 
 ---
 
+## Phase 4 — Section cut tool (GitHub issue #104, shipped 2026-05-02)
+
+First Phase 4 stub-replacement: wire the Phase 3 `SectionPanel` to a real Three.js section cut. ADR-024.
+
+**Framing — developer aid.** Built so anyone working on the codebase can drag through the model in-app to verify what's inside (solid terrain block, building extrusion depth, water carving, parks). The student-facing presentation use case is a secondary benefit. Current behaviour is **accepted as final** — the v2 follow-ups below stay deferred indefinitely unless a concrete user need re-prioritises them.
+
+- [x] **`src/ui/sectionState.ts`** — `SectionState` type, `INITIAL_SECTION`, pure `buildSectionPlane(state, target)`. `axis` ∈ {x, y, z} maps to a normal `(cosθ, 0, sinθ)` / `(0, cosθ, sinθ)` / `(sinθ, 0, cosθ)`; constant `= -position`.
+- [x] **State in Workspace3D** — `useState<SectionState>(INITIAL_SECTION)`. State persists across tool toggles; only the prop into `<TopoModel/>` is gated on `tool === "section"`.
+- [x] **`SectionPanel` controlled** — props `{ section, setSection }` replace local `useState`. Falls back to `INITIAL_SECTION` if rendered standalone. `ToolPanel` threads the props through.
+- [x] **TopoModel clipping plane + ghost** — one shared `THREE.Plane` mutated in place; renderer's `clippingPlanes` flips between `[plane]` and `[]`. Translucent `MeshBasicMaterial` ghost plane (warm `#d4a574`, opacity 0.18, DoubleSide, depthWrite off) shows where the cut sits when "Hide back half" is off.
+- [x] **No per-material opt-in** — Three.js applies `renderer.clippingPlanes` to every built-in material (`Material.clipping` is a `ShaderMaterial`-only concept). Confirmed in r184 source.
+- [x] Spec: `engineering/docs/superpowers/specs/2026-05-02-section-tool-design.md`.
+- [x] Decision: ADR-024 in `engineering/DECISIONS.md`.
+
+Deferred to v2 (logged in ADR-024): stencil-based filled cap hatch ("Show cut hatch" wired but no-op); slider range scaling with bbox dim (fixed 0–100 m today); real "S" hotkey; multi-plane intersections; per-element clipping.
+
+---
+
 ## Phase 4+ candidates (not scheduled)
 
-Picks once Phase 3 ships. Most are unblocked by the new shell. Ranked by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md` §8.
+Picks once the section tool ships. Most are unblocked by the new shell. Ranked by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md` §8.
 
 ### Visible wins, in-stack
 - Export workspace (glTF / STL / PNG / SVG / PDF first — all have built-in or near-built-in JS exporters).
-- Section cut tool (Three.js clipping planes; visible "wow", low risk).
 - 2D Plan workspace (SVG-based; reuses the same building/road/contour data).
 - Multi-select (shift-click + marquee) + drag-move + duplicate.
 

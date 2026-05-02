@@ -12,20 +12,41 @@ type Entry = { material: THREE.Material; count: number };
 
 const cache = new Map<MatRole, Entry>();
 
+// Every scene material is created DoubleSide from the start so the section
+// cut tool's clipping plane reveals filled interior walls (not hollow shells)
+// without needing to mutate `.side` at runtime. Visually identical to
+// FrontSide for normal viewing — the depth test discards the back face of
+// any solid the camera sits outside of.
+//
+// shadowSide must be pinned to BackSide. The auto-resolution for DoubleSide
+// is DoubleSide (see WebGLShadowMap.js shadowSide table), which writes the
+// front face's own depth into the shadow map. Front fragments then
+// shadow-test against their own recorded depth and self-shadow into a
+// cardboard-stripe pattern. BackSide records the far side of solids; front
+// fragments are always closer than the recorded depth and pass the test
+// cleanly. ADR-024.
 function create(role: MatRole): THREE.Material {
   switch (role) {
-    case "default":
-      return new THREE.MeshStandardMaterial({
+    case "default": {
+      const m = new THREE.MeshStandardMaterial({
         color: theme.building,
         roughness: 0.6,
         metalness: 0.0,
       });
-    case "selected":
-      return new THREE.MeshStandardMaterial({
+      m.side = THREE.DoubleSide;
+      m.shadowSide = THREE.BackSide;
+      return m;
+    }
+    case "selected": {
+      const m = new THREE.MeshStandardMaterial({
         color: theme.buildingSelected,
         roughness: 0.5,
         metalness: 0.0,
       });
+      m.side = THREE.DoubleSide;
+      m.shadowSide = THREE.BackSide;
+      return m;
+    }
     case "edge":
       return new THREE.LineBasicMaterial({ color: theme.edge });
   }

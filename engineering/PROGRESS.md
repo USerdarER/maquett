@@ -2,17 +2,15 @@
 
 Living tracker. Update weekly.
 
-## Current phase: PHASE 3 — UI redesign to match Maquett Editor design (shipped, 2026-04-27)
+## Current phase: PHASE 4 — first stub-replacement shipped (section cut tool, 2026-05-02)
 
-**Goal:** Adopt the prototype shell (`design/handoff/editorPrototype/`) as the production editor UI. Wire the already-working features (select / delete / draw / measure / sun / layers / import) through the new chrome. Controls for unbuilt features render as visible no-op buttons so the visual end state is reached before the feature work behind it begins.
+**Goal:** Start replacing Phase 3's no-op tool stubs with real behaviour, ordered by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md §8` and the "Notes for next phase" list at the bottom of this file.
 
-**Source design:** `design/handoff/editorPrototype/project/Maquett Editor.html`.
-**Feature audit:** `design/handoff/editorPrototype/FEATURE_AUDIT.md`.
-**Detailed spec:** `engineering/docs/PHASE_3/SPEC.md`.
-**Decision record:** ADR-019 in `DECISIONS.md`.
-**Roadmap:** `ROADMAP.md` → "Phase 3 — UI redesign".
+**First pick:** Section cut tool — issue [#104](https://github.com/USerdarER/maquett/issues/104). Shipped 2026-05-02. High "wow", low risk via Three.js clipping planes. Replaces the Phase 3 `SectionPanel` stub with real wiring while keeping the panel layout unchanged. Spec: `engineering/docs/superpowers/specs/2026-05-02-section-tool-design.md`. ADR-024.
 
-**Status:** Phase 3 shipped — UI redesign live in production after 12 sequential PRs (Steps 1–10 added shell components silently without wiring them, Step 11 / #57 was the big-bang cutover, Step 12 deleted the four orphaned files). Phase 2 editing foundation (Week 2–7 below) carries forward unchanged. Phase 4 not yet planned — candidates under "Notes for next phase".
+**Framing:** The tool is treated as a **developer aid** — it exists so anyone touching the import / lighting / material code can drag through the model to verify what's actually inside (solid terrain block, building extrusion depth, water carving, parks). The end-user / student presentation use case is a secondary benefit. Current behaviour is **accepted as final** — the v2 polish items (stencil-cap hatch, bbox-scaled slider range, hotkey, multi-plane) stay deferred indefinitely until a concrete user need re-prioritises them.
+
+**Status:** Shipped to `main`. Next stub-replacement TBD (Export workspace is the natural follow-up — see "Notes for next phase").
 
 ---
 
@@ -212,6 +210,23 @@ None.
 
 **Next:** PR review + merge. After that, the obvious follow-ups (all out of scope here): closed-loop coastline → island subtraction in `LandscapeArea`, junction filler at shared road endpoints, building-polygon clipping at bbox edge, and revisiting buildings.ts:153 which still centroid-snaps.
 
+### Week 10 (2026-05-02 →)
+**Planned:** start picking off the Phase 4 candidates from the previous "Notes for next phase" list.
+**Built:** **Section cut tool** (issue [#104](https://github.com/USerdarER/maquett/issues/104), shipped to `main`). Wires the Phase 3 stub `SectionPanel` to a real Three.js section cut. Framed and accepted as a **developer aid** — it gives anyone working on the codebase an in-app way to verify what's inside the geometry (solid terrain block, building extrusion depth, water carving) without an external mesh-viewer round-trip. Student-facing presentation use is a secondary benefit. Current state is final; v2 polish items stay deferred unless a concrete need re-prioritises them.
+
+- New `src/ui/sectionState.ts` — `SectionState` type + `INITIAL_SECTION` + pure `buildSectionPlane(state, target)` that mutates a caller-owned `THREE.Plane` from `{axis, position, angle}`.
+- State lives in `Workspace3D` next to `vis` / `sun`, **not** in `useEditState` — section is non-modal scene-appearance state. `SectionPanel` becomes controlled (props `{ section, setSection }`); `ToolPanel` threads them through; `Workspace3D` passes `tool === "section" ? section : null` to `<TopoModel/>` so deactivating the tool clears the cut while preserving the parameter values.
+- `TopoModel` owns one shared `THREE.Plane` (mutated in place across slider drags so the renderer's `clippingPlanes` array reference stays stable) and a translucent ghost `MeshBasicMaterial` plane that visualises the cut location when "Hide back half" is off.
+- Three states the section effect resolves to: `null` → clear clipping + hide ghost; `hideBack=true` → real clip + ghost hidden; `hideBack=false` → clipping off + ghost positioned via `plane.coplanarPoint` and rotated via `setFromUnitVectors(+Z, plane.normal)`, scaled to `2 × longest` of `getTerrainBounds()`.
+- ADR-024 records the decisions: state lives in Workspace3D, global `renderer.clippingPlanes` over per-material, "Show cut hatch" is a v2 follow-up (stencil-based cap rendering deferred), slider range fixed at 0–100 m for v1.
+
+**Learnings:**
+- Three.js's `Material.clipping` boolean is a `ShaderMaterial` concept, **not** on built-in `Material`. Confirmed in r184 source: `Material.js` initialises `clipShadows`, `clippingPlanes`, `clipIntersection` but not `clipping`. The renderer's global `clippingPlanes` array applies to MeshStandardMaterial, LineBasicMaterial, MeshBasicMaterial, and InstancedMesh material out of the box — no per-material opt-in needed. Initial plan called for `clipping: true` opt-ins across `materialCache` / `terrain` / `roads` / `landscape`; verified empirically and reverted.
+- Mutating a single `THREE.Plane` instance every slider tick beats reallocating the `clippingPlanes` array. `WebGLClipping.projectPlanes` re-reads `plane.normal` and `plane.constant` each frame, so mutation is picked up; the array reference doesn't change so no program recompile.
+- Section state in `Workspace3D` (next to `vis` / `sun`) keeps the buildings rebuild effect uncoupled from cut parameters. Putting it in `useEditState` would have re-keyed `useEffect([state.buildings, ...])` on every position-slider drag.
+
+**Next:** Pick the next stub-replacement from the prior "Notes" list — Export workspace remains the natural follow-up.
+
 ---
 
 ## Phase 1 Definition of Done
@@ -239,10 +254,10 @@ None.
 
 ## Notes for next phase
 
-Phase 3 ships the production shell with stubs in place. Phase 4 candidates (in feasibility order from `design/handoff/editorPrototype/FEATURE_AUDIT.md`):
+Phase 3 shipped the production shell with stubs in place. Phase 4 picks them off in feasibility order (per `design/handoff/editorPrototype/FEATURE_AUDIT.md`):
 
-1. **Export workspace** — glTF / STL / PNG / SVG / PDF first; all have in-stack JS exporters.
-2. **Section cut tool** — Three.js clipping planes; high "wow", low risk; replaces the Section panel stub.
+1. **Section cut tool** — Three.js clipping planes; replaces the Section panel stub. ✅ Shipped 2026-05-02 (issue [#104](https://github.com/USerdarER/maquett/issues/104)). Treated as a developer aid — current state accepted, v2 polish deferred.
+2. **Export workspace** — glTF / STL / PNG / SVG / PDF first; all have in-stack JS exporters.
 3. **2D Plan workspace** — SVG-based; reuses building/road/contour data.
 4. **Multi-select + drag-move + duplicate** — unlocks the rest of the editing toolset.
 5. **Polygon / rotated footprints** — pipeline change in `buildings.ts` (today rectangles only); replaces the Draw panel Polygon stub.
