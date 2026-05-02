@@ -211,6 +211,8 @@ export function buildBuildingGroup(b: Building): THREE.Group {
     // Parts (explicit metric height, often stacked with min_height) skip this
     // — striping a 64 m minaret with horizontal lines reads as Stripe tape.
     if (!isPart) {
+      // Floor lines default hidden; applySelectionHighlight reveals them
+      // for the selected building.
       for (let f = 1; f < b.floors; f++) {
         const fy = wallBaseY + f * FLOOR_HEIGHT;
         if (fy >= wallTopY) break;
@@ -219,7 +221,10 @@ export function buildBuildingGroup(b: Building): THREE.Group {
         );
         pts.push(new THREE.Vector3(b.footprint[0][0], fy, b.footprint[0][1]));
         const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-        group.add(new THREE.Line(lineGeo, edgeMat));
+        const line = new THREE.Line(lineGeo, edgeMat);
+        line.userData.role = "floorLine";
+        line.visible = false;
+        group.add(line);
       }
     }
   } else {
@@ -253,7 +258,10 @@ export function buildBuildingGroup(b: Building): THREE.Group {
           new THREE.Vector3(b.x - hw, fy, b.z - hd),
         ];
         const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-        group.add(new THREE.Line(lineGeo, edgeMat));
+        const line = new THREE.Line(lineGeo, edgeMat);
+        line.userData.role = "floorLine";
+        line.visible = false;
+        group.add(line);
       }
     }
   }
