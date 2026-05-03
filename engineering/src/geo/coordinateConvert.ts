@@ -55,6 +55,17 @@ export function lonLatToWorld(
 }
 
 /**
+ * Project a ring of WGS84 [lon, lat] pairs to world-XZ [x, z] pairs using
+ * the supplied projection. Ring openness is preserved (no implicit close).
+ */
+export function lonLatRingToWorld(
+  ring: Array<[number, number]>,
+  proj: Projection,
+): Array<[number, number]> {
+  return ring.map(([lon, lat]) => lonLatToWorld(lon, lat, proj));
+}
+
+/**
  * Compute the approximate width and height of a bbox in metres using the
  * haversine formula. Useful for dimension readouts and size validation.
  */

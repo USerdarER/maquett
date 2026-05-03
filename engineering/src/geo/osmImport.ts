@@ -1,7 +1,7 @@
 import type { Building, RoofShape } from "../scene/buildings";
 import { polygonToBuilding, lonLatToWorld } from "./coordinateConvert";
 import { fetchWithTimeout, isTimeoutError, MAQUETT_USER_AGENT } from "./httpClient";
-import type { BBox, LandscapeArea, Projection, RoadPath, TreePoint } from "./types";
+import type { BBox, LandscapeArea, Polygon, Projection, RoadPath, TreePoint } from "./types";
 
 // ---------------------------------------------------------------------------
 // Typed Overpass response shapes
@@ -66,33 +66,56 @@ const OVERPASS_ENDPOINTS = [
   "https://overpass.kumi.systems/api/interpreter",
 ];
 
-function buildOverpassQuery(bbox: BBox): string {
-  const { south, west, north, east } = bbox;
-  // [out:json] ensures JSON response; bbox filter applied globally.
+/**
+ * Convert a [lon, lat] ring to the Overpass `poly:` filter argument
+ * ("lat lon lat lon …"). The ring is auto-closed (last == first).
+ */
+function polyFilterArg(ring: Polygon): string {
+  if (ring.length === 0) return "";
+  const first = ring[0];
+  const last = ring[ring.length - 1];
+  const closed = first[0] === last[0] && first[1] === last[1] ? ring : [...ring, first];
+  return closed.map(([lon, lat]) => `${lat} ${lon}`).join(" ");
+}
+
+// Per-statement template list. Either the [bbox:…] global filter (rectangle
+// mode) OR a per-statement (poly:"…") suffix (polygon mode) is applied —
+// `poly:` is NOT a valid Overpass global setting (returns 400 Bad Request).
+const OSM_STATEMENTS = [
+  'way["building"]',
+  'relation["building"]',
+  'way["building:part"]',
+  'relation["building:part"]',
+  'way["highway"]',
+  'way["landuse"~"forest|grass|meadow|recreation_ground|village_green|cemetery"]',
+  'relation["landuse"~"forest|grass|meadow|recreation_ground|village_green|cemetery"]',
+  'way["leisure"~"park|garden|pitch|nature_reserve"]',
+  'relation["leisure"~"park|garden|pitch|nature_reserve"]',
+  'way["natural"~"wood|scrub|heath|water"]',
+  'relation["natural"~"wood|scrub|heath|water"]',
+  'way["water"]',
+  'relation["water"]',
+  'way["waterway"~"riverbank|dock"]',
+  'relation["waterway"~"riverbank|dock"]',
+  'way["natural"="coastline"]',
+  'node["natural"="tree"]',
+];
+
+function buildOverpassQuery(bbox: BBox, polygonLonLat?: Polygon): string {
   // Phase E adds landscape (parks/forests/grass), water bodies, and standalone
   // trees. Multipolygon support (issue #22): relations carry the geometry for
   // mosques, cathedrals, palaces, large parks etc. The trailing `>;` recurses
   // into relation members so member ways and their nodes ride back in `out
   // skel qt;` — no `out geom;` needed.
-  return `[out:json][bbox:${south},${west},${north},${east}];
+  const usePoly = polygonLonLat && polygonLonLat.length >= 3;
+  const polySuffix = usePoly ? `(poly:"${polyFilterArg(polygonLonLat)}")` : "";
+  const globalFilter = usePoly
+    ? ""
+    : `[bbox:${bbox.south},${bbox.west},${bbox.north},${bbox.east}]`;
+  const body = OSM_STATEMENTS.map((s) => `  ${s}${polySuffix};`).join("\n");
+  return `[out:json]${globalFilter};
 (
-  way["building"];
-  relation["building"];
-  way["building:part"];
-  relation["building:part"];
-  way["highway"];
-  way["landuse"~"forest|grass|meadow|recreation_ground|village_green|cemetery"];
-  relation["landuse"~"forest|grass|meadow|recreation_ground|village_green|cemetery"];
-  way["leisure"~"park|garden|pitch|nature_reserve"];
-  relation["leisure"~"park|garden|pitch|nature_reserve"];
-  way["natural"~"wood|scrub|heath|water"];
-  relation["natural"~"wood|scrub|heath|water"];
-  way["water"];
-  relation["water"];
-  way["waterway"~"riverbank|dock"];
-  relation["waterway"~"riverbank|dock"];
-  way["natural"="coastline"];
-  node["natural"="tree"];
+${body}
 );
 out body;
 >;
@@ -107,8 +130,8 @@ out skel qt;`;
  * after the retry is exhausted, fall over to the next mirror. Only throw once
  * every endpoint has been tried.
  */
-export async function fetchOsmData(bbox: BBox): Promise<OsmResponse> {
-  const query = buildOverpassQuery(bbox);
+export async function fetchOsmData(bbox: BBox, polygonLonLat?: Polygon): Promise<OsmResponse> {
+  const query = buildOverpassQuery(bbox, polygonLonLat);
   const body = `data=${encodeURIComponent(query)}`;
   let lastError: unknown = null;
 
@@ -366,7 +389,7 @@ function partRoofShape(tags: Record<string, string>): RoofShape | undefined {
  * Standard ray-casting point-in-polygon for world XZ coordinates.
  * Polygon is open (last vertex != first); we close it implicitly.
  */
-function pointInRing(px: number, pz: number, ring: Array<[number, number]>): boolean {
+export function pointInRing(px: number, pz: number, ring: Array<[number, number]>): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [xi, zi] = ring[i];
@@ -560,6 +583,94 @@ function clipPolylineToBbox(coords: Pt[], W: number, H: number): Pt[][] {
       current = [];
     }
   }
+  if (current.length >= 2) out.push(current);
+  return out;
+}
+
+/**
+ * Segment-vs-segment intersection in world XZ. Both parameters constrained
+ * to [0, 1]; parallel/collinear pairs return null. The returned `t` is the
+ * parameter along (a, b), used by clipPolylineToPolygon to order crossings.
+ */
+function segmentSegmentIntersectXZ(
+  a: Pt,
+  b: Pt,
+  c: Pt,
+  d: Pt,
+): { x: number; z: number; t: number } | null {
+  const rx = b[0] - a[0];
+  const rz = b[1] - a[1];
+  const sx = d[0] - c[0];
+  const sz = d[1] - c[1];
+  const denom = rx * sz - rz * sx;
+  if (Math.abs(denom) < 1e-10) return null;
+  const t = ((c[0] - a[0]) * sz - (c[1] - a[1]) * sx) / denom;
+  const u = ((c[0] - a[0]) * rz - (c[1] - a[1]) * rx) / denom;
+  if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+  return { x: a[0] + t * rx, z: a[1] + t * rz, t };
+}
+
+/**
+ * Clip an open polyline (ordered points in world XZ) against a polygon
+ * ring (open; last vertex != first; we close it implicitly). Returns
+ * 0..N sub-paths covering the portions of the polyline inside the polygon.
+ *
+ * Handles concave polygons. Algorithm — midpoint sampling:
+ *   For each polyline segment, find every crossing against polygon edges
+ *   (segment-vs-segment, both parameters in [0, 1]). Sort crossings by
+ *   parameter along the polyline segment. Each consecutive pair of
+ *   parameters defines a span; sample its midpoint with pointInRing and
+ *   emit the span if inside. Adjacent inside spans across segments stay
+ *   connected (we don't double-add the shared vertex).
+ *
+ * Sampling per span (instead of toggling state on each crossing) makes
+ * this immune to parity bugs from polyline segments that graze a polygon
+ * vertex — both half-edges report a near-duplicate crossing, and the
+ * spans on either side classify themselves correctly.
+ */
+export function clipPolylineToPolygon(coords: Pt[], polygon: Pt[]): Pt[][] {
+  if (coords.length < 2 || polygon.length < 3) return [];
+
+  const out: Pt[][] = [];
+  let current: Pt[] = [];
+
+  for (let i = 0; i < coords.length - 1; i++) {
+    const a = coords[i];
+    const b = coords[i + 1];
+
+    const crossings: Array<{ x: number; z: number; t: number }> = [];
+    for (let j = 0; j < polygon.length; j++) {
+      const c = polygon[j];
+      const d = polygon[(j + 1) % polygon.length];
+      const hit = segmentSegmentIntersectXZ(a, b, c, d);
+      if (hit) crossings.push(hit);
+    }
+    crossings.sort((x, y) => x.t - y.t);
+
+    const points: Pt[] = [a];
+    for (const c of crossings) points.push([c.x, c.z]);
+    points.push(b);
+
+    for (let s = 0; s < points.length - 1; s++) {
+      const p0 = points[s];
+      const p1 = points[s + 1];
+      const xMid = (p0[0] + p1[0]) / 2;
+      const zMid = (p0[1] + p1[1]) / 2;
+      if (pointInRing(xMid, zMid, polygon)) {
+        if (current.length === 0) {
+          current.push(p0);
+        } else {
+          const last = current[current.length - 1];
+          if (last[0] !== p0[0] || last[1] !== p0[1]) current.push(p0);
+        }
+        current.push(p1);
+      } else {
+        if (current.length >= 2) out.push(current);
+        current = [];
+      }
+    }
+  }
+
   if (current.length >= 2) out.push(current);
   return out;
 }

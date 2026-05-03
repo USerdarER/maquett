@@ -1,4 +1,5 @@
-import { bboxToProjection } from "./coordinateConvert";
+import polygonClipping from "polygon-clipping";
+import { bboxToProjection, lonLatRingToWorld } from "./coordinateConvert";
 import { fetchElevationGrid } from "./elevationImport";
 import { isTimeoutError } from "./httpClient";
 import {
@@ -7,9 +8,11 @@ import {
   osmFeaturesToRoadPaths,
   osmFeaturesToLandscape,
   osmFeaturesToTrees,
+  pointInRing,
+  clipPolylineToPolygon,
 } from "./osmImport";
 import { ImportError } from "./types";
-import type { BBox, ImportedScene } from "./types";
+import type { BBox, ImportedScene, Polygon } from "./types";
 
 /**
  * Coarse progress phase reported back to the UI while an import is running.
@@ -45,6 +48,7 @@ export type ImportStep = "elevation" | "osm" | "building";
 export async function importFromBbox(
   bbox: BBox,
   onProgress?: (step: ImportStep) => void,
+  polygonLonLat?: Polygon,
 ): Promise<ImportedScene> {
   const proj = bboxToProjection(bbox);
 
@@ -62,7 +66,7 @@ export async function importFromBbox(
       err,
     );
   });
-  const osmPromise = fetchOsmData(bbox).catch((err) => {
+  const osmPromise = fetchOsmData(bbox, polygonLonLat).catch((err) => {
     throw new ImportError(
       isTimeoutError(err)
         ? "OpenStreetMap request timed out. Try a smaller area or try again later."
@@ -90,14 +94,111 @@ export async function importFromBbox(
   const landscape = osmFeaturesToLandscape(osmData, proj);
   const trees = osmFeaturesToTrees(osmData, proj);
 
+  const polygon = polygonLonLat ? lonLatRingToWorld(polygonLonLat, proj) : undefined;
+
+  // When a polygon is active:
+  //   - drop any imported building whose footprint isn't fully inside
+  //     (no half-buildings, no multi-polygon split logic);
+  //   - drop any tree whose trunk point is outside;
+  //   - clip road polylines to the polygon, splitting at every boundary
+  //     crossing into one RoadPath per inside-interval (class preserved);
+  //   - intersect each landscape area (park / water) with the polygon
+  //     using polygon-clipping (Martinez-Rueda), emitting one area per
+  //     outer ring of the result (kind preserved).
+  // Buildings without a footprint are passed through — they can't appear
+  // at import time, but the guard keeps this safe for any future
+  // synthetic source.
+  let filteredBuildings = buildings;
+  let filteredTrees = trees;
+  let filteredRoadPaths = roadPaths;
+  let filteredLandscape = landscape;
+  if (polygon && polygon.length >= 3) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const [x, z] of polygon) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    const polyAabb: [number, number, number, number] = [minX, minZ, maxX, maxZ];
+    filteredBuildings = buildings.filter(
+      (b) =>
+        !b.footprint ||
+        b.footprint.length < 3 ||
+        buildingFullyInsidePolygon(b.footprint, polygon, polyAabb),
+    );
+    filteredTrees = trees.filter((t) => pointInsidePolygon(t.x, t.z, polygon, polyAabb));
+    filteredRoadPaths = roadPaths.flatMap((p) =>
+      clipPolylineToPolygon(p.coords, polygon).map((coords) => ({
+        coords,
+        class: p.class,
+      })),
+    );
+    const closedClipper = closeRing(polygon);
+    filteredLandscape = landscape.flatMap((area) => {
+      const closedSubject = closeRing(area.ring);
+      const result = polygonClipping.intersection([[closedSubject]], [[closedClipper]]);
+      const out: typeof landscape = [];
+      for (const poly of result) {
+        if (poly.length === 0) continue;
+        const outer = poly[0];
+        // polygon-clipping returns closed rings (last vertex == first);
+        // strip the closing duplicate to match our open-ring convention.
+        // Need >= 4 points (3 unique + closing) to form a valid polygon.
+        if (outer.length < 4) continue;
+        const open: Array<[number, number]> = [];
+        for (let i = 0; i < outer.length - 1; i++) {
+          open.push([outer[i][0], outer[i][1]]);
+        }
+        if (open.length < 3) continue;
+        out.push({ kind: area.kind, ring: open });
+      }
+      return out;
+    });
+  }
+
   return {
-    buildings,
-    roadPaths,
+    buildings: filteredBuildings,
+    roadPaths: filteredRoadPaths,
     elevationGrid,
     worldWidth: proj.worldWidth,
     worldHeight: proj.worldHeight,
-    landscape,
-    trees,
+    landscape: filteredLandscape,
+    trees: filteredTrees,
     bbox,
+    polygon,
   };
+}
+
+function closeRing(ring: Array<[number, number]>): Array<[number, number]> {
+  if (ring.length === 0) return ring;
+  const [fx, fz] = ring[0];
+  const [lx, lz] = ring[ring.length - 1];
+  if (fx === lx && fz === lz) return ring;
+  return [...ring, [fx, fz]];
+}
+
+function pointInsidePolygon(
+  x: number,
+  z: number,
+  polygon: Array<[number, number]>,
+  polyAabb: [number, number, number, number],
+): boolean {
+  if (x < polyAabb[0] || x > polyAabb[2] || z < polyAabb[1] || z > polyAabb[3]) return false;
+  return pointInRing(x, z, polygon);
+}
+
+function buildingFullyInsidePolygon(
+  footprint: Array<[number, number]>,
+  polygon: Array<[number, number]>,
+  polyAabb: [number, number, number, number],
+): boolean {
+  for (const [x, z] of footprint) {
+    if (x < polyAabb[0] || x > polyAabb[2] || z < polyAabb[1] || z > polyAabb[3]) return false;
+    if (!pointInRing(x, z, polygon)) return false;
+  }
+  return true;
 }

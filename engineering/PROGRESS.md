@@ -10,7 +10,7 @@ Living tracker. Update weekly.
 
 **Framing:** The tool is treated as a **developer aid** — it exists so anyone touching the import / lighting / material code can drag through the model to verify what's actually inside (solid terrain block, building extrusion depth, water carving, parks). The end-user / student presentation use case is a secondary benefit. Current behaviour is **accepted as final** — the v2 polish items (stencil-cap hatch, bbox-scaled slider range, hotkey, multi-plane) stay deferred indefinitely until a concrete user need re-prioritises them.
 
-**Status:** Shipped to `main`. Next stub-replacement TBD (Export workspace is the natural follow-up — see "Notes for next phase").
+**Status:** Section cut tool shipped to `main`. **In flight: Phase 5.1 polygon-import spike** on `spike/polygon-import` — end-to-end working but uncommitted; tracking issue [#110](https://github.com/USerdarER/maquett/issues/110). Promotion to feature gated on the terrain concave-polygon fix ([#111](https://github.com/USerdarER/maquett/issues/111)) and added test coverage ([#113](https://github.com/USerdarER/maquett/issues/113)). After polygon import lands, next stub-replacement is the Export workspace (see "Notes for next phase").
 
 ---
 
@@ -226,6 +226,25 @@ None.
 - Section state in `Workspace3D` (next to `vis` / `sun`) keeps the buildings rebuild effect uncoupled from cut parameters. Putting it in `useEditState` would have re-keyed `useEffect([state.buildings, ...])` on every position-slider drag.
 
 **Next:** Pick the next stub-replacement from the prior "Notes" list — Export workspace remains the natural follow-up.
+
+### Week 11 (2026-05-03 →)
+**Planned:** Wrap the import-first entry rework, then start picking the next stub-replacement.
+**Built:** **Polygon site import** — a feature spike on `spike/polygon-import` that lets the user constrain a real-world site to an arbitrary polygon instead of the rectangle bbox. End-to-end working: terrain (Sutherland–Hodgman per top-grid triangle + walls + plinth), buildings (drop-if-not-fully-inside), trees (drop-if-trunk-outside), roads (custom midpoint-sampling segment clip), landscape (Martinez–Rueda boolean intersection via the new `polygon-clipping` dep), and contour lines (midpoint-sampling per segment with linear-interp Y preservation) all respect the polygon. New polygon mode in `MapPicker` (click-vertex / Enter-finish / Esc-cancel). Server-side filtering via Overpass `(poly:"…")` per-statement filter (the keyword is invalid as a global setting — wrap each statement). ADR-026.
+
+- 1080 lines diff across 10 files; +1 dep (`polygon-clipping` ^0.15.7, ~30 KB gz, MIT, 0 deps).
+- `polygon-clipping` imported eagerly **inside** the dynamically-imported `geo/importOrchestrator.ts` so cold-bundle is unaffected.
+- Branch is uncommitted and intentionally so — promotion to a real feature is gated on the terrain concave fix and unit tests for the clip helpers.
+- Tracking issue [#110](https://github.com/USerdarER/maquett/issues/110) lists the work; sub-issues [#111](https://github.com/USerdarER/maquett/issues/111)–[#120](https://github.com/USerdarER/maquett/issues/120) split the known limitations into discrete tickets in build-priority order.
+- ADR-026 in `engineering/DECISIONS.md` captures the per-layer algorithm choice and why three different clippers ended up coexisting.
+
+**Learnings:**
+- Three different clipping algorithms ended up shipping (SH for terrain, midpoint-sample for roads/contours, Martinez for landscape). Once we paid the bundle tax for `polygon-clipping`, the hand-rolled clippers became candidates for consolidation, but the actual unification is a follow-up ([#112](https://github.com/USerdarER/maquett/issues/112)) — terrain's SH path also has a separate concave bug ([#111](https://github.com/USerdarER/maquett/issues/111)) that needs to be addressed first.
+- Eager-import-inside-lazy-module is a legitimate way to add a 30 KB dep without touching the cold bundle. Worth remembering whenever a chunky-but-feature-local dep comes up.
+- Midpoint-per-span sampling is the right algorithm for line clipping when the polygon may be concave: it sidesteps the parity bug at vertex grazes that toggle-state tracking would hit. The cost is a per-span point-in-polygon call, which is cheap.
+- "42 tests pass" became actively misleading on this branch — none of the tests touch the new code paths. Filed [#113](https://github.com/USerdarER/maquett/issues/113) to backfill before promotion. Lesson: treat existing test pass count as a regression signal, not a coverage signal.
+- The branch grew past spike-shape (1080 lines, 10 files, dep, server-side query format change). The right move at that point isn't to keep iterating loosely — it's to triage into discrete issues so the work can be promoted phase-by-phase. That's what this update does.
+
+**Next:** Address [#111](https://github.com/USerdarER/maquett/issues/111) (terrain concave fix) and [#113](https://github.com/USerdarER/maquett/issues/113) (clip-helper tests) at minimum to unblock promotion. Then decide on consolidation ([#112](https://github.com/USerdarER/maquett/issues/112)) and DRY pass ([#114](https://github.com/USerdarER/maquett/issues/114)) before reopening Phase 4 stub-replacements.
 
 ---
 

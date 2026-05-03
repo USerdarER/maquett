@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
-import type { BBox } from "../geo/types";
+import type { BBox, Polygon } from "../geo/types";
 import { bboxMetres } from "../geo/coordinateConvert";
 import { fetchWithTimeout, isTimeoutError } from "../geo/httpClient";
 
@@ -13,7 +13,13 @@ import { fetchWithTimeout, isTimeoutError } from "../geo/httpClient";
 // ---------------------------------------------------------------------------
 
 type Props = {
-  onConfirm: (bbox: BBox) => void;
+  /**
+   * Called when the user confirms a selection. `polygon` is provided in
+   * polygon mode (lon/lat ring, open form); in rectangle mode it is undefined
+   * and only the bbox is meaningful. The bbox is always provided — in polygon
+   * mode it is the polygon's axis-aligned bounding box.
+   */
+  onConfirm: (bbox: BBox, polygon?: Polygon) => void;
   onCancel?: () => void;
   /**
    * When true, the Import button is disabled and labelled "IMPORTING…".
@@ -55,6 +61,26 @@ const BBOX_OUTLINE = "#1a1a1a";
 // (camera, hospital, etc.) read as visual noise in a survey context.
 const POI_LAYER_PREFIXES = ["poi", "aerodrome_label", "transit"];
 
+// Click-vs-drag threshold in container pixels. mousedown→mouseup motion
+// below this counts as a click (vertex add); above it counts as a drag.
+const CLICK_DRAG_THRESHOLD_PX = 5;
+
+/** AABB of a lon/lat polygon. Empty input returns `null`. */
+function polygonToBbox(ring: Polygon): BBox | null {
+  if (ring.length === 0) return null;
+  let west = Infinity;
+  let east = -Infinity;
+  let south = Infinity;
+  let north = -Infinity;
+  for (const [lon, lat] of ring) {
+    if (lon < west) west = lon;
+    if (lon > east) east = lon;
+    if (lat < south) south = lat;
+    if (lat > north) north = lat;
+  }
+  return { west, east, south, north };
+}
+
 // Hand-written narrow surface of maplibre's `Map` — only the methods we read
 // off `mapRef.current`. Kept local so we don't pull maplibre types into the
 // module bundle (the runtime import is dynamic for code splitting).
@@ -94,13 +120,28 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   const [isSearching, setIsSearching] = useState(false);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // "view" = left-drag rotates, right-drag pans.
-  // "draw" = left-drag draws bbox, right-drag still pans.
-  const [mode, setMode] = useState<"view" | "draw">("view");
+  // "view"    — left-drag rotates, right-drag pans
+  // "draw"    — left-drag draws bbox, right-drag pans
+  // "polygon" — left-click (no drag) adds a polygon vertex; left-drag still
+  //             rotates so power users keep camera control. Right-drag pans.
+  //             Polygon-import spike — closes via the Finish button.
+  const [mode, setMode] = useState<"view" | "draw" | "polygon">("view");
   const modeRef = useRef(mode);
   useEffect(() => {
     modeRef.current = mode;
   }, [mode]);
+
+  // Polygon-import spike state. `polygonVerts` is the in-progress, not-yet-
+  // closed vertex chain (lon/lat). `polygon` is the finalized closed polygon
+  // ready for confirm. `cursorLngLat` drives the preview line from the last
+  // committed vertex to the current cursor position.
+  const [polygonVerts, setPolygonVerts] = useState<Polygon>([]);
+  const [polygon, setPolygon] = useState<Polygon | null>(null);
+  const [cursorLngLat, setCursorLngLat] = useState<[number, number] | null>(null);
+  const polygonVertsRef = useRef<Polygon>([]);
+  useEffect(() => {
+    polygonVertsRef.current = polygonVerts;
+  }, [polygonVerts]);
 
   // Active gesture (set on mousedown, cleared on mouseup). mousemove can't
   // reliably read e.button across browsers, so we capture the dispatch here.
@@ -113,8 +154,12 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   };
   const gestureRef = useRef<Gesture | null>(null);
 
-  // Bbox dimensions in metres for the readout
-  const dims = bbox ? bboxMetres(bbox) : null;
+  // Derive an "effective" bbox for the readout + hard-cap check. In polygon
+  // mode, this is the AABB of the polygon's vertices; in rectangle mode it's
+  // the drawn rectangle. Either way, the same 2 km cap applies.
+  const polygonAabb = polygon ? polygonToBbox(polygon) : null;
+  const effectiveBbox = polygon ? polygonAabb : bbox;
+  const dims = effectiveBbox ? bboxMetres(effectiveBbox) : null;
   const bboxTooLarge = dims ? dims.width > BBOX_WARNING_METRES || dims.height > BBOX_WARNING_METRES : false;
   const bboxOverHardCap = dims ? dims.width > BBOX_HARD_CAP_METRES || dims.height > BBOX_HARD_CAP_METRES : false;
 
@@ -264,6 +309,37 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
           source: "bbox-rect",
           paint: { "line-color": BBOX_OUTLINE, "line-width": 2 },
         });
+
+        // 4. Polygon-mode sources — same warm fill / dark outline palette as
+        //    the bbox rectangle. Two sources: the committed (closed) polygon
+        //    and the in-progress vertex chain plus preview tail.
+        map.addSource("picker-polygon", {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: [] },
+        });
+        map.addLayer({
+          id: "picker-polygon-fill",
+          type: "fill",
+          source: "picker-polygon",
+          paint: { "fill-color": BBOX_FILL, "fill-opacity": 0.2 },
+        });
+        map.addLayer({
+          id: "picker-polygon-outline",
+          type: "line",
+          source: "picker-polygon",
+          paint: { "line-color": BBOX_OUTLINE, "line-width": 2 },
+        });
+
+        map.addSource("picker-polygon-progress", {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: [] },
+        });
+        map.addLayer({
+          id: "picker-polygon-progress-line",
+          type: "line",
+          source: "picker-polygon-progress",
+          paint: { "line-color": BBOX_OUTLINE, "line-width": 1.5, "line-dasharray": [2, 2] },
+        });
       });
     }
 
@@ -277,6 +353,59 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
       }
     };
   }, []);
+
+  // ---------------------------------------------------------------------------
+  // Polygon-source layer updaters
+  // ---------------------------------------------------------------------------
+  const updatePolygonLayer = useCallback((ring: Polygon | null) => {
+    const map = mapRef.current;
+    if (!map || !map.isStyleLoaded()) return;
+    const source = map.getSource("picker-polygon");
+    if (!source?.setData) return;
+    if (!ring || ring.length < 3) {
+      source.setData({ type: "FeatureCollection", features: [] });
+      return;
+    }
+    // Auto-close for the GeoJSON Polygon ring requirement.
+    const closed = [...ring, ring[0]];
+    source.setData({
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          geometry: { type: "Polygon", coordinates: [closed] },
+          properties: {},
+        },
+      ],
+    });
+  }, []);
+
+  const updateProgressLayer = useCallback(
+    (verts: Polygon, cursor: [number, number] | null) => {
+      const map = mapRef.current;
+      if (!map || !map.isStyleLoaded()) return;
+      const source = map.getSource("picker-polygon-progress");
+      if (!source?.setData) return;
+      if (verts.length === 0) {
+        source.setData({ type: "FeatureCollection", features: [] });
+        return;
+      }
+      // Build the in-progress chain. If a cursor is set, append it as a
+      // preview tail so the user sees where the next edge will land.
+      const coords: Polygon = cursor ? [...verts, cursor] : verts;
+      source.setData({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            geometry: { type: "LineString", coordinates: coords },
+            properties: {},
+          },
+        ],
+      });
+    },
+    [],
+  );
 
   // ---------------------------------------------------------------------------
   // Bbox drawing via mouse events on the map canvas
@@ -341,10 +470,23 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
 
   const handleMouseMove = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      const g = gestureRef.current;
-      if (!g) return;
       const map = mapRef.current;
       if (!map) return;
+
+      // Polygon mode preview cursor — runs even without an active gesture so
+      // the dashed preview tail follows the cursor while the user is between
+      // clicks. Container coords for unproject; lon/lat into state.
+      if (modeRef.current === "polygon" && polygonVertsRef.current.length > 0) {
+        const rect = map.getContainer().getBoundingClientRect();
+        const ll = map.unproject({
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top,
+        });
+        setCursorLngLat([ll.lng, ll.lat]);
+      }
+
+      const g = gestureRef.current;
+      if (!g) return;
 
       const dx = e.clientX - g.lastX;
       const dy = e.clientY - g.lastY;
@@ -392,6 +534,28 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
         return;
       }
 
+      // Polygon mode: a quick click (movement below threshold) on the left
+      // mouse button adds a vertex at the cursor's lon/lat. Anything larger
+      // is treated as a rotate (handled by handleMouseMove already).
+      if (
+        modeRef.current === "polygon" &&
+        g.kind === "rotate" &&
+        Math.abs(e.clientX - g.startX) < CLICK_DRAG_THRESHOLD_PX &&
+        Math.abs(e.clientY - g.startY) < CLICK_DRAG_THRESHOLD_PX
+      ) {
+        const rect = map.getContainer().getBoundingClientRect();
+        const ll = map.unproject({
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top,
+        });
+        setPolygonVerts((verts) => [...verts, [ll.lng, ll.lat]]);
+        // If a polygon was already finalized, adding a new vertex restarts
+        // the in-progress chain so the user can re-shape from scratch.
+        setPolygon(null);
+        gestureRef.current = null;
+        return;
+      }
+
       if (g.kind === "draw") {
         const container = map.getContainer();
         const rect = container.getBoundingClientRect();
@@ -430,6 +594,74 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   const handleContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
   }, []);
+
+  // ---------------------------------------------------------------------------
+  // Polygon-mode finish / reset / mode-switch helpers
+  // ---------------------------------------------------------------------------
+  const handleFinishPolygon = useCallback(() => {
+    if (polygonVerts.length < 3) return;
+    setPolygon([...polygonVerts]);
+    setPolygonVerts([]);
+    setCursorLngLat(null);
+  }, [polygonVerts]);
+
+  const handleResetPolygon = useCallback(() => {
+    setPolygon(null);
+    setPolygonVerts([]);
+    setCursorLngLat(null);
+  }, []);
+
+  // Switch modes; keep the canvas state coherent. Picking a new mode discards
+  // any selection from the prior mode so the dims readout and the Import
+  // button reflect what the user is currently working on.
+  const switchMode = useCallback(
+    (next: "view" | "draw" | "polygon") => {
+      setMode(next);
+      if (next !== "polygon") {
+        setPolygonVerts([]);
+        setPolygon(null);
+        setCursorLngLat(null);
+      }
+      if (next !== "draw") {
+        // Drawing a fresh rectangle would clobber a previous draw anyway, but
+        // keep the bbox visible if the user just toggles back to view-mode.
+        if (next === "polygon") {
+          setBbox(null);
+          updateRectLayer(null);
+        }
+      }
+    },
+    [updateRectLayer],
+  );
+
+  // Sync the picker-polygon source with finalized polygon.
+  useEffect(() => {
+    updatePolygonLayer(polygon);
+  }, [polygon, updatePolygonLayer]);
+
+  // Sync the picker-polygon-progress source with in-progress vertices + cursor.
+  useEffect(() => {
+    updateProgressLayer(polygonVerts, cursorLngLat);
+  }, [polygonVerts, cursorLngLat, updateProgressLayer]);
+
+  // Esc cancels any in-progress polygon and exits polygon mode back to view.
+  useEffect(() => {
+    if (mode !== "polygon") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPolygonVerts([]);
+        setPolygon(null);
+        setCursorLngLat(null);
+        setMode("view");
+      } else if (e.key === "Enter" && polygonVertsRef.current.length >= 3) {
+        setPolygon([...polygonVertsRef.current]);
+        setPolygonVerts([]);
+        setCursorLngLat(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mode]);
 
   const resetToNorth = useCallback(() => {
     const map = mapRef.current;
@@ -505,9 +737,17 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   // Confirm
   // ---------------------------------------------------------------------------
   const handleConfirm = useCallback(() => {
-    if (!bbox || bboxOverHardCap) return;
-    onConfirm(bbox);
-  }, [bbox, bboxOverHardCap, onConfirm]);
+    if (bboxOverHardCap) return;
+    if (polygon && polygonAabb) {
+      onConfirm(polygonAabb, polygon);
+      return;
+    }
+    if (bbox) {
+      onConfirm(bbox);
+    }
+  }, [bbox, polygon, polygonAabb, bboxOverHardCap, onConfirm]);
+
+  const canConfirm = !isImporting && !bboxOverHardCap && (!!polygon || !!bbox);
 
   // ---------------------------------------------------------------------------
   // Render
@@ -519,7 +759,7 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
         <div>
           <h2 className="font-mono text-[11px] tracking-[2px] text-hi mb-1">IMPORT FROM MAP</h2>
           <p className="text-[10px] text-dim font-mono leading-relaxed">
-            Search for a location, then drag a rectangle on the map to select your site.
+            Search for a location, then drag a rectangle (⛶) or click vertices for a polygon (⬠).
           </p>
         </div>
 
@@ -561,7 +801,11 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
         <div className="bg-panel border border-stroke rounded-md p-3 font-mono text-[10px] text-dim leading-relaxed">
           <p className="text-accent mb-1">Controls:</p>
           <p>Right-drag to pan · Left-drag to rotate</p>
-          <p className="mt-1">Click ⛶ to draw your site · N to reset view</p>
+          {mode === "polygon" ? (
+            <p className="mt-1">Click to add vertex · Enter to finish · Esc to cancel</p>
+          ) : (
+            <p className="mt-1">⛶ rectangle · ⬠ polygon · N to reset view</p>
+          )}
         </div>
 
         {/* Bbox info */}
@@ -608,9 +852,9 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
           )}
           <button
             onClick={handleConfirm}
-            disabled={isImporting || !bbox || bboxOverHardCap}
+            disabled={!canConfirm}
             className={`flex-1 py-2 rounded-md font-mono text-[11px] transition-colors ${
-              !isImporting && bbox && !bboxOverHardCap
+              canConfirm
                 ? "bg-warm/10 border border-warm text-hi cursor-pointer hover:bg-warm/20"
                 : "border border-stroke text-stroke cursor-not-allowed opacity-50"
             }`}
@@ -622,7 +866,7 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
 
       {/* Map canvas */}
       <div
-        className={`flex-1 relative ${mode === "draw" ? "cursor-crosshair" : "cursor-grab"}`}
+        className={`flex-1 relative ${mode === "draw" || mode === "polygon" ? "cursor-crosshair" : "cursor-grab"}`}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
@@ -635,9 +879,9 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
         <div className="absolute top-4 right-4 flex flex-col gap-2 z-10">
           <button
             type="button"
-            onClick={() => setMode((m) => (m === "draw" ? "view" : "draw"))}
-            aria-label={mode === "draw" ? "Cancel draw" : "Draw site boundary"}
-            title={mode === "draw" ? "Cancel draw" : "Draw site boundary"}
+            onClick={() => switchMode(mode === "draw" ? "view" : "draw")}
+            aria-label={mode === "draw" ? "Cancel rectangle draw" : "Rectangle"}
+            title={mode === "draw" ? "Cancel rectangle draw" : "Rectangle"}
             className={`w-10 h-10 rounded-md font-mono text-base flex items-center justify-center transition-colors cursor-pointer ${
               mode === "draw"
                 ? "bg-warm/10 border border-warm text-hi"
@@ -646,6 +890,51 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
           >
             <span aria-hidden="true">⛶</span>
           </button>
+          <button
+            type="button"
+            onClick={() => switchMode(mode === "polygon" ? "view" : "polygon")}
+            aria-label={mode === "polygon" ? "Cancel polygon draw" : "Polygon"}
+            title={mode === "polygon" ? "Cancel polygon draw" : "Polygon"}
+            className={`w-10 h-10 rounded-md font-mono text-base flex items-center justify-center transition-colors cursor-pointer ${
+              mode === "polygon"
+                ? "bg-warm/10 border border-warm text-hi"
+                : "bg-panel border border-stroke text-dim hover:text-hi hover:border-accent"
+            }`}
+          >
+            <span aria-hidden="true">⬠</span>
+          </button>
+          {mode === "polygon" && (
+            <>
+              <button
+                type="button"
+                onClick={handleFinishPolygon}
+                disabled={polygonVerts.length < 3}
+                aria-label="Finish polygon"
+                title="Finish polygon (Enter)"
+                className={`w-10 h-10 rounded-md font-mono text-[10px] flex items-center justify-center transition-colors ${
+                  polygonVerts.length >= 3
+                    ? "bg-warm/10 border border-warm text-hi cursor-pointer hover:bg-warm/20"
+                    : "bg-panel border border-stroke text-stroke cursor-not-allowed opacity-50"
+                }`}
+              >
+                ✓
+              </button>
+              <button
+                type="button"
+                onClick={handleResetPolygon}
+                disabled={polygonVerts.length === 0 && !polygon}
+                aria-label="Reset polygon"
+                title="Reset polygon"
+                className={`w-10 h-10 rounded-md font-mono text-[10px] flex items-center justify-center transition-colors ${
+                  polygonVerts.length > 0 || polygon
+                    ? "bg-panel border border-stroke text-dim hover:text-hi hover:border-accent cursor-pointer"
+                    : "bg-panel border border-stroke text-stroke cursor-not-allowed opacity-50"
+                }`}
+              >
+                ⟲
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={resetToNorth}
