@@ -298,13 +298,13 @@ Spec: `engineering/docs/PHASE_5/SPEC.md`. ADR-025 in `engineering/DECISIONS.md`.
 
 ---
 
-## Phase 5.1 — Polygon site import (spike, 2026-05-03)
+## Phase 5.1 — Polygon site import (feature, 2026-05-03)
 
-Let the user constrain a real-world site import to an arbitrary polygon instead of the rectangle bbox. All imported and generated layers (terrain, buildings, trees, roads, landscape, contour lines) respect the polygon. Spike on `spike/polygon-import` (PR [#121](https://github.com/USerdarER/maquett/pull/121)) — end-to-end working; promotion is gated on the terrain concave-polygon fix (#111). Clip-helper test coverage shipped in PR [#122](https://github.com/USerdarER/maquett/pull/122) (closes #113). ADR-027.
+Let the user constrain a real-world site import to an arbitrary polygon instead of the rectangle bbox. All imported and generated layers (terrain, buildings, trees, roads, landscape, contour lines) respect the polygon, including concave shapes. Initial spike on `spike/polygon-import` (PR [#121](https://github.com/USerdarER/maquett/pull/121)); promoted to a feature once both gates closed — clip-helper test coverage in PR [#122](https://github.com/USerdarER/maquett/pull/122) (closes #113) and terrain concave-polygon fix in PR [#123](https://github.com/USerdarER/maquett/pull/123) (closes #111). ADR-027.
 
 - [x] **MapPicker polygon mode.** `⬠` button toggles the new mode; click adds vertex (drag still rotates), Enter finishes, Esc cancels. Three new GeoJSON sources (committed polygon fill + outline, in-progress chain, dashed cursor preview) reuse the same warm-fill / dark-outline palette as the bbox rectangle.
 - [x] **Layered defense.** Server-side via Overpass `(poly:"…")` per-statement filter + client-side per-layer clip in `geo/importOrchestrator.ts`. The `(poly:…)` keyword is invalid as a global setting, so each statement carries its own suffix.
-- [x] **Terrain.** Sutherland–Hodgman per top-grid triangle, manual boundary extraction via signed directed-edge counting, walls dropped from each boundary edge to a polygon-interior plinth, fan-triangulated bottom. Convex-only — see follow-up #111.
+- [x] **Terrain.** Per-cell intersection with `polygon-clipping` (concave-safe — interior cells emit two grid triangles unchanged; straddle cells go through the library and are earcut). Walls and bottom are built from a single global grid∩polygon clip, with Earcut handling concave + holes for the bottom face. Replaces the spike's convex-only Sutherland–Hodgman per-triangle clipper and deletes the fragile directed-edge boundary extraction (#111, PR [#123](https://github.com/USerdarER/maquett/pull/123)).
 - [x] **Buildings + trees.** Drop-if-not-fully-inside (no clipping). Matches user's stated rule "no half-buildings"; trees keyed off trunk position.
 - [x] **Roads.** Custom midpoint-sampling segment clip in `osmImport.ts`. Splits each polyline at every polygon-edge crossing into per-inside-span sub-paths. Concave-safe and parity-immune at vertex grazes.
 - [x] **Landscape.** Martinez–Rueda boolean intersection via the new `polygon-clipping` dep (~30 KB gz, MIT, 0 deps). Imported eagerly inside the dynamically-imported orchestrator so cold-bundle is unaffected.
@@ -312,7 +312,7 @@ Let the user constrain a real-world site import to an arbitrary polygon instead 
 
 ### Tracking and follow-ups
 
-Tracking issue: [#110](https://github.com/USerdarER/maquett/issues/110). Sub-issues in build-priority order: #111 (terrain concave fix), #112 (clipper consolidation), #113 (tests), #114 (DRY pointInRing/segmentSegmentIntersect), #115 (building predicate concave-edge gap), #116 (landscape holes), #117 (`ImportedScene.polygon` abstraction), #118 (bbox cap UI message), #119 (Overpass QL injection comment), #120 (terrain dual grid passes).
+Tracking issue: [#110](https://github.com/USerdarER/maquett/issues/110). Sub-issues in build-priority order: ~~#111 (terrain concave fix — closed in PR [#123](https://github.com/USerdarER/maquett/pull/123))~~, #112 (clipper consolidation), ~~#113 (tests — closed in PR #122)~~, #114 (DRY pointInRing/segmentSegmentIntersect), #115 (building predicate concave-edge gap), #116 (landscape holes), #117 (`ImportedScene.polygon` abstraction), #118 (bbox cap UI message), #119 (Overpass QL injection comment), #120 (terrain dual grid passes).
 
 ### Out of scope (deferred)
 
