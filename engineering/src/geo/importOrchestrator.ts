@@ -191,7 +191,7 @@ function pointInsidePolygon(
   return pointInRing(x, z, polygon);
 }
 
-function buildingFullyInsidePolygon(
+export function buildingFullyInsidePolygon(
   footprint: Array<[number, number]>,
   polygon: Array<[number, number]>,
   polyAabb: [number, number, number, number],
