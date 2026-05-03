@@ -227,6 +227,18 @@ None.
 
 **Next:** Pick the next stub-replacement from the prior "Notes" list — Export workspace remains the natural follow-up.
 
+*(2026-05-03 addendum)* **PR #99 follow-up cleanup** on `fix/pr99-followup`. Addressed the one open review comment and two deduplication items:
+
+- **Footway-through-park visual bug (ADR-026).** Raised `PARK_EPSILON` from `0.05 m` to `0.20 m` in `landscape.ts`. PR #99 re-enabled `footway`/`path`/`cycleway`/`pedestrian` rendering, which put foot-class ribbons at `getHeight + 0.15 m` while parks were still at `getHeight + 0.05 m` — a 10 cm ribbon poking through park surfaces on Central Park, Bois de Boulogne, Maçka Parkı, etc. Raising `PARK_EPSILON` above `RAISE` (0.15 m) resolves the defect with one constant change.
+
+- **`pointInRingXZ` dedup.** The function was byte-identical in `terrain.ts` and `landscape.ts`. Moved to `geometry.ts` as a named export with corrected JSDoc (the old JSDoc in `landscape.ts` described a centroid test; the real code uses an all-three-vertices test per ADR-020). Both files now import from `geometry.ts`.
+
+- **`polygonAreaSqM` → `polygonAreaXZ`.** `osmImport.ts` had its own shoelace helper identical to `polygonAreaXZ` in `geometry.ts`. Replaced the local function with an import; call sites unchanged.
+
+- **`WaterCarving` / `WaterCarvingInput` type unification.** `landscape.ts` exported `WaterCarving`; `terrain.ts` exported `WaterCarvingInput` with the same shape. `landscape.ts` now imports and uses `WaterCarvingInput` from `terrain.ts`, eliminating the silent duplication that TypeScript's structural typing masked.
+
+All 42 Vitest tests pass; `type-check` and `lint` clean.
+
 ---
 
 ## Phase 1 Definition of Done

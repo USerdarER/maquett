@@ -512,3 +512,23 @@ The earlier iteration toggled `.side` at runtime when the user flipped "Show cut
 **Supersedes:** the in-app entry-point aspect of ADR-004 (Phase 1's procedural terrain on cold load). The procedural rendering primitives themselves remain available for the imported-scene effect; this ADR only changes how the cold-start screen is constituted.
 
 **Status:** Accepted. 2026-05-02. Branch `feat/import-first-entry`. Issue [#107](https://github.com/USerdarER/maquett/issues/107).
+
+---
+
+## ADR-026 — Raise `PARK_EPSILON` above road `RAISE` to fix footway-through-park overlap
+
+**Decision:** Raise `PARK_EPSILON` in `landscape.ts` from `0.05 m` to `0.20 m`. `RAISE` in `roads.ts` is `0.15 m`; keeping `PARK_EPSILON > RAISE` guarantees park slabs always sit above road ribbons at every sample point where both use the same `getHeight` function.
+
+**Why:** PR #99 removed `footway`, `path`, `cycleway`, and `pedestrian` from `EXCLUDED_HIGHWAY_TAGS` in `osmImport.ts` so those way classes now render as mitered ribbons at `getHeight(x, z) + 0.15 m`. Parks drape at `getHeight(x, z) + 0.05 m`. On any footway that crosses a mapped park — Central Park's bridle path network, Bois de Boulogne's allées, Maçka Parkı's paths — the ribbon geometry sits `0.10 m` above the park slab and is visible as a raised green ribbon cutting through the park surface. A code-review comment on PR #99 identified this defect (https://github.com/USerdarER/maquett/pull/99#issuecomment-4355789887).
+
+**Alternatives considered:**
+
+- *`polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1` on the road material (push roads into depth).* Polygon offset shifts only the depth-test result, not the actual vertex Y. The ribbon geometry would still physically pierce the park surface: the 3D cross-section through any ribbon-over-park tile shows the ribbon 10 cm above the slab, which is visible from typical bird's-eye viewing angles. Rejected because it treats the symptom in the depth buffer while the geometry defect remains.
+
+- *Filter out foot-class ways inside park polygons at import time.* Correct in principle — footways that serve as park paths are redundant with the park draped surface. Rejected for v1 because it requires a point-in-polygon query per road segment against every park ring at import time (significant O(R × P) cost on dense urban bboxes); the visual defect it fixes is minor compared to the pipeline complexity it adds. Keep as a future follow-up.
+
+- *Lower `RAISE` on foot-class ways only.* Would reduce the gap but not eliminate it, and adds a conditional to `widthFor`/ribbon-build logic for one number change. No advantage over raising `PARK_EPSILON`.
+
+**Note on `0.20 m` choice:** `0.20 m > RAISE (0.15 m)` with a `0.05 m` buffer. Park vertices lie on an 8 m lattice while road vertices are at arbitrary OSM coords; between vertices both surfaces interpolate linearly over potentially curved terrain, so a buffer above `RAISE` by at least the expected bilinear discrepancy is prudent. At `PARK_GRID_M = 8 m` and terrain relief of ~12 m over a 100 m site, worst-case mid-cell bilinear error is ~0.05 m — the buffer matches.
+
+**Status:** Accepted. 2026-05-03. Branch `fix/pr99-followup`. Closes review comment on PR #99.

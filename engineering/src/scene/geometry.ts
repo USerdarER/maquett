@@ -15,3 +15,28 @@ export function polygonAreaXZ(ring: Array<[number, number]>): number {
   }
   return Math.abs(a) / 2;
 }
+
+/**
+ * Standard ray-casting point-in-polygon test for an open ring of (x, z)
+ * tuples. The closing edge (last → first) is implicit. O(n) per query.
+ *
+ * Returns true when the point (px, pz) lies strictly inside the ring.
+ * Points exactly on an edge are implementation-defined (avoid relying on
+ * them — the ray-cast boundary case is intentionally unspecified here).
+ */
+export function pointInRingXZ(
+  px: number,
+  pz: number,
+  ring: Array<[number, number]>,
+): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i];
+    const [xj, zj] = ring[j];
+    const intersects =
+      zi > pz !== zj > pz &&
+      px < ((xj - xi) * (pz - zi)) / (zj - zi || Number.EPSILON) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
