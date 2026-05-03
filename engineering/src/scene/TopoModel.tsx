@@ -10,6 +10,8 @@ import {
   resetTerrainBounds,
   setWaterCarvings,
   resetWaterCarvings,
+  setTerrainClipPolygon,
+  resetTerrainClipPolygon,
   getTerrainBounds,
 } from "./terrain";
 import { buildRoadGroup } from "./roads";
@@ -351,6 +353,11 @@ export function TopoModel({
     );
     setWaterCarvings(waterCarvings);
 
+    // 2c. Spike (polygon-import): when the scene carries a clip polygon,
+    //     register it so buildTerrainMesh trims top-grid triangles and skips
+    //     the bbox-rect walls + bottom. Cleared on cleanup below.
+    setTerrainClipPolygon(state.importedScene.polygon ?? null);
+
     // 3. Rebuild terrain mesh
     const oldTerrain = terrainMeshRef.current;
     if (oldTerrain) {
@@ -439,6 +446,7 @@ export function TopoModel({
 
     return () => {
       resetHeightFn();
+      resetTerrainClipPolygon();
     };
   // showContours / showRoads / showTerrain / showTrees / lightAngle /
   // lightElevation are intentionally omitted — visibility and slider changes

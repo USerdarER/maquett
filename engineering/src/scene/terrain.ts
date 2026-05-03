@@ -171,6 +171,26 @@ export function resetWaterCarvings(): void {
   activeWaterCarvings = [];
 }
 
+// ---------------------------------------------------------------------------
+// Terrain clip polygon (polygon-import spike).
+//
+// When set, `buildTerrainMesh` drops top-grid triangles whose centroid falls
+// outside the polygon and skips wall + bottom emission entirely (the trimmed
+// terrain renders as an open shell). Same single-instance caveat as
+// activeGetHeight / activeWaterCarvings applies. `pointInRingXZ` is imported
+// from `./geometry` (canonicalised in ADR-026's helper-dedup work).
+// ---------------------------------------------------------------------------
+
+let activeClipPolygon: Array<[number, number]> | null = null;
+
+export function setTerrainClipPolygon(ring: Array<[number, number]> | null): void {
+  activeClipPolygon = ring && ring.length >= 3 ? ring : null;
+}
+
+export function resetTerrainClipPolygon(): void {
+  activeClipPolygon = null;
+}
+
 /**
  * Terrain elevation with water carving applied. Identical to `getHeight`
  * outside any water polygon; returns `surfaceY - WATER_DEPTH` inside one.
@@ -186,6 +206,364 @@ function getCarvedHeight(x: number, z: number): number {
   return activeGetHeight(x, z);
 }
 
+// ---------------------------------------------------------------------------
+// Polygon-clipped terrain mesh (polygon-import spike).
+//
+// Builds a closed solid whose top conforms to the user-drawn polygon. Each
+// top-grid triangle is clipped against the polygon (Sutherland–Hodgman), so
+// the boundary follows the polygon edge exactly instead of stair-stepping
+// along grid intersections. Walls are dropped from each boundary edge of the
+// top mesh down to the bottom plinth — they share the top-mesh boundary
+// vertices, so there are no seams between top and walls. The bottom is
+// triangulated from the same boundary loop via THREE.ShapeUtils, closing the
+// solid.
+//
+// Limitation: SH-clip works correctly only for CONVEX clipper polygons. For
+// concave polygons, output may include artefacts on the concave portions.
+// Spike scope — promote with polygon-clipping/earcut when productionising.
+// ---------------------------------------------------------------------------
+
+/** Signed area of an XZ ring; positive = CCW when viewed from +Y looking down. */
+function polygonSignedAreaXZ(ring: Array<[number, number]>): number {
+  let s = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x0, z0] = ring[i];
+    const [x1, z1] = ring[(i + 1) % ring.length];
+    s += x0 * z1 - x1 * z0;
+  }
+  return s * 0.5;
+}
+
+/** True if `p` is on the left of (or on) the directed line from `a` to `b`. */
+function isOnLeftOrOn(
+  p: [number, number],
+  a: [number, number],
+  b: [number, number],
+): boolean {
+  return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) >= 0;
+}
+
+/**
+ * Line-line intersection of subject (p1→p2) and clipper (p3→p4) in 2D.
+ * Parameterises along the CLIPPER so the returned point lies exactly on the
+ * clipper line (subject is only used to find the parameter). This matters
+ * for SH-clip across many grid cells: when the same polygon edge crops
+ * different grid edges, every resulting boundary vertex is colinear with
+ * the polygon edge — no float-precision zig-zag along sloped walls.
+ * Falls back to `p2` on parallel lines.
+ */
+function intersectXZ(
+  p1: [number, number],
+  p2: [number, number],
+  p3: [number, number],
+  p4: [number, number],
+): [number, number] {
+  const x1 = p1[0], z1 = p1[1];
+  const x2 = p2[0], z2 = p2[1];
+  const x3 = p3[0], z3 = p3[1];
+  const x4 = p4[0], z4 = p4[1];
+  const denom = (x1 - x2) * (z3 - z4) - (z1 - z2) * (x3 - x4);
+  if (Math.abs(denom) < 1e-12) return p2;
+  const u = ((x1 - x3) * (z1 - z2) - (z1 - z3) * (x1 - x2)) / denom;
+  return [x3 + u * (x4 - x3), z3 + u * (z4 - z3)];
+}
+
+/**
+ * Sutherland–Hodgman: clip CCW triangle `tri` against CCW convex clipper
+ * `polygon`. Returns the clipped polygon (3..N vertices) or empty if fully
+ * outside. Clipper assumed convex; concave clippers produce incorrect output.
+ */
+function clipTriangleByPolygon(
+  tri: Array<[number, number]>,
+  polygon: Array<[number, number]>,
+): Array<[number, number]> {
+  let output: Array<[number, number]> = [...tri];
+  for (let pi = 0; pi < polygon.length; pi++) {
+    if (output.length === 0) break;
+    const a = polygon[pi];
+    const b = polygon[(pi + 1) % polygon.length];
+    const input = output;
+    output = [];
+    let s = input[input.length - 1];
+    for (const e of input) {
+      const sIn = isOnLeftOrOn(s, a, b);
+      const eIn = isOnLeftOrOn(e, a, b);
+      if (eIn) {
+        if (!sIn) output.push(intersectXZ(s, e, a, b));
+        output.push(e);
+      } else if (sIn) {
+        output.push(intersectXZ(s, e, a, b));
+      }
+      s = e;
+    }
+  }
+  return output;
+}
+
+function buildPolygonClippedTerrainMesh(
+  W: number,
+  H: number,
+  segs: number,
+  longest: number,
+  rawPolygon: Array<[number, number]>,
+): THREE.Mesh {
+  const N = segs + 1;
+  // Normalise to CCW so isOnLeftOrOn() treats the interior as the kept side.
+  const polygon: Array<[number, number]> =
+    polygonSignedAreaXZ(rawPolygon) < 0 ? [...rawPolygon].reverse() : rawPolygon;
+
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  // Cache grid-vertex emit so adjacent triangles share indices.
+  const gridIdxCache = new Map<number, number>();
+  const getOrAddGridVert = (i: number, j: number): number => {
+    const key = j * N + i;
+    const cached = gridIdxCache.get(key);
+    if (cached !== undefined) return cached;
+    const x = (i / segs) * W;
+    const z = (j / segs) * H;
+    const y = getCarvedHeight(x, z);
+    const idx = positions.length / 3;
+    positions.push(x, y, z);
+    gridIdxCache.set(key, idx);
+    return idx;
+  };
+
+  // Edge-intersection vertices are computed independently per cell, so two
+  // adjacent cells generate the SAME XZ crossing twice with different
+  // indices. That breaks boundary extraction (directed-edge counts never
+  // cancel) and spawns spurious wall segments along every grid line the
+  // polygon crosses. Quantise to 0.1 mm and cache by XZ so adjacent cells
+  // reuse the same vertex.
+  const edgeVertCache = new Map<string, number>();
+  const addEdgeVert = (x: number, z: number): number => {
+    const key = `${Math.round(x * 10000)},${Math.round(z * 10000)}`;
+    const cached = edgeVertCache.get(key);
+    if (cached !== undefined) return cached;
+    const y = getCarvedHeight(x, z);
+    const idx = positions.length / 3;
+    positions.push(x, y, z);
+    edgeVertCache.set(key, idx);
+    return idx;
+  };
+
+  // Sample minH/maxH over the polygon interior + polygon vertices for the
+  // plinth depth. Without this, bottomY would derive from the full grid and
+  // could sit far below the imported terrain.
+  let minH = Infinity;
+  let maxH = -Infinity;
+  for (let j = 0; j <= segs; j++) {
+    for (let i = 0; i <= segs; i++) {
+      const x = (i / segs) * W;
+      const z = (j / segs) * H;
+      if (!pointInRingXZ(x, z, polygon)) continue;
+      const y = getCarvedHeight(x, z);
+      if (y < minH) minH = y;
+      if (y > maxH) maxH = y;
+    }
+  }
+  for (const [x, z] of polygon) {
+    const y = getCarvedHeight(x, z);
+    if (y < minH) minH = y;
+    if (y > maxH) maxH = y;
+  }
+  if (minH === Infinity) {
+    minH = 0;
+    maxH = 1;
+  }
+  const baseDepth = Math.max(2, Math.min((maxH - minH) * 0.5, longest * 0.05));
+  const bottomY = minH - baseDepth;
+
+  // ----- TOP: per-cell triangle clip against the polygon -----
+  const eps = 1e-3;
+  for (let j = 0; j < segs; j++) {
+    for (let i = 0; i < segs; i++) {
+      const x0 = (i / segs) * W;
+      const x1 = ((i + 1) / segs) * W;
+      const z0 = (j / segs) * H;
+      const z1 = ((j + 1) / segs) * H;
+
+      // Same effective triangulation as bbox-rect path (each quad splits
+      // along the SW→NE diagonal). Both triangles wound CCW around +Y.
+      const cells: Array<{
+        pts: Array<[number, number]>;
+        gridIJ: Array<[number, number]>;
+      }> = [
+        {
+          pts: [
+            [x0, z0],
+            [x0, z1],
+            [x1, z0],
+          ],
+          gridIJ: [
+            [i, j],
+            [i, j + 1],
+            [i + 1, j],
+          ],
+        },
+        {
+          pts: [
+            [x1, z0],
+            [x0, z1],
+            [x1, z1],
+          ],
+          gridIJ: [
+            [i + 1, j],
+            [i, j + 1],
+            [i + 1, j + 1],
+          ],
+        },
+      ];
+
+      for (const cell of cells) {
+        const inside = cell.pts.map((p) => pointInRingXZ(p[0], p[1], polygon));
+        if (inside.every((b) => b)) {
+          const a = getOrAddGridVert(cell.gridIJ[0][0], cell.gridIJ[0][1]);
+          const b = getOrAddGridVert(cell.gridIJ[1][0], cell.gridIJ[1][1]);
+          const c = getOrAddGridVert(cell.gridIJ[2][0], cell.gridIJ[2][1]);
+          indices.push(a, b, c);
+          continue;
+        }
+        if (inside.every((b) => !b)) {
+          // All three triangle vertices outside polygon. The polygon could
+          // still pass entirely through the triangle, but for sub-grid-scale
+          // polygon fragments this is an edge case we accept losing.
+          continue;
+        }
+        const clipped = clipTriangleByPolygon(cell.pts, polygon);
+        if (clipped.length < 3) continue;
+        const vIdx: number[] = clipped.map(([x, z]) => {
+          // Re-use the cell's grid vertex indices when SH-clip output
+          // coincides with a triangle corner (avoids duplicate verts that
+          // would split the boundary loop later).
+          for (let k = 0; k < 3; k++) {
+            if (
+              Math.abs(cell.pts[k][0] - x) < eps &&
+              Math.abs(cell.pts[k][1] - z) < eps
+            ) {
+              return getOrAddGridVert(cell.gridIJ[k][0], cell.gridIJ[k][1]);
+            }
+          }
+          return addEdgeVert(x, z);
+        });
+        // Fan-triangulate (clipped polygon stays convex relative to triangle).
+        for (let k = 1; k < vIdx.length - 1; k++) {
+          indices.push(vIdx[0], vIdx[k], vIdx[k + 1]);
+        }
+      }
+    }
+  }
+
+  // ----- Boundary extraction from top mesh -----
+  // Each interior edge appears twice with opposite winding (cancels); each
+  // boundary edge appears once. We track signed counts per ordered edge so
+  // we recover the boundary winding (interior-on-left for CCW polygon).
+  const directedCount = new Map<string, number>();
+  const directedKeyBoth = (a: number, b: number): { key: string; sign: number } => {
+    if (a < b) return { key: `${a},${b}`, sign: 1 };
+    return { key: `${b},${a}`, sign: -1 };
+  };
+  const triCount = indices.length / 3;
+  for (let t = 0; t < triCount; t++) {
+    const a = indices[t * 3];
+    const b = indices[t * 3 + 1];
+    const c = indices[t * 3 + 2];
+    for (const [u, v] of [
+      [a, b],
+      [b, c],
+      [c, a],
+    ] as Array<[number, number]>) {
+      const { key, sign } = directedKeyBoth(u, v);
+      directedCount.set(key, (directedCount.get(key) ?? 0) + sign);
+    }
+  }
+  // Boundary edges with proper winding (next-vertex-after-current along loop).
+  const nextOnBoundary = new Map<number, number>();
+  for (const [key, count] of directedCount.entries()) {
+    if (count === 0) continue; // interior
+    const [aStr, bStr] = key.split(",");
+    const a = parseInt(aStr, 10);
+    const b = parseInt(bStr, 10);
+    if (count > 0) nextOnBoundary.set(a, b);
+    else nextOnBoundary.set(b, a);
+  }
+
+  // ----- WALLS: each boundary edge becomes a flat quad with its OWN 4 verts -----
+  // Vertex duplication is intentional: the bbox-rect path does the same so
+  // computeVertexNormals produces sharp 90° edges instead of averaging top,
+  // wall, and adjacent-wall normals into a smeared surface (which is what
+  // caused the visible ribbing in the first attempt).
+  for (const [t0, t1] of nextOnBoundary.entries()) {
+    const o0 = t0 * 3;
+    const o1 = t1 * 3;
+    const wt0 = positions.length / 3;
+    positions.push(positions[o0], positions[o0 + 1], positions[o0 + 2]); // top0
+    positions.push(positions[o1], positions[o1 + 1], positions[o1 + 2]); // top1
+    positions.push(positions[o0], bottomY, positions[o0 + 2]);            // bot0
+    positions.push(positions[o1], bottomY, positions[o1 + 2]);            // bot1
+    const wt1 = wt0 + 1;
+    const wb0 = wt0 + 2;
+    const wb1 = wt0 + 3;
+    // Outward winding: for CCW polygon, interior is on the left of t0→t1, so
+    // outward is on the right. Y × (t1-t0) gives the outward normal.
+    indices.push(wt0, wt1, wb0);
+    indices.push(wt1, wb1, wb0);
+  }
+
+  // ----- BOTTOM: walk the boundary loop, fan-triangulate from vertex 0 -----
+  // Dedicated bottom vertices (not shared with walls) so the bottom face is
+  // flat-shaded -Y. Fan-triangulation matches SH-clip's convex-clipper
+  // assumption — concave polygons produce wrong triangles here too.
+  if (nextOnBoundary.size >= 3) {
+    const startTop = nextOnBoundary.keys().next().value as number;
+    const loopTop: number[] = [];
+    let cur = startTop;
+    for (let safety = 0; safety <= nextOnBoundary.size; safety++) {
+      loopTop.push(cur);
+      const next = nextOnBoundary.get(cur);
+      if (next === undefined) break;
+      if (next === startTop) break;
+      cur = next;
+    }
+    if (loopTop.length >= 3) {
+      const bottomBase = positions.length / 3;
+      for (const tIdx of loopTop) {
+        const o = tIdx * 3;
+        positions.push(positions[o], bottomY, positions[o + 2]);
+      }
+      // Loop is CCW (interior on left). For -Y normal flip winding: (0, k+1, k).
+      for (let k = 1; k < loopTop.length - 1; k++) {
+        indices.push(bottomBase, bottomBase + k + 1, bottomBase + k);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute(
+    "position",
+    new THREE.BufferAttribute(new Float32Array(positions), 3),
+  );
+  geo.setIndex(new THREE.BufferAttribute(new Uint32Array(indices), 1));
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: theme.terrain,
+    roughness: 0.9,
+    metalness: 0.0,
+    flatShading: false,
+  });
+  // DoubleSide + BackSide-shadow matches the bbox-rect path (ADR-024).
+  mat.side = THREE.DoubleSide;
+  mat.shadowSide = THREE.BackSide;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
 export function buildTerrainMesh(): THREE.Mesh {
   // Closed solid (heightmap top + 4 vertical walls + flat base), so the
   // terrain reads as a 3D massing model rather than a paper-thin sheet.
@@ -197,8 +575,16 @@ export function buildTerrainMesh(): THREE.Mesh {
   const H = activeTerrainH;
   const longest = Math.max(W, H);
   const segs = Math.min(TERRAIN_RES * 2, Math.max(TERRAIN_RES, Math.round(longest * 2)));
-  const N = segs + 1;
 
+  // Polygon-import spike: when a clip polygon is active, build a separate
+  // closed mesh whose top conforms to the polygon (Sutherland–Hodgman per
+  // triangle), with walls dropped from each polygon-edge boundary segment
+  // to the bottom plinth and the bottom triangulated to close the solid.
+  if (activeClipPolygon && activeClipPolygon.length >= 3) {
+    return buildPolygonClippedTerrainMesh(W, H, segs, longest, activeClipPolygon);
+  }
+
+  const N = segs + 1;
   const vertCount = N * N + 8 * N + 4;
   const triCount = 2 * segs * segs + 8 * segs + 2;
   const positions = new Float32Array(vertCount * 3);
@@ -344,6 +730,82 @@ export function buildTerrainMesh(): THREE.Mesh {
   return mesh;
 }
 
+function segmentSegmentIntersectXZ(
+  ax: number, az: number,
+  bx: number, bz: number,
+  cx: number, cz: number,
+  dx: number, dz: number,
+): { t: number } | null {
+  const rx = bx - ax;
+  const rz = bz - az;
+  const sx = dx - cx;
+  const sz = dz - cz;
+  const denom = rx * sz - rz * sx;
+  if (Math.abs(denom) < 1e-10) return null;
+  const t = ((cx - ax) * sz - (cz - az) * sx) / denom;
+  const u = ((cx - ax) * rz - (cz - az) * rx) / denom;
+  if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+  return { t };
+}
+
+/**
+ * Emit a contour segment, clipped against `activeClipPolygon` if set.
+ * Each input is [x, y, z]. Y is preserved by linear interpolation along
+ * the segment at every polygon-edge crossing. Spans whose midpoint sits
+ * inside the polygon are emitted as new segment pairs into `out`. When
+ * the clip polygon is null, the original segment is emitted unchanged.
+ *
+ * Concave-safe (no convex-clipper assumption); midpoint sampling per
+ * span instead of toggle tracking, so vertex-graze parity is robust.
+ * Mirrors clipPolylineToPolygon in geo/osmImport.ts.
+ */
+function pushClippedContourSegment(
+  p0: [number, number, number],
+  p1: [number, number, number],
+  out: number[][],
+): void {
+  if (!activeClipPolygon || activeClipPolygon.length < 3) {
+    out.push(p0, p1);
+    return;
+  }
+  const polygon = activeClipPolygon;
+
+  const ts: number[] = [];
+  for (let j = 0; j < polygon.length; j++) {
+    const c = polygon[j];
+    const d = polygon[(j + 1) % polygon.length];
+    const hit = segmentSegmentIntersectXZ(
+      p0[0], p0[2], p1[0], p1[2],
+      c[0], c[1], d[0], d[1],
+    );
+    if (hit) ts.push(hit.t);
+  }
+  ts.sort((a, b) => a - b);
+  ts.unshift(0);
+  ts.push(1);
+
+  for (let s = 0; s < ts.length - 1; s++) {
+    const t0 = ts[s];
+    const t1 = ts[s + 1];
+    const tMid = (t0 + t1) / 2;
+    const xMid = p0[0] + tMid * (p1[0] - p0[0]);
+    const zMid = p0[2] + tMid * (p1[2] - p0[2]);
+    if (!pointInRingXZ(xMid, zMid, polygon)) continue;
+    out.push(
+      [
+        p0[0] + t0 * (p1[0] - p0[0]),
+        p0[1] + t0 * (p1[1] - p0[1]),
+        p0[2] + t0 * (p1[2] - p0[2]),
+      ],
+      [
+        p0[0] + t1 * (p1[0] - p0[0]),
+        p0[1] + t1 * (p1[1] - p0[1]),
+        p0[2] + t1 * (p1[2] - p0[2]),
+      ],
+    );
+  }
+}
+
 function generateContourSegmentsRect(
   res: number,
   width: number,
@@ -380,7 +842,7 @@ function generateContourSegmentsRect(
           }
         }
         if (pts.length >= 2) {
-          lines.push(pts[0], pts[1]);
+          pushClippedContourSegment(pts[0], pts[1], lines);
         }
       }
     }

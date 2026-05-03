@@ -8,6 +8,12 @@ export type BBox = {
 };
 
 /**
+ * Open polygon ring of [lon, lat] OR [worldX, worldZ] coordinate pairs
+ * (last vertex != first). Callers close where the algorithm requires.
+ */
+export type Polygon = Array<[number, number]>;
+
+/**
  * Pre-computed linear projection from WGS84 bbox → world XZ in metres,
  * with the origin at the bbox SW corner. World units == metres.
  *
@@ -80,6 +86,12 @@ export type ImportedScene = {
   trees?: TreePoint[];
   /** Source WGS84 bbox the scene was imported from. */
   bbox: BBox;
+  /**
+   * Optional clip polygon, world XZ (metres), origin SW. When set, terrain
+   * mesh trims top-grid triangles whose centroid falls outside this ring.
+   * Spike (polygon-import) — see `setTerrainClipPolygon` in `scene/terrain.ts`.
+   */
+  polygon?: Polygon;
 };
 
 export class ImportError extends Error {

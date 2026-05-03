@@ -298,6 +298,31 @@ Spec: `engineering/docs/PHASE_5/SPEC.md`. ADR-025 in `engineering/DECISIONS.md`.
 
 ---
 
+## Phase 5.1 — Polygon site import (spike, 2026-05-03)
+
+Let the user constrain a real-world site import to an arbitrary polygon instead of the rectangle bbox. All imported and generated layers (terrain, buildings, trees, roads, landscape, contour lines) respect the polygon. Spike on `spike/polygon-import` (PR [#121](https://github.com/USerdarER/maquett/pull/121)) — end-to-end working; promotion is gated on the terrain concave-polygon fix and added test coverage. ADR-027.
+
+- [x] **MapPicker polygon mode.** `⬠` button toggles the new mode; click adds vertex (drag still rotates), Enter finishes, Esc cancels. Three new GeoJSON sources (committed polygon fill + outline, in-progress chain, dashed cursor preview) reuse the same warm-fill / dark-outline palette as the bbox rectangle.
+- [x] **Layered defense.** Server-side via Overpass `(poly:"…")` per-statement filter + client-side per-layer clip in `geo/importOrchestrator.ts`. The `(poly:…)` keyword is invalid as a global setting, so each statement carries its own suffix.
+- [x] **Terrain.** Sutherland–Hodgman per top-grid triangle, manual boundary extraction via signed directed-edge counting, walls dropped from each boundary edge to a polygon-interior plinth, fan-triangulated bottom. Convex-only — see follow-up #111.
+- [x] **Buildings + trees.** Drop-if-not-fully-inside (no clipping). Matches user's stated rule "no half-buildings"; trees keyed off trunk position.
+- [x] **Roads.** Custom midpoint-sampling segment clip in `osmImport.ts`. Splits each polyline at every polygon-edge crossing into per-inside-span sub-paths. Concave-safe and parity-immune at vertex grazes.
+- [x] **Landscape.** Martinez–Rueda boolean intersection via the new `polygon-clipping` dep (~30 KB gz, MIT, 0 deps). Imported eagerly inside the dynamically-imported orchestrator so cold-bundle is unaffected.
+- [x] **Contour lines.** Same midpoint-sampling pattern as roads, plus linear-interp Y preservation along each marching-squares segment (exact since each segment is iso-elevation).
+
+### Tracking and follow-ups
+
+Tracking issue: [#110](https://github.com/USerdarER/maquett/issues/110). Sub-issues in build-priority order: #111 (terrain concave fix), #112 (clipper consolidation), #113 (tests), #114 (DRY pointInRing/segmentSegmentIntersect), #115 (building predicate concave-edge gap), #116 (landscape holes), #117 (`ImportedScene.polygon` abstraction), #118 (bbox cap UI message), #119 (Overpass QL injection comment), #120 (terrain dual grid passes).
+
+### Out of scope (deferred)
+
+- Polygon constraints in edit mode — drawing/moving buildings post-import currently ignores the polygon. Phase 4+.
+- Import-time polygon persistence — refresh returns to landing per ADR-025.
+- Hole support in landscape clipping (water-with-island case) — schema extension required, see #116.
+- GeoJSON drag-drop / URL-param polygon hydration — needs the QL injection guard at #119.
+
+---
+
 ## Phase 4+ candidates (not scheduled)
 
 Picks once the section tool ships. Most are unblocked by the new shell. Ranked by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md` §8.

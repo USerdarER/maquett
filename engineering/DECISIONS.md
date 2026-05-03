@@ -532,3 +532,46 @@ The earlier iteration toggled `.side` at runtime when the user flipped "Show cut
 **Note on `0.20 m` choice:** `0.20 m > RAISE (0.15 m)` with a `0.05 m` buffer. Park vertices lie on an 8 m lattice while road vertices are at arbitrary OSM coords; between vertices both surfaces interpolate linearly over potentially curved terrain, so a buffer above `RAISE` by at least the expected bilinear discrepancy is prudent. At `PARK_GRID_M = 8 m` and terrain relief of ~12 m over a 100 m site, worst-case mid-cell bilinear error is ~0.05 m — the buffer matches.
 
 **Status:** Accepted. 2026-05-03. Branch `fix/pr99-followup`. Closes review comment on PR #99.
+
+---
+
+## ADR-027 — Polygon site import (layered clipping across terrain, buildings, roads, landscape, contours)
+
+**Decision:** Let the user constrain a real-world map import to an arbitrary polygon (not just a rectangle). The polygon is drawn in `MapPicker` (click-vertex / Enter-finish / Esc-cancel) and applied as a **layered defense** during scene assembly: server-side via Overpass `(poly:"…")` per-statement filter, then client-side via per-layer clip in `geo/importOrchestrator.ts`. Algorithm choice is per-layer rather than uniform — different layers have different geometric properties (heightfield, point, polyline, polygon) and different correctness costs.
+
+**Why:** Bbox-only sites force the user to accept rectangular cuts of irregular real-world parcels — the imported scene includes neighbouring buildings, roads, and parks that the architect has no intent to model. Site polygons match how surveys are actually drawn (planning-application boundary plans, parcel deeds, OS MasterMap polygons). The polygon spike was prompted by a real user need: a hillside parcel where the bbox cut introduced unwanted neighbouring volumes that had to be manually deleted from every import.
+
+**Per-layer algorithm choice:**
+
+| Layer | Algorithm | Why this choice |
+|---|---|---|
+| Terrain (top mesh + walls + plinth) | Sutherland–Hodgman per top-grid triangle, manual boundary extraction, fan-triangulated bottom | Existing Phase-2 work used SH for park draping (ADR-020) — familiar; works for typical convex site polygons. **Convex-only — see #111 for follow-up.** |
+| Buildings | Drop-if-not-fully-inside (no clipping) | Matches user's stated rule: "no half-buildings". Avoids multi-polygon-split-into-multiple-buildings logic and surface re-extrusion. |
+| Trees | Drop-if-trunk-outside | Trunk is the canonical reference point; falling-tree-half ambiguity doesn't exist. |
+| Roads | Midpoint-sampling segment-by-segment clip | Concave-safe (other algorithms have parity bugs at vertex grazes). Y is preserved by linear interp along each segment. |
+| Landscape (parks / water) | Martinez–Rueda boolean intersection via `polygon-clipping` | The only layer requiring full polygon ops (concave + holes); hand-rolling is fragile. |
+| Contour lines | Midpoint-sampling per segment with linear-interp Y preservation | Each marching-squares segment lies on a single iso-elevation level by construction, so linear interp is *exact*. |
+
+**Layered defense** — the Overpass `(poly:"…")` per-statement filter saves bandwidth before client clip runs. Note: `poly:` is **not** a valid Overpass *global* setting (returns 400 Bad Request), so we wrap each statement individually. The client-side clip is still required because mirror endpoints differ in how strictly they apply the filter.
+
+**Dependency added:** `polygon-clipping` ^0.15.7 — ~30 KB gz, MIT, zero runtime deps. Imported eagerly **inside** `geo/importOrchestrator.ts`, which itself is dynamically imported from `App.tsx`. The ~30 KB lands only when the user actually triggers an import (chunk amortised against the maplibre-gl chunk that already gates first-import paint).
+
+**Alternatives considered:**
+
+- **turf.js for everything** — 100 KB+ for a use case that polygon-clipping handles in 30 KB. Rejected on bundle size.
+- **Hand-rolled boolean ops everywhere** — fragile under degenerate input; landscape needs full polygon ops (concave + holes), and we'd be reinventing Martinez–Rueda. Rejected.
+- **Server-side polygon filter alone (no client clip)** — Overpass mirror endpoints differ in `(poly:…)` behaviour, and elevation data is bbox-only. Rejected; we need the client clip as the source of truth.
+- **One uniform algorithm across all layers** — Sutherland–Hodgman doesn't extend to concave clippers; midpoint-sampling doesn't extend to polygon-vs-polygon ops; Martinez handles all cases but is overkill for line clipping. Per-layer choice is honest about the geometric mismatch.
+
+**Consequences:**
+
+- New module-scope state in `scene/terrain.ts`: `activeClipPolygon`, set/reset via `setTerrainClipPolygon` / `resetTerrainClipPolygon` from `TopoModel`. Mirrors the existing `activeGetHeight` / `activeWaterCarvings` pattern.
+- New optional field on `ImportedScene.polygon` (world XZ). One downstream consumer today (terrain). See #117 for abstraction-leak follow-up.
+- New OSM query branch: `buildOverpassQuery` switches between global `[bbox:…]` (rectangle mode) and per-statement `(poly:"…")` suffix (polygon mode).
+- New utility export: `pointInRing` is now `export`ed from `osmImport.ts` for orchestrator-side reuse. ADR-026's helper-dedup work moved `pointInRingXZ` into `scene/geometry.ts`, so this branch consumes it from there in `terrain.ts`; full DRY consolidation across `geo/` and `scene/` is tracked in #114.
+- Cold landing bundle: unchanged. The `polygon-clipping` chunk + the new `MapPicker` polygon mode code lands in the import-time chunk only.
+- Test coverage of new code paths: 0%. See #113 for unit-test backfill before promotion.
+
+**Known limitations (sub-issues):** #111 (terrain convex-only), #112 (clipper consolidation), #113 (test coverage), #114 (DRY pointInRing/segmentSegmentIntersect), #115 (building predicate concave-edge gap), #116 (landscape holes dropped), #117 (`ImportedScene.polygon` abstraction), #118 (bbox cap UI message), #119 (Overpass QL injection comment), #120 (terrain dual grid passes).
+
+**Status:** Spike — branch `spike/polygon-import`. Tracking issue [#110](https://github.com/USerdarER/maquett/issues/110). PR [#121](https://github.com/USerdarER/maquett/pull/121). Promotion to a merged feature gated on #111 and #113 at minimum.
