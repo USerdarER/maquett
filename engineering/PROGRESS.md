@@ -10,7 +10,7 @@ Living tracker. Update weekly.
 
 **Framing:** The tool is treated as a **developer aid** — it exists so anyone touching the import / lighting / material code can drag through the model to verify what's actually inside (solid terrain block, building extrusion depth, water carving, parks). The end-user / student presentation use case is a secondary benefit. Current behaviour is **accepted as final** — the v2 polish items (stencil-cap hatch, bbox-scaled slider range, hotkey, multi-plane) stay deferred indefinitely until a concrete user need re-prioritises them.
 
-**Status:** Section cut tool shipped to `main`. **In flight: Phase 5.1 polygon-import spike** on `spike/polygon-import` — end-to-end working but uncommitted; tracking issue [#110](https://github.com/USerdarER/maquett/issues/110). Promotion to feature gated on the terrain concave-polygon fix ([#111](https://github.com/USerdarER/maquett/issues/111)) and added test coverage ([#113](https://github.com/USerdarER/maquett/issues/113)). After polygon import lands, next stub-replacement is the Export workspace (see "Notes for next phase").
+**Status:** Section cut tool shipped to `main`. **In flight: Phase 5.1 polygon-import spike** on `spike/polygon-import` — end-to-end working; tracking issue [#110](https://github.com/USerdarER/maquett/issues/110). Promotion to feature gated on the terrain concave-polygon fix ([#111](https://github.com/USerdarER/maquett/issues/111)); clip-helper tests ([#113](https://github.com/USerdarER/maquett/issues/113)) shipped in PR [#122](https://github.com/USerdarER/maquett/pull/122). After polygon import lands, next stub-replacement is the Export workspace (see "Notes for next phase").
 
 ---
 
@@ -245,7 +245,7 @@ All 42 Vitest tests pass; `type-check` and `lint` clean.
 
 - 1080 lines diff across 10 files; +1 dep (`polygon-clipping` ^0.15.7, ~30 KB gz, MIT, 0 deps).
 - `polygon-clipping` imported eagerly **inside** the dynamically-imported `geo/importOrchestrator.ts` so cold-bundle is unaffected.
-- Branch shipped as a spike PR — promotion to a real feature is gated on the terrain concave fix and unit tests for the clip helpers.
+- Branch shipped as a spike PR — promotion to a real feature is gated on the terrain concave fix. Unit tests for the clip helpers shipped same week in PR [#122](https://github.com/USerdarER/maquett/pull/122) (24 cases across `clipPolylineToPolygon`, `polyFilterArg`, `buildOverpassQuery`, `buildingFullyInsidePolygon`, `pointInRingXZ`).
 - Tracking issue [#110](https://github.com/USerdarER/maquett/issues/110) lists the work; sub-issues [#111](https://github.com/USerdarER/maquett/issues/111)–[#120](https://github.com/USerdarER/maquett/issues/120) split the known limitations into discrete tickets in build-priority order.
 - ADR-027 in `engineering/DECISIONS.md` captures the per-layer algorithm choice and why three different clippers ended up coexisting. (ADR-026 was claimed first by the PR #99 follow-up cleanup that landed earlier the same day.)
 
@@ -257,7 +257,7 @@ All 42 Vitest tests pass; `type-check` and `lint` clean.
 - The branch grew past spike-shape (1080 lines, 10 files, dep, server-side query format change). The right move at that point isn't to keep iterating loosely — it's to triage into discrete issues so the work can be promoted phase-by-phase. That's what this update does.
 - **ADR-number race.** The polygon work was initially documented as ADR-026, but the PR #99 follow-up cleanup landed the same day and claimed ADR-026 first. Renumbered to ADR-027 during merge resolution. Lesson: when multiple branches are in flight at once, the next ADR number is contested — pick a higher number defensively or wait for `main` before claiming one.
 
-**Next:** Address [#111](https://github.com/USerdarER/maquett/issues/111) (terrain concave fix) and [#113](https://github.com/USerdarER/maquett/issues/113) (clip-helper tests) at minimum to unblock promotion. Then decide on consolidation ([#112](https://github.com/USerdarER/maquett/issues/112)) and DRY pass ([#114](https://github.com/USerdarER/maquett/issues/114)) before reopening Phase 4 stub-replacements.
+**Next:** Address [#111](https://github.com/USerdarER/maquett/issues/111) (terrain concave fix) to unblock promotion — [#113](https://github.com/USerdarER/maquett/issues/113) (clip-helper tests) shipped in PR [#122](https://github.com/USerdarER/maquett/pull/122). Then decide on consolidation ([#112](https://github.com/USerdarER/maquett/issues/112)) and DRY pass ([#114](https://github.com/USerdarER/maquett/issues/114)) before reopening Phase 4 stub-replacements.
 
 ---
 

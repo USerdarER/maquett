@@ -300,7 +300,7 @@ Spec: `engineering/docs/PHASE_5/SPEC.md`. ADR-025 in `engineering/DECISIONS.md`.
 
 ## Phase 5.1 — Polygon site import (spike, 2026-05-03)
 
-Let the user constrain a real-world site import to an arbitrary polygon instead of the rectangle bbox. All imported and generated layers (terrain, buildings, trees, roads, landscape, contour lines) respect the polygon. Spike on `spike/polygon-import` (PR [#121](https://github.com/USerdarER/maquett/pull/121)) — end-to-end working; promotion is gated on the terrain concave-polygon fix and added test coverage. ADR-027.
+Let the user constrain a real-world site import to an arbitrary polygon instead of the rectangle bbox. All imported and generated layers (terrain, buildings, trees, roads, landscape, contour lines) respect the polygon. Spike on `spike/polygon-import` (PR [#121](https://github.com/USerdarER/maquett/pull/121)) — end-to-end working; promotion is gated on the terrain concave-polygon fix (#111). Clip-helper test coverage shipped in PR [#122](https://github.com/USerdarER/maquett/pull/122) (closes #113). ADR-027.
 
 - [x] **MapPicker polygon mode.** `⬠` button toggles the new mode; click adds vertex (drag still rotates), Enter finishes, Esc cancels. Three new GeoJSON sources (committed polygon fill + outline, in-progress chain, dashed cursor preview) reuse the same warm-fill / dark-outline palette as the bbox rectangle.
 - [x] **Layered defense.** Server-side via Overpass `(poly:"…")` per-statement filter + client-side per-layer clip in `geo/importOrchestrator.ts`. The `(poly:…)` keyword is invalid as a global setting, so each statement carries its own suffix.

@@ -570,8 +570,8 @@ The earlier iteration toggled `.side` at runtime when the user flipped "Show cut
 - New OSM query branch: `buildOverpassQuery` switches between global `[bbox:…]` (rectangle mode) and per-statement `(poly:"…")` suffix (polygon mode).
 - New utility export: `pointInRing` is now `export`ed from `osmImport.ts` for orchestrator-side reuse. ADR-026's helper-dedup work moved `pointInRingXZ` into `scene/geometry.ts`, so this branch consumes it from there in `terrain.ts`; full DRY consolidation across `geo/` and `scene/` is tracked in #114.
 - Cold landing bundle: unchanged. The `polygon-clipping` chunk + the new `MapPicker` polygon mode code lands in the import-time chunk only.
-- Test coverage of new code paths: 0%. See #113 for unit-test backfill before promotion.
+- Test coverage of new code paths: shipped in PR [#122](https://github.com/USerdarER/maquett/pull/122) (closes #113). 24 cases across `clipPolylineToPolygon`, `polyFilterArg`, `buildOverpassQuery`, `buildingFullyInsidePolygon`, `pointInRingXZ`.
 
 **Known limitations (sub-issues):** #111 (terrain convex-only), #112 (clipper consolidation), #113 (test coverage), #114 (DRY pointInRing/segmentSegmentIntersect), #115 (building predicate concave-edge gap), #116 (landscape holes dropped), #117 (`ImportedScene.polygon` abstraction), #118 (bbox cap UI message), #119 (Overpass QL injection comment), #120 (terrain dual grid passes).
 
-**Status:** Spike — branch `spike/polygon-import`. Tracking issue [#110](https://github.com/USerdarER/maquett/issues/110). PR [#121](https://github.com/USerdarER/maquett/pull/121). Promotion to a merged feature gated on #111 and #113 at minimum.
+**Status:** Spike — branch `spike/polygon-import`. Tracking issue [#110](https://github.com/USerdarER/maquett/issues/110). PR [#121](https://github.com/USerdarER/maquett/pull/121). Promotion to a merged feature gated on #111 (terrain concave); #113 (clip-helper tests) shipped in PR [#122](https://github.com/USerdarER/maquett/pull/122).
