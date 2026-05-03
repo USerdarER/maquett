@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { theme } from "../theme";
 import { getHeight } from "./terrain";
+import type { WaterCarvingInput } from "./terrain";
+import { pointInRingXZ } from "./geometry";
 import type { LandscapeArea, TreePoint } from "../geo/types";
 
 /**
@@ -38,16 +40,11 @@ import type { LandscapeArea, TreePoint } from "../geo/types";
  *
  * Plan: ~/.claude/plans/curently-greenery-seems-to-jazzy-shannon.md
  */
-export type WaterCarving = {
-  ring: Array<[number, number]>;
-  surfaceY: number;
-};
-
 export function buildLandscapeGroup(
   areas: LandscapeArea[],
   trees: TreePoint[],
   bounds?: { width: number; height: number },
-  carvings?: WaterCarving[],
+  carvings?: WaterCarvingInput[],
 ): THREE.Group {
   const group = new THREE.Group();
   group.userData.kind = "landscape";
@@ -72,14 +69,14 @@ export function buildLandscapeGroup(
 export function prepareWaterCarvings(
   areas: LandscapeArea[],
   bounds: { width: number; height: number },
-): WaterCarving[] {
+): WaterCarvingInput[] {
   const bboxClipper: Array<[number, number]> = [
     [0, 0],
     [bounds.width, 0],
     [bounds.width, bounds.height],
     [0, bounds.height],
   ];
-  const out: WaterCarving[] = [];
+  const out: WaterCarvingInput[] = [];
   for (const area of areas) {
     if (area.kind !== "water") continue;
     const ring = sutherlandHodgmanClip(area.ring, bboxClipper);
@@ -122,11 +119,11 @@ function computeWaterSurfaceY(ring: Array<[number, number]>): number {
   return minY;
 }
 
-// Tiny lift so the slab sits visually above terrain. With grid-aligned
-// vertices the slab no longer dips below terrain mid-edge, so we don't need a
-// big buffer; `polygonOffset` on parkMat absorbs depth-test ties at the cell
-// scale where the slab's triangulation can't match the terrain's exactly.
-const PARK_EPSILON = 0.05;
+// Lift park slabs above terrain AND above road ribbons (RAISE = 0.15 m in
+// roads.ts). Footways/paths/cycleways render as ribbons at getHeight + 0.15 m;
+// this value must exceed RAISE so park slabs cover foot-class ways that cross
+// parks (Central Park paths, Bois de Boulogne, Maçka Parkı, etc.). ADR-026.
+const PARK_EPSILON = 0.20;
 const WATER_EPSILON = 0.02;
 
 // Side length of the rasterization cell for park polygons. 8 m is fine
@@ -138,7 +135,7 @@ const PARK_GRID_M = 8;
 function buildAreaSlabs(
   areas: LandscapeArea[],
   bounds: { width: number; height: number } | undefined,
-  carvings: WaterCarving[],
+  carvings: WaterCarvingInput[],
 ): THREE.Group {
   const group = new THREE.Group();
   const parkMat = new THREE.MeshStandardMaterial({
@@ -311,13 +308,12 @@ function buildDrapedPolygon(
     vb: [number, number],
     vc: [number, number],
   ): void => {
-    // Drop a park triangle only when all three of its vertices land inside
-    // a water polygon. Boundary triangles (any vertex outside water) are
-    // kept so park covers the shoreline strip — water mesh ends at the
-    // exact OSM ring, but park triangles at the shore can extend a couple
-    // of metres past that ring; if we dropped them on a centroid test, the
-    // out-of-water half of those triangles would expose terrain as a
-    // sawtooth fringe between green and blue.
+    // All-three-vertices test (ADR-020): drop a park triangle only when
+    // every vertex is inside a water polygon. Boundary triangles (any
+    // vertex outside) are kept so park covers the shoreline strip. A
+    // centroid-in-water test would drop shore triangles whose centroid is
+    // inside water but whose outer corner is outside, leaving a sawtooth
+    // fringe of exposed terrain between the park green and the water blue.
     if (waterRings.length > 0) {
       for (const wRing of waterRings) {
         if (
@@ -382,29 +378,6 @@ function buildDrapedPolygon(
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return new THREE.Mesh(geo, mat);
-}
-
-/**
- * Standard ray-casting point-in-polygon test for an open ring of (x, z)
- * tuples. Closing edge implicit. Used to carve water-shaped holes out of the
- * park slab: triangles whose centroid lands inside any water ring are
- * dropped, so the underlying water mesh shows through.
- */
-function pointInRingXZ(
-  px: number,
-  pz: number,
-  ring: Array<[number, number]>,
-): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, zi] = ring[i];
-    const [xj, zj] = ring[j];
-    const intersects =
-      zi > pz !== zj > pz &&
-      px < ((xj - xi) * (pz - zi)) / (zj - zi || Number.EPSILON) + xi;
-    if (intersects) inside = !inside;
-  }
-  return inside;
 }
 
 /**
