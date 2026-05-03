@@ -11,8 +11,14 @@ import {
   pointInRing,
   clipPolylineToPolygon,
 } from "./osmImport";
+import { setPolygonClippingIntersection } from "../scene/terrainClip";
 import { ImportError } from "./types";
 import type { BBox, ImportedScene, Polygon } from "./types";
+
+// Wire polygon-clipping into the terrainClip helpers. This module is only
+// loaded when the user triggers an import (dynamic import per ADR-027), so
+// the eager scene/* tree never pulls polygon-clipping into the cold bundle.
+setPolygonClippingIntersection(polygonClipping.intersection);
 
 /**
  * Coarse progress phase reported back to the UI while an import is running.
