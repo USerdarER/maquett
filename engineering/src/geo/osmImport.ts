@@ -71,7 +71,7 @@ const OVERPASS_ENDPOINTS = [
  * Convert a [lon, lat] ring to the Overpass `poly:` filter argument
  * ("lat lon lat lon …"). The ring is auto-closed (last == first).
  */
-function polyFilterArg(ring: Polygon): string {
+export function polyFilterArg(ring: Polygon): string {
   if (ring.length === 0) return "";
   const first = ring[0];
   const last = ring[ring.length - 1];
@@ -102,7 +102,7 @@ const OSM_STATEMENTS = [
   'node["natural"="tree"]',
 ];
 
-function buildOverpassQuery(bbox: BBox, polygonLonLat?: Polygon): string {
+export function buildOverpassQuery(bbox: BBox, polygonLonLat?: Polygon): string {
   // Phase E adds landscape (parks/forests/grass), water bodies, and standalone
   // trees. Multipolygon support (issue #22): relations carry the geometry for
   // mosques, cathedrals, palaces, large parks etc. The trailing `>;` recurses
