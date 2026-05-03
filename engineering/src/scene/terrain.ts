@@ -1,6 +1,11 @@
 import * as THREE from "three";
 import { theme } from "../theme";
 import { pointInRingXZ } from "./geometry";
+import {
+  clipGridByPolygon,
+  clipCellByPolygon,
+  triangulateClippedPolygon,
+} from "./terrainClip";
 
 function makeNoise() {
   const perm = new Uint8Array(512);
@@ -172,13 +177,14 @@ export function resetWaterCarvings(): void {
 }
 
 // ---------------------------------------------------------------------------
-// Terrain clip polygon (polygon-import spike).
+// Terrain clip polygon (polygon-import).
 //
-// When set, `buildTerrainMesh` drops top-grid triangles whose centroid falls
-// outside the polygon and skips wall + bottom emission entirely (the trimmed
-// terrain renders as an open shell). Same single-instance caveat as
-// activeGetHeight / activeWaterCarvings applies. `pointInRingXZ` is imported
-// from `./geometry` (canonicalised in ADR-026's helper-dedup work).
+// When set, `buildTerrainMesh` builds a closed solid whose top, walls, and
+// bottom all conform to the polygon — top via per-cell intersection with
+// the grid, walls and bottom via global grid∩polygon boundary rings. Same
+// single-instance caveat as activeGetHeight / activeWaterCarvings applies.
+// `pointInRingXZ` is imported from `./geometry` (canonicalised in ADR-026's
+// helper-dedup work).
 // ---------------------------------------------------------------------------
 
 let activeClipPolygon: Array<[number, number]> | null = null;
@@ -207,98 +213,29 @@ function getCarvedHeight(x: number, z: number): number {
 }
 
 // ---------------------------------------------------------------------------
-// Polygon-clipped terrain mesh (polygon-import spike).
+// Polygon-clipped terrain mesh (polygon-import).
 //
-// Builds a closed solid whose top conforms to the user-drawn polygon. Each
-// top-grid triangle is clipped against the polygon (Sutherland–Hodgman), so
-// the boundary follows the polygon edge exactly instead of stair-stepping
-// along grid intersections. Walls are dropped from each boundary edge of the
-// top mesh down to the bottom plinth — they share the top-mesh boundary
-// vertices, so there are no seams between top and walls. The bottom is
-// triangulated from the same boundary loop via THREE.ShapeUtils, closing the
-// solid.
+// Builds a closed solid whose top, walls, and bottom all conform to the
+// user-drawn polygon — including concave shapes (L-shaped lots, U-shaped
+// campus boundaries). Three substitutions vs. the spike's Sutherland–Hodgman
+// approach:
 //
-// Limitation: SH-clip works correctly only for CONVEX clipper polygons. For
-// concave polygons, output may include artefacts on the concave portions.
-// Spike scope — promote with polygon-clipping/earcut when productionising.
+//   1. Top mesh: per-cell intersection with `polygon-clipping` (concave-safe).
+//      Cells fully inside emit two grid triangles, same as the bbox-rect
+//      path (preserves grid resolution); straddle cells go through the
+//      library and are earcut.
+//
+//   2. Walls + bottom rings: a single global `polygon-clipping.intersection`
+//      of the grid rect ∩ polygon yields clean boundary rings (outer + any
+//      holes). No fragile directed-edge boundary extraction step.
+//
+//   3. Bottom face: Earcut (handles concave + holes natively, replacing
+//      fan triangulation that broke on concave loops).
+//
+// `polygon-clipping` is wired into `terrainClip` via dependency injection
+// from `geo/importOrchestrator.ts`, so terrain.ts can call these helpers
+// synchronously without pulling the library into the eager bundle (ADR-027).
 // ---------------------------------------------------------------------------
-
-/** Signed area of an XZ ring; positive = CCW when viewed from +Y looking down. */
-function polygonSignedAreaXZ(ring: Array<[number, number]>): number {
-  let s = 0;
-  for (let i = 0; i < ring.length; i++) {
-    const [x0, z0] = ring[i];
-    const [x1, z1] = ring[(i + 1) % ring.length];
-    s += x0 * z1 - x1 * z0;
-  }
-  return s * 0.5;
-}
-
-/** True if `p` is on the left of (or on) the directed line from `a` to `b`. */
-function isOnLeftOrOn(
-  p: [number, number],
-  a: [number, number],
-  b: [number, number],
-): boolean {
-  return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) >= 0;
-}
-
-/**
- * Line-line intersection of subject (p1→p2) and clipper (p3→p4) in 2D.
- * Parameterises along the CLIPPER so the returned point lies exactly on the
- * clipper line (subject is only used to find the parameter). This matters
- * for SH-clip across many grid cells: when the same polygon edge crops
- * different grid edges, every resulting boundary vertex is colinear with
- * the polygon edge — no float-precision zig-zag along sloped walls.
- * Falls back to `p2` on parallel lines.
- */
-function intersectXZ(
-  p1: [number, number],
-  p2: [number, number],
-  p3: [number, number],
-  p4: [number, number],
-): [number, number] {
-  const x1 = p1[0], z1 = p1[1];
-  const x2 = p2[0], z2 = p2[1];
-  const x3 = p3[0], z3 = p3[1];
-  const x4 = p4[0], z4 = p4[1];
-  const denom = (x1 - x2) * (z3 - z4) - (z1 - z2) * (x3 - x4);
-  if (Math.abs(denom) < 1e-12) return p2;
-  const u = ((x1 - x3) * (z1 - z2) - (z1 - z3) * (x1 - x2)) / denom;
-  return [x3 + u * (x4 - x3), z3 + u * (z4 - z3)];
-}
-
-/**
- * Sutherland–Hodgman: clip CCW triangle `tri` against CCW convex clipper
- * `polygon`. Returns the clipped polygon (3..N vertices) or empty if fully
- * outside. Clipper assumed convex; concave clippers produce incorrect output.
- */
-function clipTriangleByPolygon(
-  tri: Array<[number, number]>,
-  polygon: Array<[number, number]>,
-): Array<[number, number]> {
-  let output: Array<[number, number]> = [...tri];
-  for (let pi = 0; pi < polygon.length; pi++) {
-    if (output.length === 0) break;
-    const a = polygon[pi];
-    const b = polygon[(pi + 1) % polygon.length];
-    const input = output;
-    output = [];
-    let s = input[input.length - 1];
-    for (const e of input) {
-      const sIn = isOnLeftOrOn(s, a, b);
-      const eIn = isOnLeftOrOn(e, a, b);
-      if (eIn) {
-        if (!sIn) output.push(intersectXZ(s, e, a, b));
-        output.push(e);
-      } else if (sIn) {
-        output.push(intersectXZ(s, e, a, b));
-      }
-      s = e;
-    }
-  }
-  return output;
-}
 
 function buildPolygonClippedTerrainMesh(
   W: number,
@@ -307,50 +244,34 @@ function buildPolygonClippedTerrainMesh(
   longest: number,
   rawPolygon: Array<[number, number]>,
 ): THREE.Mesh {
-  const N = segs + 1;
-  // Normalise to CCW so isOnLeftOrOn() treats the interior as the kept side.
-  const polygon: Array<[number, number]> =
-    polygonSignedAreaXZ(rawPolygon) < 0 ? [...rawPolygon].reverse() : rawPolygon;
+  const polygon = rawPolygon;
 
-  const positions: number[] = [];
-  const indices: number[] = [];
+  // Phase 1: global boundary rings (outer + any holes). Used by walls and
+  // bottom face — no extraction step needed.
+  const gridRect: Array<[number, number]> = [
+    [0, 0],
+    [W, 0],
+    [W, H],
+    [0, H],
+  ];
+  const clippedPolygons = clipGridByPolygon(gridRect, polygon);
 
-  // Cache grid-vertex emit so adjacent triangles share indices.
-  const gridIdxCache = new Map<number, number>();
-  const getOrAddGridVert = (i: number, j: number): number => {
-    const key = j * N + i;
-    const cached = gridIdxCache.get(key);
-    if (cached !== undefined) return cached;
-    const x = (i / segs) * W;
-    const z = (j / segs) * H;
-    const y = getCarvedHeight(x, z);
-    const idx = positions.length / 3;
-    positions.push(x, y, z);
-    gridIdxCache.set(key, idx);
-    return idx;
-  };
+  // Polygon AABB for cell-loop quick-reject (skip cells with no possible
+  // overlap before paying the polygon-clipping call).
+  let polyMinX = Infinity;
+  let polyMaxX = -Infinity;
+  let polyMinZ = Infinity;
+  let polyMaxZ = -Infinity;
+  for (const [x, z] of polygon) {
+    if (x < polyMinX) polyMinX = x;
+    if (x > polyMaxX) polyMaxX = x;
+    if (z < polyMinZ) polyMinZ = z;
+    if (z > polyMaxZ) polyMaxZ = z;
+  }
 
-  // Edge-intersection vertices are computed independently per cell, so two
-  // adjacent cells generate the SAME XZ crossing twice with different
-  // indices. That breaks boundary extraction (directed-edge counts never
-  // cancel) and spawns spurious wall segments along every grid line the
-  // polygon crosses. Quantise to 0.1 mm and cache by XZ so adjacent cells
-  // reuse the same vertex.
-  const edgeVertCache = new Map<string, number>();
-  const addEdgeVert = (x: number, z: number): number => {
-    const key = `${Math.round(x * 10000)},${Math.round(z * 10000)}`;
-    const cached = edgeVertCache.get(key);
-    if (cached !== undefined) return cached;
-    const y = getCarvedHeight(x, z);
-    const idx = positions.length / 3;
-    positions.push(x, y, z);
-    edgeVertCache.set(key, idx);
-    return idx;
-  };
-
-  // Sample minH/maxH over the polygon interior + polygon vertices for the
-  // plinth depth. Without this, bottomY would derive from the full grid and
-  // could sit far below the imported terrain.
+  // Plinth depth from sampled relief — same heuristic as the bbox-rect path
+  // (~half the visible relief, capped to 5% of the bbox so dramatic DEMs
+  // don't produce a base taller than the site is wide).
   let minH = Infinity;
   let maxH = -Infinity;
   for (let j = 0; j <= segs; j++) {
@@ -375,8 +296,24 @@ function buildPolygonClippedTerrainMesh(
   const baseDepth = Math.max(2, Math.min((maxH - minH) * 0.5, longest * 0.05));
   const bottomY = minH - baseDepth;
 
-  // ----- TOP: per-cell triangle clip against the polygon -----
-  const eps = 1e-3;
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  // Phase 2: top mesh (per-cell hybrid). 0.1 mm-quantised vertex cache shared
+  // across all cells dedupes both grid corners and polygon-edge crossings,
+  // so adjacent straddle cells share their intersection vertices.
+  const topVertCache = new Map<string, number>();
+  const addTopVert = (x: number, z: number): number => {
+    const key = `${Math.round(x * 10000)},${Math.round(z * 10000)}`;
+    const cached = topVertCache.get(key);
+    if (cached !== undefined) return cached;
+    const y = getCarvedHeight(x, z);
+    const idx = positions.length / 3;
+    positions.push(x, y, z);
+    topVertCache.set(key, idx);
+    return idx;
+  };
+
   for (let j = 0; j < segs; j++) {
     for (let i = 0; i < segs; i++) {
       const x0 = (i / segs) * W;
@@ -384,161 +321,92 @@ function buildPolygonClippedTerrainMesh(
       const z0 = (j / segs) * H;
       const z1 = ((j + 1) / segs) * H;
 
-      // Same effective triangulation as bbox-rect path (each quad splits
-      // along the SW→NE diagonal). Both triangles wound CCW around +Y.
-      const cells: Array<{
-        pts: Array<[number, number]>;
-        gridIJ: Array<[number, number]>;
-      }> = [
-        {
-          pts: [
-            [x0, z0],
-            [x0, z1],
-            [x1, z0],
-          ],
-          gridIJ: [
-            [i, j],
-            [i, j + 1],
-            [i + 1, j],
-          ],
-        },
-        {
-          pts: [
-            [x1, z0],
-            [x0, z1],
-            [x1, z1],
-          ],
-          gridIJ: [
-            [i + 1, j],
-            [i, j + 1],
-            [i + 1, j + 1],
-          ],
-        },
+      // AABB quick-reject — skip cells that cannot overlap the polygon at all
+      // before paying for a polygon-clipping call.
+      if (x1 < polyMinX || x0 > polyMaxX || z1 < polyMinZ || z0 > polyMaxZ) {
+        continue;
+      }
+
+      const c00Inside = pointInRingXZ(x0, z0, polygon);
+      const c10Inside = pointInRingXZ(x1, z0, polygon);
+      const c11Inside = pointInRingXZ(x1, z1, polygon);
+      const c01Inside = pointInRingXZ(x0, z1, polygon);
+
+      if (c00Inside && c10Inside && c11Inside && c01Inside) {
+        // Fast path: cell fully inside polygon — emit two grid triangles
+        // along the SW→NE diagonal, CCW from +Y. Same as the bbox-rect path.
+        const a = addTopVert(x0, z0);
+        const b = addTopVert(x1, z0);
+        const c = addTopVert(x0, z1);
+        const d = addTopVert(x1, z1);
+        indices.push(a, c, b);
+        indices.push(b, c, d);
+        continue;
+      }
+
+      // Straddle (or fully-outside-but-bbox-overlapping): clip and earcut.
+      // polygon-clipping returns empty for cells with no actual overlap, so
+      // sub-grid polygon fragments inside an "all corners outside" cell are
+      // also handled correctly here.
+      const cellCorners: Array<[number, number]> = [
+        [x0, z0],
+        [x1, z0],
+        [x1, z1],
+        [x0, z1],
       ];
-
-      for (const cell of cells) {
-        const inside = cell.pts.map((p) => pointInRingXZ(p[0], p[1], polygon));
-        if (inside.every((b) => b)) {
-          const a = getOrAddGridVert(cell.gridIJ[0][0], cell.gridIJ[0][1]);
-          const b = getOrAddGridVert(cell.gridIJ[1][0], cell.gridIJ[1][1]);
-          const c = getOrAddGridVert(cell.gridIJ[2][0], cell.gridIJ[2][1]);
-          indices.push(a, b, c);
-          continue;
+      const pieces = clipCellByPolygon(cellCorners, polygon);
+      for (const piece of pieces) {
+        if (piece.length < 3) continue;
+        const { coords, indices: triIdx } = triangulateClippedPolygon(piece, []);
+        const localToGlobal: number[] = [];
+        for (let k = 0; k < coords.length; k += 2) {
+          localToGlobal.push(addTopVert(coords[k], coords[k + 1]));
         }
-        if (inside.every((b) => !b)) {
-          // All three triangle vertices outside polygon. The polygon could
-          // still pass entirely through the triangle, but for sub-grid-scale
-          // polygon fragments this is an edge case we accept losing.
-          continue;
-        }
-        const clipped = clipTriangleByPolygon(cell.pts, polygon);
-        if (clipped.length < 3) continue;
-        const vIdx: number[] = clipped.map(([x, z]) => {
-          // Re-use the cell's grid vertex indices when SH-clip output
-          // coincides with a triangle corner (avoids duplicate verts that
-          // would split the boundary loop later).
-          for (let k = 0; k < 3; k++) {
-            if (
-              Math.abs(cell.pts[k][0] - x) < eps &&
-              Math.abs(cell.pts[k][1] - z) < eps
-            ) {
-              return getOrAddGridVert(cell.gridIJ[k][0], cell.gridIJ[k][1]);
-            }
-          }
-          return addEdgeVert(x, z);
-        });
-        // Fan-triangulate (clipped polygon stays convex relative to triangle).
-        for (let k = 1; k < vIdx.length - 1; k++) {
-          indices.push(vIdx[0], vIdx[k], vIdx[k + 1]);
+        for (const li of triIdx) {
+          indices.push(localToGlobal[li]);
         }
       }
     }
   }
 
-  // ----- Boundary extraction from top mesh -----
-  // Each interior edge appears twice with opposite winding (cancels); each
-  // boundary edge appears once. We track signed counts per ordered edge so
-  // we recover the boundary winding (interior-on-left for CCW polygon).
-  const directedCount = new Map<string, number>();
-  const directedKeyBoth = (a: number, b: number): { key: string; sign: number } => {
-    if (a < b) return { key: `${a},${b}`, sign: 1 };
-    return { key: `${b},${a}`, sign: -1 };
-  };
-  const triCount = indices.length / 3;
-  for (let t = 0; t < triCount; t++) {
-    const a = indices[t * 3];
-    const b = indices[t * 3 + 1];
-    const c = indices[t * 3 + 2];
-    for (const [u, v] of [
-      [a, b],
-      [b, c],
-      [c, a],
-    ] as Array<[number, number]>) {
-      const { key, sign } = directedKeyBoth(u, v);
-      directedCount.set(key, (directedCount.get(key) ?? 0) + sign);
-    }
-  }
-  // Boundary edges with proper winding (next-vertex-after-current along loop).
-  const nextOnBoundary = new Map<number, number>();
-  for (const [key, count] of directedCount.entries()) {
-    if (count === 0) continue; // interior
-    const [aStr, bStr] = key.split(",");
-    const a = parseInt(aStr, 10);
-    const b = parseInt(bStr, 10);
-    if (count > 0) nextOnBoundary.set(a, b);
-    else nextOnBoundary.set(b, a);
-  }
-
-  // ----- WALLS: each boundary edge becomes a flat quad with its OWN 4 verts -----
-  // Vertex duplication is intentional: the bbox-rect path does the same so
-  // computeVertexNormals produces sharp 90° edges instead of averaging top,
-  // wall, and adjacent-wall normals into a smeared surface (which is what
-  // caused the visible ribbing in the first attempt).
-  for (const [t0, t1] of nextOnBoundary.entries()) {
-    const o0 = t0 * 3;
-    const o1 = t1 * 3;
-    const wt0 = positions.length / 3;
-    positions.push(positions[o0], positions[o0 + 1], positions[o0 + 2]); // top0
-    positions.push(positions[o1], positions[o1 + 1], positions[o1 + 2]); // top1
-    positions.push(positions[o0], bottomY, positions[o0 + 2]);            // bot0
-    positions.push(positions[o1], bottomY, positions[o1 + 2]);            // bot1
-    const wt1 = wt0 + 1;
-    const wb0 = wt0 + 2;
-    const wb1 = wt0 + 3;
-    // Outward winding: for CCW polygon, interior is on the left of t0→t1, so
-    // outward is on the right. Y × (t1-t0) gives the outward normal.
-    indices.push(wt0, wt1, wb0);
-    indices.push(wt1, wb1, wb0);
-  }
-
-  // ----- BOTTOM: walk the boundary loop, fan-triangulate from vertex 0 -----
-  // Dedicated bottom vertices (not shared with walls) so the bottom face is
-  // flat-shaded -Y. Fan-triangulation matches SH-clip's convex-clipper
-  // assumption — concave polygons produce wrong triangles here too.
-  if (nextOnBoundary.size >= 3) {
-    const startTop = nextOnBoundary.keys().next().value as number;
-    const loopTop: number[] = [];
-    let cur = startTop;
-    for (let safety = 0; safety <= nextOnBoundary.size; safety++) {
-      loopTop.push(cur);
-      const next = nextOnBoundary.get(cur);
-      if (next === undefined) break;
-      if (next === startTop) break;
-      cur = next;
-    }
-    if (loopTop.length >= 3) {
-      const bottomBase = positions.length / 3;
-      for (const tIdx of loopTop) {
-        const o = tIdx * 3;
-        positions.push(positions[o], bottomY, positions[o + 2]);
-      }
-      // Loop is CCW (interior on left). For -Y normal flip winding: (0, k+1, k).
-      for (let k = 1; k < loopTop.length - 1; k++) {
-        indices.push(bottomBase, bottomBase + k + 1, bottomBase + k);
-      }
+  // Phase 3: walls. polygon-clipping returns outer rings CCW + holes CW; in
+  // both cases, walking the ring's natural direction puts terrain interior
+  // on the LEFT, so a single wall-quad winding produces outward-facing
+  // triangles for both. Vertex duplication (each edge gets fresh 4 verts)
+  // is intentional — without it, computeVertexNormals would smear top and
+  // wall normals into a single shaded surface (same convention as the
+  // bbox-rect path).
+  for (const cp of clippedPolygons) {
+    emitWallRing(positions, indices, cp.outer, bottomY);
+    for (const hole of cp.holes) {
+      emitWallRing(positions, indices, hole, bottomY);
     }
   }
 
+  // Phase 4: bottom face. Earcut handles concave + holes natively (replaces
+  // the spike's fan triangulation, which produced wrong triangles on
+  // concave loops).
+  for (const cp of clippedPolygons) {
+    const { coords, indices: triIdx } = triangulateClippedPolygon(
+      cp.outer,
+      cp.holes,
+    );
+    const baseIdx = positions.length / 3;
+    for (let k = 0; k < coords.length; k += 2) {
+      positions.push(coords[k], bottomY, coords[k + 1]);
+    }
+    // Bottom faces -Y. Earcut output is CCW from +Y; flip per-triangle
+    // winding so the face's normal points -Y.
+    for (let k = 0; k < triIdx.length; k += 3) {
+      indices.push(
+        baseIdx + triIdx[k],
+        baseIdx + triIdx[k + 2],
+        baseIdx + triIdx[k + 1],
+      );
+    }
+  }
+
+  // Phase 5: assemble.
   const geo = new THREE.BufferGeometry();
   geo.setAttribute(
     "position",
@@ -564,6 +432,30 @@ function buildPolygonClippedTerrainMesh(
   return mesh;
 }
 
+function emitWallRing(
+  positions: number[],
+  indices: number[],
+  ring: Array<[number, number]>,
+  bottomY: number,
+): void {
+  for (let i = 0; i < ring.length; i++) {
+    const [x0, z0] = ring[i];
+    const [x1, z1] = ring[(i + 1) % ring.length];
+    const yTop0 = getCarvedHeight(x0, z0);
+    const yTop1 = getCarvedHeight(x1, z1);
+    const wt0 = positions.length / 3;
+    positions.push(x0, yTop0, z0);
+    positions.push(x1, yTop1, z1);
+    positions.push(x0, bottomY, z0);
+    positions.push(x1, bottomY, z1);
+    const wt1 = wt0 + 1;
+    const wb0 = wt0 + 2;
+    const wb1 = wt0 + 3;
+    indices.push(wt0, wt1, wb0);
+    indices.push(wt1, wb1, wb0);
+  }
+}
+
 export function buildTerrainMesh(): THREE.Mesh {
   // Closed solid (heightmap top + 4 vertical walls + flat base), so the
   // terrain reads as a 3D massing model rather than a paper-thin sheet.
@@ -576,10 +468,10 @@ export function buildTerrainMesh(): THREE.Mesh {
   const longest = Math.max(W, H);
   const segs = Math.min(TERRAIN_RES * 2, Math.max(TERRAIN_RES, Math.round(longest * 2)));
 
-  // Polygon-import spike: when a clip polygon is active, build a separate
-  // closed mesh whose top conforms to the polygon (Sutherland–Hodgman per
-  // triangle), with walls dropped from each polygon-edge boundary segment
-  // to the bottom plinth and the bottom triangulated to close the solid.
+  // Polygon-import: when a clip polygon is active, build a separate closed
+  // mesh whose top, walls, and bottom all conform to the polygon (concave
+  // shapes supported via `polygon-clipping` + Earcut, see
+  // buildPolygonClippedTerrainMesh).
   if (activeClipPolygon && activeClipPolygon.length >= 3) {
     return buildPolygonClippedTerrainMesh(W, H, segs, longest, activeClipPolygon);
   }
