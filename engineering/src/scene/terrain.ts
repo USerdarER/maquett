@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { theme } from "../theme";
+import { pointInRingXZ } from "./geometry";
 
 function makeNoise() {
   const perm = new Uint8Array(512);
@@ -168,23 +169,6 @@ export function setWaterCarvings(carvings: WaterCarvingInput[]): void {
 
 export function resetWaterCarvings(): void {
   activeWaterCarvings = [];
-}
-
-function pointInRingXZ(
-  px: number,
-  pz: number,
-  ring: Array<[number, number]>,
-): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, zi] = ring[i];
-    const [xj, zj] = ring[j];
-    const intersects =
-      zi > pz !== zj > pz &&
-      px < ((xj - xi) * (pz - zi)) / (zj - zi || Number.EPSILON) + xi;
-    if (intersects) inside = !inside;
-  }
-  return inside;
 }
 
 /**
