@@ -2,6 +2,7 @@ import type { Building, RoofShape } from "../scene/buildings";
 import { polygonToBuilding, lonLatToWorld } from "./coordinateConvert";
 import { fetchWithTimeout, isTimeoutError, MAQUETT_USER_AGENT } from "./httpClient";
 import type { BBox, LandscapeArea, Polygon, Projection, RoadPath, TreePoint } from "./types";
+import { polygonAreaXZ } from "../scene/geometry";
 
 // ---------------------------------------------------------------------------
 // Typed Overpass response shapes
@@ -765,7 +766,7 @@ function pushLandscapeRing(
     if (first[0] === last[0] && first[1] === last[1]) ring.pop();
   }
   if (ring.length < 3) return;
-  if (polygonAreaSqM(ring) < MIN_LANDSCAPE_AREA) return;
+  if (polygonAreaXZ(ring) < MIN_LANDSCAPE_AREA) return;
   out.push({ kind, ring });
 }
 
@@ -1094,7 +1095,7 @@ function synthesiseSeaPolygons(
       const last = ring[ring.length - 1];
       if (first[0] === last[0] && first[1] === last[1]) ring.pop();
     }
-    if (ring.length >= 3 && polygonAreaSqM(ring) >= MIN_LANDSCAPE_AREA) {
+    if (ring.length >= 3 && polygonAreaXZ(ring) >= MIN_LANDSCAPE_AREA) {
       polygons.push({ kind: "water", ring });
     }
   }
@@ -1132,15 +1133,6 @@ export function osmFeaturesToTrees(
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function polygonAreaSqM(ring: Array<[number, number]>): number {
-  // Shoelace formula. World units are metres so result is m².
-  let a = 0;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    a += (ring[j][0] + ring[i][0]) * (ring[j][1] - ring[i][1]);
-  }
-  return Math.abs(a) / 2;
-}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
