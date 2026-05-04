@@ -26,6 +26,7 @@ import { useSceneInteraction, type SceneInteractionRefs } from "../editing/useSc
 import { tickFrameClock } from "./frameClock";
 import { buildSectionPlane, type SectionState } from "../ui/sectionState";
 import { exportSceneToObj } from "../export/exportObj";
+import { exportSceneToDae } from "../export/exportDae";
 import type { SceneExportHandle } from "../export/types";
 
 // ---------------------------------------------------------------------------
@@ -88,10 +89,11 @@ type Props = {
   /**
    * Called once when the scene's group refs are populated, and again with
    * `null` on unmount. Phase 4 — WorkspaceExport calls
-   * `handle.exportToObj(opts)` to produce an OBJ + MTL string pair (Wavefront
-   * format) from the live scene. Refs are read on every invocation, so
-   * re-exports after the scene mutates (building added/deleted, material
-   * role swapped) reflect the current state.
+   * `handle.exportToObj(opts)` (Wavefront OBJ + MTL) or
+   * `handle.exportToDae(opts)` (Collada 1.4.1 / SketchUp) to serialize the
+   * live scene. Refs are read on every invocation, so re-exports after the
+   * scene mutates (building added/deleted, material role swapped) reflect
+   * the current state.
    */
   onSceneReady?: (handle: SceneExportHandle | null) => void;
 };
@@ -553,17 +555,15 @@ export function TopoModel({
   useEffect(() => {
     if (!ready) return;
     if (!onSceneReady) return;
+    const sceneRefs = () => ({
+      buildingsGroup: buildingsGroupRef.current,
+      terrainMesh: terrainMeshRef.current,
+      roadsGroup: roadsGroupRef.current,
+      landscapeGroup: landscapeGroupRef.current,
+    });
     const handle: SceneExportHandle = {
-      exportToObj: (opts) =>
-        exportSceneToObj(
-          {
-            buildingsGroup: buildingsGroupRef.current,
-            terrainMesh: terrainMeshRef.current,
-            roadsGroup: roadsGroupRef.current,
-            landscapeGroup: landscapeGroupRef.current,
-          },
-          opts,
-        ),
+      exportToObj: (opts) => exportSceneToObj(sceneRefs(), opts),
+      exportToDae: (opts) => exportSceneToDae(sceneRefs(), opts),
     };
     onSceneReady(handle);
     return () => onSceneReady(null);

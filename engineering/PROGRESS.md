@@ -2,15 +2,26 @@
 
 Living tracker. Update weekly.
 
-## Current phase: PHASE 4 — first stub-replacement shipped (section cut tool, 2026-05-02)
+## Current phase: PHASE 6 — Export pipeline slices 1 + 2 shipped (DAE / SketchUp, 2026-05-04)
 
-**Goal:** Start replacing Phase 3's no-op tool stubs with real behaviour, ordered by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md §8` and the "Notes for next phase" list at the bottom of this file.
+**Goal:** Continue replacing Phase 3's no-op tool stubs with real behaviour, ordered by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md §8`.
 
-**First pick:** Section cut tool — issue [#104](https://github.com/USerdarER/maquett/issues/104). Shipped 2026-05-02. High "wow", low risk via Three.js clipping planes. Replaces the Phase 3 `SectionPanel` stub with real wiring while keeping the panel layout unchanged. Spec: `engineering/docs/superpowers/specs/2026-05-02-section-tool-design.md`. ADR-024.
+**Latest pick:** Export pipeline. Two slices shipped under the same umbrella so the architecture-student workflow (Maquett → SketchUp) lands end-to-end:
 
-**Framing:** The tool is treated as a **developer aid** — it exists so anyone touching the import / lighting / material code can drag through the model to verify what's actually inside (solid terrain block, building extrusion depth, water carving, parks). The end-user / student presentation use case is a secondary benefit. Current behaviour is **accepted as final** — the v2 polish items (stencil-cap hatch, bbox-scaled slider range, hotkey, multi-plane) stay deferred indefinitely until a concrete user need re-prioritises them.
+- **Slice 1 — Wavefront OBJ.** PR [#126](https://github.com/), commit `91ad0bd`, shipped 2026-05-03. OBJ + MTL pair via Three's `OBJExporter` + a hand-rolled MTL writer. Two-column workspace layout (centre preview dropped per project decision); right panel pins the filename + EXPORT button.
+- **Slice 2 — Collada (.dae) for SketchUp.** Shipped 2026-05-04. SketchUp Free / Web doesn't import OBJ but does import `.dae` natively in every tier. The existing "SketchUp" BIM-group format card now routes through a hand-rolled Collada 1.4.1 writer that mirrors the OBJ writer's prep pipeline (clone-active-subtrees → expand instanced trees → Y→Z rotation → canonical material naming, all extracted into `cloneForExport.ts`). 13 vitest cases cover the writer; full suite + lint + build green. Spec: `engineering/docs/PHASE_4/SPEC.md`. Decision: ADR-027.
 
-**Status:** Shipped to `main`. Next stub-replacement TBD (Export workspace is the natural follow-up — see "Notes for next phase").
+**Framing:** Both slices keep the UI surface the design already specified — only the writer changes per slice. `VISIBLE_FORMAT_IDS` filters the design's full 11-format catalogue down to what's wired today (`["obj", "skp"]`), so the next slice (glTF, STL, …) is a one-line registry append + new writer module + UI dispatch — no layout changes.
+
+**Status:** Shipped to `main`. Next slice candidate: glTF / GLB (Three ships `GLTFExporter`; likely the easiest follow-up). See `engineering/docs/PHASE_4/SPEC.md` slice 3+ candidates.
+
+---
+
+## Earlier: PHASE 4 — Section cut tool (shipped 2026-05-02)
+
+Section cut tool — issue [#104](https://github.com/USerdarER/maquett/issues/104). High "wow", low risk via Three.js clipping planes. Replaces the Phase 3 `SectionPanel` stub with real wiring while keeping the panel layout unchanged. Spec: `engineering/docs/superpowers/specs/2026-05-02-section-tool-design.md`. ADR-024.
+
+Treated as a **developer aid** — it exists so anyone touching the import / lighting / material code can drag through the model to verify what's actually inside (solid terrain block, building extrusion depth, water carving, parks). The student-presentation use case is secondary. Current behaviour is **accepted as final** — v2 polish items (stencil-cap hatch, bbox-scaled slider range, hotkey, multi-plane) stay deferred indefinitely until a concrete user need re-prioritises them.
 
 ---
 

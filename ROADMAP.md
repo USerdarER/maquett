@@ -298,13 +298,55 @@ Spec: `engineering/docs/PHASE_5/SPEC.md`. ADR-025 in `engineering/DECISIONS.md`.
 
 ---
 
+## Phase 6 — Export pipeline (slices 1 + 2 shipped)
+
+Picks up the "Export workspace" item from `Phase 4+ candidates → Visible wins, in-stack`. Two slices have shipped so far; the remaining writers stay deferred until prioritised.
+
+### Slice 1 — Wavefront OBJ (PR [#126](https://github.com/), commit `91ad0bd`, shipped 2026-05-03)
+
+First real behaviour behind the Export tab. OBJ + MTL pair, downloaded together when "Include materials" is on. Two-column layout — the design's centre preview is dropped; the right options panel pins the filename + EXPORT button.
+
+- [x] **`src/export/exportObj.ts`** — clones the active scene refs, runs `appendIfActive` per geometry flag, expands `InstancedMesh` (trees) into N child meshes, applies a +π/2 X rotation so output is +Z up, walks materials to assign canonical theme-keyed names, then calls Three's `OBJExporter.parse`.
+- [x] **`src/export/objMtlWriter.ts`** — hand-written MTL emitter (Three's `OBJExporter` JSDoc explicitly notes it can't write MTL).
+- [x] **`src/export/types.ts`** — `SceneExportHandle.exportToObj`, the scene-bound contract published by `TopoModel`.
+- [x] **`src/export/formats.ts`** — `VISIBLE_FORMAT_IDS` gates the design's 11-format catalogue; one entry per slice.
+- [x] **`src/ui/workspaces/WorkspaceExport.tsx`** + `ExportFormatList.tsx` + `ExportFormatCard.tsx` + `ExportOptionsPanel.tsx` + `MeshOptions.tsx` — UI surface, scaffolded for all 11 formats but rendering only the visible ones.
+
+### Slice 2 — Collada (.dae) for SketchUp (2026-05-04)
+
+Architecture students who use SketchUp can't import slice 1's OBJ in the free tier. Collada (.dae) is imported natively by every SketchUp tier (Free / Web / Pro), so this slice routes the existing "SketchUp" BIM-group card through a hand-rolled Collada 1.4.1 writer. ADR-027.
+
+- [x] **`src/export/cloneForExport.ts`** — extract the four shared scene-prep helpers (active-clone → instanced-mesh expand → Y→Z rotation → canonical material naming) from `exportObj.ts`. Both writers consume `prepareExportRoot(refs, geometryFlags) → { root, materials, groups }`.
+- [x] **`src/export/colladaWriter.ts`** — pure Collada 1.4.1 XML emitter; positions + normals + Phong `<diffuse>` colour. No textures (scene has none today). 13 vitest cases cover document shape, geometry encoding, fallback materials, XML escaping, NaN handling, and transparency.
+- [x] **`src/export/exportDae.ts`** — orchestrator. Walks the prepared root, bakes world-space positions / normals via `mesh.matrixWorld` and `Matrix3.getNormalMatrix`, packages into `ColladaDocument`, returns `{ dae }`.
+- [x] **`src/export/types.ts`** — `ExportDaeResult` + `SceneExportHandle.exportToDae`.
+- [x] **`src/export/formats.ts`** — `VISIBLE_FORMAT_IDS` includes `"skp"`; SKP entry's badge changes to `.dae`, description to `"Collada · all SketchUp versions"`.
+- [x] **`src/scene/TopoModel.tsx`** — handle exposes both `exportToObj` and `exportToDae` over the same scene refs.
+- [x] **`src/ui/workspaces/WorkspaceExport.tsx`** — `handleExport` branches on format id; `.dae` download uses MIME `model/vnd.collada+xml`.
+- [x] **`src/ui/export/ExportOptionsPanel.tsx`** — comment refresh only; `isMeshFormat` already accepted `"skp"`.
+- [x] Spec: `engineering/docs/PHASE_4/SPEC.md`.
+- [x] Decision: ADR-027.
+
+Per-building selectability in SketchUp comes for free: each `<node>` under the buildings group node maps to one SketchUp group / component, and the live scene already has one `THREE.Mesh` per building, so `traverse → ColladaMesh` produces the right structure without extra bookkeeping.
+
+### Out of scope for slices 1 + 2 (deferred)
+
+- Centre preview canvas (the design's middle column). Re-enables when a format needs it (PNG / PDF / DXF — they pick "current 3D view" or "2D plan").
+- Texture export — Maquett's scene has no textures.
+- Mesh decimation, weld, triangle limit (the design's mesh-processing toggles remain stubbed for both OBJ and DAE).
+- COLLADA `<lines>` for contour edges — none ride along in `ExportSceneRefs` today.
+- Multi-material meshes — none in the current scene; the orchestrator reads `material[0]` and ignores secondary slots. If this ever fires for a real scene it's a clear signal to extend the writer.
+- Other writers (FBX, IFC, glTF, STL, DXF, DWG, SVG, PDF, PNG) — separate slices, see `engineering/docs/PHASE_4/SPEC.md` slice 3+ candidates.
+
+---
+
 ## Phase 4+ candidates (not scheduled)
 
 Picks once the section tool ships. Most are unblocked by the new shell. Ranked by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md` §8.
 
 ### Visible wins, in-stack
-- Export workspace (glTF / STL / PNG / SVG / PDF first — all have built-in or near-built-in JS exporters).
-- 2D Plan workspace (SVG-based; reuses the same building/road/contour data).
+- Export workspace — slices 1 (OBJ) + 2 (DAE / SketchUp) shipped under Phase 6. Next priority writers: glTF / GLB, STL, PNG (Three ships first-party exporters for all three).
+- 2D Plan workspace (SVG-based; reuses the same building/road/contour data). Unblocks SVG / PDF / DXF export slices.
 - Multi-select (shift-click + marquee) + drag-move + duplicate.
 
 ### Editing-model investments (mostly C-grade)
@@ -323,4 +365,4 @@ Picks once the section tool ships. Most are unblocked by the new shell. Ranked b
 - TS path aliases (`@/scene`, `@/editing`) once import depth hurts.
 
 ### Out-of-stack (decide later)
-- IFC / FBX / DWG / SKP exporters — need server-side conversion tooling. Defer or drop in favour of glTF / STL / DXF / PDF.
+- IFC / FBX / DWG exporters — need server-side conversion tooling. Defer or drop in favour of glTF / STL / DXF / PDF. (SKP no longer in this list — it routes through Collada under Phase 6 slice 2.)

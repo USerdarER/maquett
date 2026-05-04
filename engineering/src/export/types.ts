@@ -24,8 +24,8 @@ export type ExportFormat = {
   name: string;
   desc: string;
   // Visible badge text in the format card. May differ from `id` because
-  // SketchUp ships an .obj under the hood — the card reads ".obj", not
-  // ".skp".
+  // SketchUp routes through a Collada writer — the card reads ".dae",
+  // not ".skp".
   extLabel: string;
   // Static estimate from the design. A real estimate replaces this in a
   // later phase.
@@ -63,9 +63,19 @@ export type ExportObjResult = {
   mtl: string | null;
 };
 
+export type ExportDaeResult = {
+  // Collada 1.4.1 XML document. SketchUp imports this natively in every
+  // tier (Free / Web / Pro). Also opens cleanly in Blender, 3ds Max,
+  // Cinema 4D, Rhino — Collada is the lowest common denominator across
+  // DCC tools that don't speak OBJ (notably SketchUp Free).
+  dae: string;
+};
+
 // Wrapped scene-bound handle published by TopoModel through the
 // `onSceneReady` callback. The handle keeps THREE.* types out of UI
-// consumers — WorkspaceExport just calls `exportToObj(opts)`.
+// consumers — WorkspaceExport just calls `exportToObj(opts)` /
+// `exportToDae(opts)`.
 export type SceneExportHandle = {
   exportToObj: (opts: ExportOptions) => ExportObjResult;
+  exportToDae: (opts: ExportOptions) => ExportDaeResult;
 };
