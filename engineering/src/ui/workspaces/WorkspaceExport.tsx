@@ -1,15 +1,16 @@
-// Export workspace — Phase 4 slice 1 (OBJ only).
+// Export workspace — Phase 4, slices 1 + 2 wired (OBJ + Collada/.dae).
 //
 // Visual reference: design/handoff/editorPrototype/project/src/workspace-export.jsx.
 // This phase ships a 2-column subset (the design's centre preview is dropped
-// per project decision) with only the OBJ format card visible. The full
-// design's catalogue, option blocks, and option controls are coded against —
-// they unlock as VISIBLE_FORMAT_IDS grows in subsequent phases.
+// per project decision) with the OBJ and SketchUp format cards visible. The
+// full design's catalogue, option blocks, and option controls are coded
+// against — they unlock as VISIBLE_FORMAT_IDS grows in subsequent phases.
 //
 // Behaviour: clicking EXPORT calls the SceneExportHandle published by
-// TopoModel, downloading an OBJ (and optional MTL) that any DCC tool with
-// Wavefront support can open. A SketchUp-targeted writer is a separate
-// follow-up — SketchUp's free tier doesn't import OBJ.
+// TopoModel. For OBJ, it downloads an OBJ (and optional MTL) that any DCC
+// tool with Wavefront support can open. For SketchUp, it routes through a
+// Collada (.dae) writer — SketchUp's free tier doesn't import OBJ but does
+// import .dae natively in every tier. ADR-027.
 //
 // Empty states: TopChrome's Export tab is reachable only after a scene is
 // imported (App.tsx gates the editor on `state.importedScene !== null`), so
@@ -43,9 +44,9 @@ const INITIAL_GEOMETRY: GeometryFlags = {
   trees: false,
 };
 
-// First visible format. Phase 4 slice 1 has only "obj"; this falls back to
-// the catalogue's first visible id so the workspace doesn't render an empty
-// state if VISIBLE_FORMAT_IDS ever changes order.
+// First visible format. Falls back to the catalogue's first visible id so
+// the workspace doesn't render an empty state if VISIBLE_FORMAT_IDS ever
+// changes order.
 function pickInitialFormat(): ExportFormatId {
   const groups = getVisibleFormatGroups();
   const first = groups[0]?.formats[0];
@@ -89,6 +90,19 @@ export function WorkspaceExport({ sceneExportHandle }: Props) {
   const handleExport = () => {
     if (!sceneExportHandle) return;
     const safeName = sanitizeFilename(filename);
+
+    if (format === "skp") {
+      const { dae } = sceneExportHandle.exportToDae({
+        geometry,
+        includeMaterials,
+      });
+      // model/vnd.collada+xml is the IANA-registered media type for .dae;
+      // browsers don't sniff it for downloads but DCC tools sometimes use
+      // it when re-uploading.
+      downloadAsBlob(`${safeName}.dae`, dae, "model/vnd.collada+xml");
+      return;
+    }
+
     const mtlFilename = `${safeName}.mtl`;
     const result = sceneExportHandle.exportToObj({
       geometry,

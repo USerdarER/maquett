@@ -2,9 +2,9 @@
 // the per-format option block, then a pinned action bar at the bottom with
 // filename input + content summary + EXPORT button.
 //
-// In Phase 4 slice 1 the only reachable format is OBJ, so MeshOptions is the
-// only block rendered — IFC / 2D-CAD / image blocks are stubbed out pending
-// their respective format wires.
+// In Phase 4 slices 1 + 2 the reachable formats are OBJ + SketchUp (Collada
+// under the hood); both share the MeshOptions block. IFC / 2D-CAD / image
+// blocks remain stubbed out pending their respective format wires.
 
 import type { ExportFormat, GeometryFlags } from "../../export/types";
 import { Icons } from "../icons";
@@ -40,9 +40,10 @@ export function ExportOptionsPanel({
   canExport,
   onExport,
 }: Props) {
-  // Whether to render the mesh-options block. In Phase 4 slice 1 the only
-  // visible format is "skp" which uses MeshOptions; once IFC / DXF / etc.
-  // come back online, this dispatch picks the right block per fmt.id.
+  // Whether to render the mesh-options block. OBJ + SketchUp use it today;
+  // FBX / glTF / STL are coded against (their writers are deferred). Once
+  // IFC / DXF / etc. come back online, this dispatch picks the right block
+  // per fmt.id.
   const isMeshFormat =
     fmt.id === "obj" ||
     fmt.id === "fbx" ||

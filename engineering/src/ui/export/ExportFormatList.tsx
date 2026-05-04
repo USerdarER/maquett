@@ -1,5 +1,5 @@
 // Left column of the Export workspace. Header + grouped format cards.
-// Filtered against VISIBLE_FORMAT_IDS so this phase shows just SketchUp;
+// Filtered against VISIBLE_FORMAT_IDS so this phase shows OBJ + SketchUp;
 // the design's 4 groups and 11 formats are coded against and unlock as
 // each pipeline lands.
 //

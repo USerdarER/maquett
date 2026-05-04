@@ -4,15 +4,17 @@ import type {
   ExportFormat,
 } from "./types";
 
-// Phase 4 slice 1 ships OBJ only. Append IDs here when each subsequent
-// pipeline lands. The UI filters the catalogue against this list, so a future
-// engineer adding "stl" or "gltf" only needs to wire the exporter and add the
-// id below — no layout changes required.
+// Append IDs here when each subsequent pipeline lands. The UI filters the
+// catalogue against this list, so a future engineer adding "stl" or "gltf"
+// only needs to wire the exporter and add the id below — no layout changes
+// required.
 //
-// SketchUp note: an earlier draft of this slice routed under the "skp" id,
-// but SketchUp's free tier doesn't import OBJ. The exporter ships now under
-// its true format and a SketchUp-targeted writer (likely DAE) is deferred.
-export const VISIBLE_FORMAT_IDS: readonly ExportFormatId[] = ["obj"];
+// Slice 1 (2026-05-03) — "obj" via Three's OBJExporter + a hand-rolled MTL.
+// Slice 2 (2026-05-04) — "skp" routed through a hand-rolled Collada (.dae)
+// writer. SketchUp's free tier doesn't import OBJ but does import .dae
+// natively in every tier; the SKP card's badge therefore reads .dae.
+// ADR-027.
+export const VISIBLE_FORMAT_IDS: readonly ExportFormatId[] = ["obj", "skp"];
 
 // Full design catalogue. Mirrors workspace-export.jsx FORMAT_GROUPS in the
 // editor prototype. Items not in VISIBLE_FORMAT_IDS render zero visible cards
@@ -35,7 +37,7 @@ export const FORMAT_GROUPS: readonly ExportFormatGroup[] = [
     iconName: "Building",
     formats: [
       { id: "ifc", name: "IFC",      desc: "BIM · semantic building data",      extLabel: ".ifc", estSize: "~6 MB"  },
-      { id: "skp", name: "SketchUp", desc: "OBJ + MTL · all SketchUp versions", extLabel: ".obj", estSize: "~12 MB" },
+      { id: "skp", name: "SketchUp", desc: "Collada · all SketchUp versions", extLabel: ".dae", estSize: "~12 MB" },
     ],
   },
   {

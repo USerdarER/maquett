@@ -532,3 +532,32 @@ The earlier iteration toggled `.side` at runtime when the user flipped "Show cut
 **Note on `0.20 m` choice:** `0.20 m > RAISE (0.15 m)` with a `0.05 m` buffer. Park vertices lie on an 8 m lattice while road vertices are at arbitrary OSM coords; between vertices both surfaces interpolate linearly over potentially curved terrain, so a buffer above `RAISE` by at least the expected bilinear discrepancy is prudent. At `PARK_GRID_M = 8 m` and terrain relief of ~12 m over a 100 m site, worst-case mid-cell bilinear error is ~0.05 m — the buffer matches.
 
 **Status:** Accepted. 2026-05-03. Branch `fix/pr99-followup`. Closes review comment on PR #99.
+
+---
+
+## ADR-027 — Route SketchUp export through Collada (.dae)
+
+**Decision:** Implement the Export workspace's "SketchUp" format card by emitting Collada 1.4.1 (`.dae`) via a hand-rolled XML writer. The format-card id stays `"skp"` (matches the design's BIM-group card and the user's mental model) but its extension badge reads `.dae` and the produced file is a Collada document.
+
+**Why:** Maquett's primary user is the architecture student, and SketchUp is part of that toolchain. Phase 4 slice 1's OBJ writer doesn't help that user — SketchUp Free / Web doesn't import OBJ. Collada **is** imported natively by every SketchUp tier (Free, Web, Pro), so a single `.dae` file lands the model where students need it. Collada also opens cleanly in Blender, 3ds Max, Cinema 4D, Rhino — picking it satisfies SketchUp without narrowing reach.
+
+A native `.skp` writer is out-of-stack: SketchUp's binary format is closed and the SDK is C++. `design/handoff/editorPrototype/FEATURE_AUDIT.md §5b` rates SKP as tier-D (out-of-stack) for this reason. Routing through Collada reclassifies it from tier-D to tier-B (pure JS / Three.js, in-stack).
+
+The writer is hand-rolled rather than library-based for three reasons. First, the OBJ slice already established the precedent (`objMtlWriter.ts`). Second, Collada output for our four scene families (buildings / terrain / roads / trees) is structurally repetitive — three or four template strings cover most of it. Third, avoiding a runtime dep keeps `vendor` chunks where they are and gives full control over edge cases SketchUp's importer cares about (specifically: `<up_axis>` ordering, `<unit>` formatting, `<triangles>` input semantics).
+
+**Alternatives considered:**
+
+- *Native .skp via SketchUp SDK / server-side conversion.* Out-of-stack — requires a C++ SDK and a server. No realistic path to ship in a client-side editor without a backend. Deferred indefinitely; Collada is the pragmatic substitute.
+- *Three.js's old `ColladaExporter`.* Removed from upstream around r129. Would require vendoring + adapting an unmaintained module. Picking up dead code with a mismatched style was less clean than a fresh hand-roll against the same Collada 1.4.1 spec the old exporter targeted.
+- *Third-party JS library (e.g., `xml-js`, `colladajs`).* Adds a runtime dep for output that's structurally repetitive. The OBJ slice's `objMtlWriter.ts` precedent argues for keeping the writer in one file we control end-to-end. `colladajs` is unmaintained; `xml-js` would save XML escaping but no other meaningful bytes.
+- *Adding a separate `"dae"` format card alongside `"skp"`.* Would expose Collada as a first-class format in the 3D Mesh group. Rejected because users searching the format list for "SketchUp" wouldn't immediately see it — the card label drives discoverability. The internal file extension (`.dae`) is shown on the card's badge, so the format truth isn't hidden either.
+
+**SketchUp-specific structural choices (recorded for future maintainers):**
+
+- Collada **1.4.1** rather than 1.5. SketchUp's importer was authored against 1.4.1 and is the most reliable target. Blender / 3ds Max / Cinema 4D all read 1.4.1 without issue.
+- One `<node>` per top-level scene family (buildings / terrain / roads / landscape) under the export root, with one child `<node>` per `THREE.Mesh` inside. SketchUp's importer maps each node to a selectable group / component, so per-building selectability comes "for free" because the live scene already has one mesh per building.
+- Phong with `<diffuse><color>`; no specular, no textures (scene has none). Mirrors `objMtlWriter.ts`'s "carry colour faithfully" strategy. SketchUp reads diffuse for its front-face material.
+- Same Y→Z up rotation OBJ does, plus an explicit `<up_axis>Z_UP</up_axis>` declaration in `<asset>`. Models exported as both `.obj` and `.dae` line up in the same place.
+- Same canonical theme-keyed material names (`maquett_building`, `maquett_terrain`, …) so cross-format consistency holds.
+
+**Status:** Accepted. 2026-05-04. Phase 4 slice 2.
