@@ -25,6 +25,8 @@ import { clearMeasureGroup } from "../editing/measureMode";
 import { useSceneInteraction, type SceneInteractionRefs } from "../editing/useSceneInteraction";
 import { tickFrameClock } from "./frameClock";
 import { buildSectionPlane, type SectionState } from "../ui/sectionState";
+import { exportSceneToObj } from "../export/exportObj";
+import type { SceneExportHandle } from "../export/types";
 
 // ---------------------------------------------------------------------------
 // Dispose helper — safely disposes geometries + deduplicated materials
@@ -83,6 +85,15 @@ type Props = {
    * which TopoModel owns.
    */
   onControlsReady?: (handle: WorkspaceCameraHandle | null) => void;
+  /**
+   * Called once when the scene's group refs are populated, and again with
+   * `null` on unmount. Phase 4 — WorkspaceExport calls
+   * `handle.exportToObj(opts)` to produce an OBJ + MTL string pair (Wavefront
+   * format) from the live scene. Refs are read on every invocation, so
+   * re-exports after the scene mutates (building added/deleted, material
+   * role swapped) reflect the current state.
+   */
+  onSceneReady?: (handle: SceneExportHandle | null) => void;
 };
 
 export function TopoModel({
@@ -95,6 +106,7 @@ export function TopoModel({
   lightElevation,
   section,
   onControlsReady,
+  onSceneReady,
 }: Props) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -532,6 +544,30 @@ export function TopoModel({
     onControlsReady(handle);
     return () => onControlsReady(null);
   }, [ready, onControlsReady]);
+
+  // Publish a scene-export handle to the parent (Phase 4). Same gating shape
+  // as the camera handle — wait until the scene refs are populated, then wrap
+  // them in a closure so the consumer never touches THREE.* directly. The
+  // refs are React refs so each invocation reads the current values; an
+  // export after a building is added or deleted picks up the new state.
+  useEffect(() => {
+    if (!ready) return;
+    if (!onSceneReady) return;
+    const handle: SceneExportHandle = {
+      exportToObj: (opts) =>
+        exportSceneToObj(
+          {
+            buildingsGroup: buildingsGroupRef.current,
+            terrainMesh: terrainMeshRef.current,
+            roadsGroup: roadsGroupRef.current,
+            landscapeGroup: landscapeGroupRef.current,
+          },
+          opts,
+        ),
+    };
+    onSceneReady(handle);
+    return () => onSceneReady(null);
+  }, [ready, onSceneReady]);
 
   return (
     <div className="absolute inset-0">
