@@ -28,8 +28,9 @@ import type { LandscapeArea, TreePoint } from "../geo/types";
  * reservoir as an inner ring of the park multipolygon, but
  * `relationOuterRings` ignores inner members, so without this the park
  * slab would cover the water mesh wholesale). Boundary triangles are kept
- * so park covers the shore strip; `polygonOffset` on parkMat makes park
- * win the depth-test tie there.
+ * so terrain doesn't show through the shore strip; water (-2, -2) carries
+ * a stronger polygonOffset bias than park (-1, -1) and wins the depth-test
+ * tie there.
  *
  * Trees use InstancedMesh with per-tree height sampling.
  *
@@ -119,10 +120,12 @@ function computeWaterSurfaceY(ring: Array<[number, number]>): number {
   return minY;
 }
 
-// Lift park slabs above terrain AND above road ribbons (RAISE = 0.15 m in
-// roads.ts). Footways/paths/cycleways render as ribbons at getHeight + 0.15 m;
-// this value must exceed RAISE so park slabs cover foot-class ways that cross
-// parks (Central Park paths, Bois de Boulogne, Maçka Parkı, etc.). ADR-026.
+// Lift park slabs above terrain so they don't z-fight with the heightmap on
+// slopes. Park material carries a small polygonOffset bias to win against
+// terrain on slopes and water at shorelines (see parkMat below). Roads sit
+// higher (RAISE = 0.25 m in roads.ts) and carry a stronger polygonOffset
+// bias (-4, -4), so every road class — including footways through parks —
+// renders in front of park slabs. Reverses the prior ADR-026 behavior.
 const PARK_EPSILON = 0.20;
 const WATER_EPSILON = 0.02;
 
@@ -143,8 +146,8 @@ function buildAreaSlabs(
     roughness: 0.95,
     metalness: 0.0,
     // Bias depth toward the camera so park wins the tie against terrain on
-    // slopes, and against water at the shoreline strip where boundary park
-    // triangles overlap the water mesh.
+    // slopes. Water (-2, -2) and roads (-4, -4) carry stronger biases so
+    // both render in front of parks where they overlap.
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
@@ -155,6 +158,12 @@ function buildAreaSlabs(
     color: theme.water,
     roughness: 0.4,
     metalness: 0.0,
+    // Bias stronger than park (-1, -1) so water wins at the shoreline strip
+    // where boundary park triangles overlap the water mesh. Roads use -4 so
+    // they still render in front of water.
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   waterMat.side = THREE.DoubleSide;
   waterMat.shadowSide = THREE.BackSide;

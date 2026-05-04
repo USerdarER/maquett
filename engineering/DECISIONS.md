@@ -531,7 +531,7 @@ The earlier iteration toggled `.side` at runtime when the user flipped "Show cut
 
 **Note on `0.20 m` choice:** `0.20 m > RAISE (0.15 m)` with a `0.05 m` buffer. Park vertices lie on an 8 m lattice while road vertices are at arbitrary OSM coords; between vertices both surfaces interpolate linearly over potentially curved terrain, so a buffer above `RAISE` by at least the expected bilinear discrepancy is prudent. At `PARK_GRID_M = 8 m` and terrain relief of ~12 m over a 100 m site, worst-case mid-cell bilinear error is ~0.05 m — the buffer matches.
 
-**Status:** Accepted. 2026-05-03. Branch `fix/pr99-followup`. Closes review comment on PR #99.
+**Status:** Accepted. 2026-05-03. Branch `fix/pr99-followup`. Closes review comment on PR #99. **Superseded by ADR-028 on 2026-05-04** — the parks-cover-footways behavior was reversed; roads of every class now render above parks.
 
 ---
 
@@ -561,3 +561,37 @@ The writer is hand-rolled rather than library-based for three reasons. First, th
 - Same canonical theme-keyed material names (`maquett_building`, `maquett_terrain`, …) so cross-format consistency holds.
 
 **Status:** Accepted. 2026-05-04. Phase 4 slice 2.
+
+---
+
+## ADR-028 — Roads always render above parks via depth-bias chain (supersedes ADR-026)
+
+**Decision:** Roads of every class render in front of park slabs. Achieved with a four-level `polygonOffset` chain plus a small redundant geometric lift:
+
+| Layer | `polygonOffsetFactor / Units` | Y lift above terrain |
+|---|---|---|
+| Roads | `-4, -4` | `RAISE = 0.25 m` |
+| Water | `-2, -2` | `surfaceY + WATER_EPSILON` |
+| Parks | `-1, -1` | `PARK_EPSILON = 0.20 m` |
+| Terrain | none | `getCarvedHeight` |
+
+Each level is biased decisively closer to the camera than the one below. Roads' `RAISE` was raised from `0.15 m` to `0.25 m` to also clear `PARK_EPSILON` geometrically, so the result holds even if a future change weakens the bias chain.
+
+**Why:** ADR-026 made parks beat road ribbons at coplanar pixels by lifting `PARK_EPSILON` above `RAISE` *and* keeping a `-1, -1` polygonOffset on the park material. The user-facing effect was that any road segment overlapping a park polygon — including major roads at park edges, not just footways inside parks — became invisible when the Greenery layer was on. Symptom and repro recorded in issue [#129](https://github.com/USerdarER/maquett/issues/129).
+
+User intent expressed on 2026-05-04: **all roads always visible**, including footways through parks. ADR-026's footway-covering rationale ("Central Park bridle paths shouldn't show as raised ribbons through grass") is explicitly reversed — surface paths through parks are now visible by design.
+
+**Alternatives considered:**
+
+- *Extrude roads into 3D ribbons (give them physical thickness).* Mechanically resolves the depth contest because road geometry would poke through park surfaces. Rejected: it produces vertical "curb" walls at every park-road boundary and turns footways inside parks into raised strips through grass — visually worse than the bug it fixes. Adds ~2× triangles for no other benefit.
+- *Subtract road footprints from park polygons during meshing in `landscape.ts`.* Cleanest visual result and would even let roads keep their old flat-coplanar treatment. Rejected for now: requires per-vertex polygon clipping inside the existing draped-grid pipeline, materially more code than the bias chain. Worth revisiting if future tile-based rendering or shader work makes per-pass depth offset less reliable.
+- *Use `mesh.renderOrder` instead of `polygonOffset`.* Setting `road.renderOrder = 2`, `park.renderOrder = 1` controls draw order but not the depth comparison itself. At true coplanar pixels the depth test still ties; the result depends on whether `depthWrite` is true for the earlier-drawn surface. Combining `renderOrder` with `depthWrite: false` on parks would also work, but loses correct depth interaction with anything else parks should still occlude (terrain on slopes). Bias chain handles every case with one knob.
+
+**Consequences:**
+
+- Footways, paths, and cycleways crossing parks are visible at every zoom level — design choice, reversing ADR-026.
+- Water still wins at shorelines (water `-2` vs park `-1`), so coastal park-water boundary triangles don't expose terrain.
+- Parks still win against terrain on slopes (park `-1` vs terrain `0`), preserving the Phase 2 slope behavior ADR-020 set up.
+- Any new flat-on-terrain surface added later (e.g. a paved plaza or public-space layer) must pick a bias level that fits this chain or risk z-fighting. Document the chain as the single source of truth here, not in scattered comments.
+
+**Status:** Accepted. 2026-05-04. Branch `fix/roads-visible-above-parks`. Closes [#129](https://github.com/USerdarER/maquett/issues/129).

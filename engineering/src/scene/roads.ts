@@ -133,7 +133,11 @@ export function buildRoadGroup(externalPaths?: RoadPath[]): THREE.Group {
   const indices = new Uint32Array(totalTris * 3);
   let vOff = 0;
   let iOff = 0;
-  const RAISE = 0.15;
+  // Sit above PARK_EPSILON (0.20 m) in landscape.ts so roads geometrically
+  // clear park slabs at every road class — including footways/paths that cross
+  // through parks. Paired with the polygonOffset bias on the road material
+  // below, this guarantees roads always render in front of parks.
+  const RAISE = 0.25;
   for (const { coords, halfW } of prepared) {
     const offsets = computeMiterOffsets(coords, halfW);
     const base = vOff;
@@ -179,6 +183,13 @@ export function buildRoadGroup(externalPaths?: RoadPath[]): THREE.Group {
     color: theme.road,
     roughness: 0.7,
     metalness: 0.0,
+    // Bias depth toward the camera so roads decisively win the depth test
+    // against park slabs and terrain. Values are stronger than the park
+    // bias (-1, -1) so roads also win at park boundaries where park and
+    // road geometry meet, even with the park's own bias re-enabled.
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
   });
   mat.side = THREE.DoubleSide;
   mat.shadowSide = THREE.BackSide;
