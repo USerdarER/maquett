@@ -6,7 +6,31 @@ import { pointInRingXZ } from "./geometry";
 import type { LandscapeArea, TreePoint } from "../geo/types";
 
 /**
+ * Handles to the parent landscape group plus its three named subgroups —
+ * one per layer-panel toggle. The parent (`root`) is what gets added to the
+ * scene and what disposal/export traverse. Each child subgroup carries
+ * `userData.kind = "trees" | "parks" | "water"` and exists so callers can
+ * flip `.visible` independently per layer.
+ */
+export type LandscapeGroups = {
+  /** Parent group — add this to the scene; dispose this on unmount. */
+  root: THREE.Group;
+  /** Subgroup containing tree instanced meshes. Toggle .visible to show/hide. */
+  trees: THREE.Group;
+  /** Subgroup containing park draped polygons. */
+  parks: THREE.Group;
+  /** Subgroup containing flat water slab meshes. */
+  water: THREE.Group;
+};
+
+/**
  * Build a render group for OSM landscape (parks/forests/water) and trees.
+ *
+ * The returned `root` THREE.Group contains exactly three child groups —
+ * `trees`, `parks`, `water` — so the layer panel can toggle each layer
+ * independently by mutating the corresponding subgroup's `.visible`. The
+ * parent stays visible; child subgroup visibility composes in the usual
+ * Three.js way (parent.visible && child.visible).
  *
  * Water polygons are NOT taken from `areas` at render time — they come in
  * already-clipped via `carvings`, each carrying a pre-computed `surfaceY`.
@@ -30,7 +54,8 @@ import type { LandscapeArea, TreePoint } from "../geo/types";
  * slab would cover the water mesh wholesale). Boundary triangles are kept
  * so terrain doesn't show through the shore strip; water (-2, -2) carries
  * a stronger polygonOffset bias than park (-1, -1) and wins the depth-test
- * tie there.
+ * tie there. The park-water coupling is why `buildAreaSlabs` produces both
+ * mesh sets together — splitting them would duplicate the water-ring scan.
  *
  * Trees use InstancedMesh with per-tree height sampling.
  *
@@ -38,24 +63,43 @@ import type { LandscapeArea, TreePoint } from "../geo/types";
  *   - Each park is its own draw call; could merge by material.
  *   - Buildings ([buildings.ts:153](buildings.ts:153)) still centroid-snap
  *     — separate fix if footprints visibly drift on steep slopes.
- *
- * Plan: ~/.claude/plans/curently-greenery-seems-to-jazzy-shannon.md
  */
 export function buildLandscapeGroup(
   areas: LandscapeArea[],
   trees: TreePoint[],
   bounds?: { width: number; height: number },
   carvings?: WaterCarvingInput[],
-): THREE.Group {
-  const group = new THREE.Group();
-  group.userData.kind = "landscape";
+): LandscapeGroups {
+  const root = new THREE.Group();
+  root.userData.kind = "landscape";
 
+  const parksGroup = new THREE.Group();
+  parksGroup.userData.kind = "parks";
+  const waterGroup = new THREE.Group();
+  waterGroup.userData.kind = "water";
+  const treesGroup = new THREE.Group();
+  treesGroup.userData.kind = "trees";
+
+  // Park slabs and water slabs are built together inside buildAreaSlabs so
+  // that park triangles whose vertices fall inside any water polygon can be
+  // dropped (the water rings are the carving inputs). buildAreaSlabs returns
+  // the two sets separately so we can route them into different subgroups.
   if (areas.length > 0 || (carvings && carvings.length > 0)) {
-    group.add(buildAreaSlabs(areas, bounds, carvings ?? []));
+    const { parks: parkChildren, water: waterChildren } = buildAreaSlabs(
+      areas,
+      bounds,
+      carvings ?? [],
+    );
+    for (const m of parkChildren) parksGroup.add(m);
+    for (const m of waterChildren) waterGroup.add(m);
   }
-  if (trees.length > 0) group.add(buildTreeInstances(trees));
+  if (trees.length > 0) treesGroup.add(buildTreeInstances(trees));
 
-  return group;
+  root.add(parksGroup);
+  root.add(waterGroup);
+  root.add(treesGroup);
+
+  return { root, trees: treesGroup, parks: parksGroup, water: waterGroup };
 }
 
 /**
@@ -139,8 +183,7 @@ function buildAreaSlabs(
   areas: LandscapeArea[],
   bounds: { width: number; height: number } | undefined,
   carvings: WaterCarvingInput[],
-): THREE.Group {
-  const group = new THREE.Group();
+): { parks: THREE.Mesh[]; water: THREE.Mesh[] } {
   const parkMat = new THREE.MeshStandardMaterial({
     color: theme.park,
     roughness: 0.95,
@@ -185,14 +228,16 @@ function buildAreaSlabs(
 
   // Water meshes — flat slab at the carving's surfaceY + a small lift so
   // depth ties resolve against the carved terrain underneath.
+  const waterMeshes: THREE.Mesh[] = [];
   for (const c of carvings) {
     const mesh = buildFlatSlab(c.ring, c.surfaceY, waterMat);
     if (!mesh) continue;
     mesh.receiveShadow = true;
-    group.add(mesh);
+    waterMeshes.push(mesh);
   }
 
   // Park meshes — clip rings to bbox, drape with water-ring subtraction.
+  const parkMeshes: THREE.Mesh[] = [];
   for (const area of areas) {
     if (area.kind !== "park") continue;
     const ring = bboxClipper
@@ -202,10 +247,10 @@ function buildAreaSlabs(
     const mesh = buildDrapedPolygon({ kind: "park", ring }, parkMat, waterRings);
     if (!mesh) continue;
     mesh.receiveShadow = true;
-    group.add(mesh);
+    parkMeshes.push(mesh);
   }
 
-  return group;
+  return { parks: parkMeshes, water: waterMeshes };
 }
 
 /**
