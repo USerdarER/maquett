@@ -6,8 +6,9 @@
 // - `tab`         : active workspace. All three workspaces stay mounted;
 //                   inactive ones are toggled via `display: none` so 3D's
 //                   WebGL context, camera, and selection survive tab swaps.
-// - `vis`         : 7-key Record<LayerId, boolean>. Buildings/Roads/Contours
-//                   reach TopoModel; the other 4 are stub layer toggles.
+// - `vis`         : 9-key Record<LayerId, boolean>. Buildings/Roads/Contours/
+//                   Terrain/Trees/Parks/Water reach TopoModel; the other 2
+//                   (annotations, sections) are stub layer toggles.
 // - `sun`         : { az, el }. Replaces today's `lightAngle`/`lightElevation`
 //                   scalars without changing the numerics.
 // - `siteRequest` : counter prop bumped by the brand button; flows into
@@ -41,6 +42,8 @@ const ALL_VISIBLE: VisState = {
   terrain: true,
   contours: true,
   trees: true,
+  parks: true,
+  water: true,
   annotations: true,
   sections: true,
 };

@@ -1,5 +1,5 @@
 // Default right panel (3D workspace) — shown when nothing is selected and
-// no tool is active. Three sections inside PanelShell: Layers (7 rows with
+// no tool is active. Three sections inside PanelShell: Layers (9 rows with
 // eye + lock toggles), Sun position (Azimuth + Elevation sliders), and
 // Environment (Ground grid + Shadows row toggles, both stub).
 //
@@ -12,13 +12,15 @@
 // into Workspace3D. The panel is purely presentational — every toggle
 // dispatches a fresh record to setVis / setLocked, every slider patches sun.
 //
-// Real-vs-stub note: of the 7 layer eyes, Buildings / Roads / Contours
+// Real-vs-stub note: of the 9 layer eyes, Buildings / Roads / Contours
 // were wired into TopoModel render props at Step 11; Terrain / Trees were
-// wired in the follow-up fix (issue #96). Annotations / Sections remain
-// dead bits whose toggle visually flips but does not affect the scene —
-// those layers have no scene representation yet. All 7 lock toggles are
-// stubs in this phase. Ground grid + Shadows render hardcoded — they look
-// like toggles but onClick is a no-op (mirrors the prototype).
+// wired in the follow-up fix (issue #96). Trees / Greenery (parks) / Water
+// are independent toggles wired through three subgroups inside the
+// landscape group. Annotations / Sections remain dead bits whose toggle
+// visually flips but does not affect the scene — those layers have no
+// scene representation yet. All 9 lock toggles are stubs in this phase.
+// Ground grid + Shadows render hardcoded — they look like toggles but
+// onClick is a no-op (mirrors the prototype).
 
 import type { ReactNode } from "react";
 import { Icons } from "../icons";
@@ -35,6 +37,8 @@ export type LayerId =
   | "terrain"
   | "contours"
   | "trees"
+  | "parks"
+  | "water"
   | "annotations"
   | "sections";
 export type VisState = Record<LayerId, boolean>;
@@ -56,6 +60,8 @@ const LAYER_ORDER: readonly LayerId[] = [
   "terrain",
   "contours",
   "trees",
+  "parks",
+  "water",
   "annotations",
   "sections",
 ];
@@ -66,6 +72,8 @@ const LAYER_ICONS: Record<LayerId, ReactNode> = {
   terrain: <Icons.Terrain size={14} />,
   contours: <Icons.Layers size={14} />,
   trees: <Icons.Tree size={14} />,
+  parks: <Icons.Terrain size={14} />,
+  water: <Icons.Map size={14} />,
   annotations: <Icons.Annotate size={14} />,
   sections: <Icons.Section size={14} />,
 };
@@ -75,7 +83,9 @@ const LAYER_LABELS: Record<LayerId, string> = {
   roads: "Roads",
   terrain: "Terrain",
   contours: "Contour Lines",
-  trees: "Trees & Greenery",
+  trees: "Trees",
+  parks: "Greenery",
+  water: "Water",
   annotations: "Annotations",
   sections: "Section Cuts",
 };
@@ -106,6 +116,8 @@ export function DefaultPanel({
     terrain: 1,
     contours: "1m",
     trees: scene.trees?.length ?? 0,
+    parks: scene.landscape?.filter((a) => a.kind === "park").length ?? 0,
+    water: scene.landscape?.filter((a) => a.kind === "water").length ?? 0,
     annotations: 0,
     sections: 0,
   };

@@ -70,6 +70,8 @@ type Props = {
   showContours: boolean;
   showTerrain: boolean;
   showTrees: boolean;
+  showParks: boolean;
+  showWater: boolean;
   lightAngle: number;
   lightElevation: number;
   /**
@@ -104,6 +106,8 @@ export function TopoModel({
   showContours,
   showTerrain,
   showTrees,
+  showParks,
+  showWater,
   lightAngle,
   lightElevation,
   section,
@@ -120,6 +124,13 @@ export function TopoModel({
   const roadsGroupRef = useRef<THREE.Group | null>(null);
   const contoursGroupRef = useRef<THREE.Group | null>(null);
   const landscapeGroupRef = useRef<THREE.Group | null>(null);
+  // Three subgroups inside landscapeGroupRef — see landscape.ts
+  // buildLandscapeGroup. The parent ref still owns disposal + export; these
+  // refs exist so the per-layer visibility effects below can flip each
+  // independently.
+  const treesGroupRef = useRef<THREE.Group | null>(null);
+  const parksGroupRef = useRef<THREE.Group | null>(null);
+  const waterGroupRef = useRef<THREE.Group | null>(null);
   const terrainMeshRef = useRef<THREE.Mesh | null>(null);
   const previewLineRef = useRef<THREE.Line | null>(null);
   const measureGroupRef = useRef<THREE.Group | null>(null);
@@ -317,13 +328,22 @@ export function TopoModel({
     if (terrainMeshRef.current) terrainMeshRef.current.visible = showTerrain;
   }, [showTerrain]);
 
-  // Trees & Greenery visibility. Toggles the entire landscape group (parks,
-  // water, AND trees together) — see landscape.ts buildLandscapeGroup. The
-  // ref is null in procedural mode (no landscape built during init), so the
-  // toggle is a no-op there until an import populates the group.
+  // Trees / Greenery (parks) / Water visibility — each is its own subgroup
+  // inside landscapeGroup (see landscape.ts buildLandscapeGroup). The parent
+  // landscapeGroupRef stays visible; the children control what shows. Refs
+  // are null in procedural mode (no landscape built during init), so toggles
+  // are no-ops there until an import populates the groups.
   useEffect(() => {
-    if (landscapeGroupRef.current) landscapeGroupRef.current.visible = showTrees;
+    if (treesGroupRef.current) treesGroupRef.current.visible = showTrees;
   }, [showTrees]);
+
+  useEffect(() => {
+    if (parksGroupRef.current) parksGroupRef.current.visible = showParks;
+  }, [showParks]);
+
+  useEffect(() => {
+    if (waterGroupRef.current) waterGroupRef.current.visible = showWater;
+  }, [showWater]);
 
   useEffect(() => {
     if (dirLightRef.current) updateSun(dirLightRef.current, lightAngle, lightElevation);
@@ -399,20 +419,27 @@ export function TopoModel({
     roadsGroupRef.current = newRoads;
 
     // 6. Rebuild landscape group (parks, water, trees) — empty for non-imports.
+    //    Each layer is its own subgroup so the layer panel can toggle them
+    //    independently. The parent ref still owns disposal + export.
     const oldLandscape = landscapeGroupRef.current;
     if (oldLandscape) {
       scene.remove(oldLandscape);
       disposeSceneObject(oldLandscape);
     }
-    const newLandscape = buildLandscapeGroup(
+    const landscapeGroups = buildLandscapeGroup(
       state.importedScene.landscape ?? [],
       state.importedScene.trees ?? [],
       { width: worldWidth, height: worldHeight },
       waterCarvings,
     );
-    newLandscape.visible = showTrees;
-    scene.add(newLandscape);
-    landscapeGroupRef.current = newLandscape;
+    landscapeGroups.trees.visible = showTrees;
+    landscapeGroups.parks.visible = showParks;
+    landscapeGroups.water.visible = showWater;
+    scene.add(landscapeGroups.root);
+    landscapeGroupRef.current = landscapeGroups.root;
+    treesGroupRef.current = landscapeGroups.trees;
+    parksGroupRef.current = landscapeGroups.parks;
+    waterGroupRef.current = landscapeGroups.water;
 
     // 7. Recenter the camera at the new world centre, scale zoom limits
     const longest = Math.max(worldWidth, worldHeight);
@@ -454,9 +481,10 @@ export function TopoModel({
     return () => {
       resetHeightFn();
     };
-  // showContours / showRoads / showTerrain / showTrees / lightAngle /
-  // lightElevation are intentionally omitted — visibility and slider changes
-  // are handled by their own effects. This effect only runs on import changes.
+  // showContours / showRoads / showTerrain / showTrees / showParks /
+  // showWater / lightAngle / lightElevation are intentionally omitted —
+  // visibility and slider changes are handled by their own effects. This
+  // effect only runs on import changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.importedScene]);
 

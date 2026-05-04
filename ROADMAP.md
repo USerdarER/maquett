@@ -245,7 +245,6 @@ User-reported visual defects on imported scenes triggered an eight-round polish 
 - Building polygon clipping at bbox edge (Sutherland-Hodgman) and tree-point clipping.
 - Bevel join at sharp turns (>150°) — current miter clamp acceptable.
 - Buildings still centroid-snap (`buildings.ts:153`) — separate ticket.
-- "Water" as a separate layer toggle in `DefaultPanel.tsx` — water rides under "Trees & Greenery" today.
 - Detecting "bbox entirely in sea" (no coastlines crossing).
 
 ---

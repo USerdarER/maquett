@@ -65,6 +65,8 @@ const INITIAL_LOCKED: LockState = {
   terrain: false,
   contours: false,
   trees: false,
+  parks: false,
+  water: false,
   annotations: false,
   sections: false,
 };
@@ -151,6 +153,8 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, onSceneRead
           showContours={vis.contours}
           showTerrain={vis.terrain}
           showTrees={vis.trees}
+          showParks={vis.parks}
+          showWater={vis.water}
           lightAngle={sun.az}
           lightElevation={sun.el}
           section={tool === "section" ? section : null}
