@@ -92,6 +92,12 @@ function buildOverpassQuery(bbox: BBox): string {
   relation["water"];
   way["waterway"~"riverbank|dock"];
   relation["waterway"~"riverbank|dock"];
+  way["leisure"="swimming_pool"];
+  relation["leisure"="swimming_pool"];
+  way["amenity"="fountain"];
+  relation["amenity"="fountain"];
+  way["man_made"="reflecting_pool"];
+  relation["man_made"="reflecting_pool"];
   way["natural"="coastline"];
   node["natural"="tree"];
 );
@@ -628,6 +634,10 @@ const WATER_NATURAL = new Set(["water"]);
 const WATER_WATERWAY = new Set(["riverbank", "dock"]);
 
 const MIN_LANDSCAPE_AREA = 25; // m² — drop tiny slivers (pixel-noise OSM polys)
+// Water polygons smaller than this are classified as "small": they still render
+// as a flat slab, but they don't carve a basin into the terrain mesh. Tag-based
+// "always small" kinds (pools, fountains, reflecting pools) bypass this check.
+const SMALL_WATER_AREA_M2 = 500;
 
 function detectLandscapeKind(tags: Record<string, string>): LandscapeArea["kind"] | null {
   if (tags["landuse"] && PARK_LANDUSE.has(tags["landuse"])) return "park";
@@ -636,7 +646,22 @@ function detectLandscapeKind(tags: Record<string, string>): LandscapeArea["kind"
   if (tags["natural"] && WATER_NATURAL.has(tags["natural"])) return "water";
   if (tags["water"]) return "water";
   if (tags["waterway"] && WATER_WATERWAY.has(tags["waterway"])) return "water";
+  if (tags["leisure"] === "swimming_pool") return "water";
+  if (tags["amenity"] === "fountain") return "water";
+  if (tags["man_made"] === "reflecting_pool") return "water";
   return null;
+}
+
+// OSM frequently maps rooftop pools as a `leisure=swimming_pool` polygon
+// stacked on a `building=*` polygon — we have no z-resolution for that, so
+// rooftop pools currently plant their slab at ground elevation. Acceptable
+// limitation; ground-level pools are the visually important case.
+function isAlwaysSmallWater(tags: Record<string, string>): boolean {
+  return (
+    tags["leisure"] === "swimming_pool" ||
+    tags["amenity"] === "fountain" ||
+    tags["man_made"] === "reflecting_pool"
+  );
 }
 
 function pushLandscapeRing(
@@ -644,6 +669,7 @@ function pushLandscapeRing(
   kind: LandscapeArea["kind"],
   ringLonLat: Array<[number, number]>,
   proj: Projection,
+  tags: Record<string, string>,
 ): void {
   const ring: Array<[number, number]> = ringLonLat.map(([lon, lat]) =>
     lonLatToWorld(lon, lat, proj),
@@ -655,7 +681,14 @@ function pushLandscapeRing(
     if (first[0] === last[0] && first[1] === last[1]) ring.pop();
   }
   if (ring.length < 3) return;
-  if (polygonAreaXZ(ring) < MIN_LANDSCAPE_AREA) return;
+  const area = polygonAreaXZ(ring);
+  if (area < MIN_LANDSCAPE_AREA) return;
+  if (kind === "water") {
+    const subKind: "small" | "large" =
+      isAlwaysSmallWater(tags) || area < SMALL_WATER_AREA_M2 ? "small" : "large";
+    out.push({ kind, subKind, ring });
+    return;
+  }
   out.push({ kind, ring });
 }
 
@@ -688,7 +721,7 @@ export function osmFeaturesToLandscape(
         const node = nodeMap.get(nodeId);
         if (node) ringLonLat.push([node.lon, node.lat]);
       }
-      pushLandscapeRing(out, kind, ringLonLat, proj);
+      pushLandscapeRing(out, kind, ringLonLat, proj, tags);
       continue;
     }
 
@@ -700,7 +733,7 @@ export function osmFeaturesToLandscape(
 
       const rings = relationOuterRings(el, wayMap, nodeMap);
       for (const ring of rings) {
-        pushLandscapeRing(out, kind, ring, proj);
+        pushLandscapeRing(out, kind, ring, proj, tags);
       }
     }
   }
@@ -709,9 +742,11 @@ export function osmFeaturesToLandscape(
   for (const sea of seaPolygons) out.push(sea);
 
   const parkCount = out.filter((a) => a.kind === "park").length;
-  const waterCount = out.filter((a) => a.kind === "water").length;
+  const waterAreas = out.filter((a) => a.kind === "water");
+  const waterLarge = waterAreas.filter((a) => a.subKind !== "small").length;
+  const waterSmall = waterAreas.filter((a) => a.subKind === "small").length;
   console.debug(
-    `[osmImport] landscape: ${parkCount} park, ${waterCount} water (${out.length} total, ${seaPolygons.length} synthesised from coastline)`,
+    `[osmImport] landscape: ${parkCount} park, ${waterAreas.length} water (large=${waterLarge}, small=${waterSmall}) — ${out.length} total, ${seaPolygons.length} synthesised from coastline`,
   );
   return out;
 }
@@ -985,7 +1020,7 @@ function synthesiseSeaPolygons(
       if (first[0] === last[0] && first[1] === last[1]) ring.pop();
     }
     if (ring.length >= 3 && polygonAreaXZ(ring) >= MIN_LANDSCAPE_AREA) {
-      polygons.push({ kind: "water", ring });
+      polygons.push({ kind: "water", subKind: "large", ring });
     }
   }
 
