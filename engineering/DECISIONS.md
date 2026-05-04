@@ -595,3 +595,50 @@ User intent expressed on 2026-05-04: **all roads always visible**, including foo
 - Any new flat-on-terrain surface added later (e.g. a paved plaza or public-space layer) must pick a bias level that fits this chain or risk z-fighting. Document the chain as the single source of truth here, not in scattered comments.
 
 **Status:** Accepted. 2026-05-04. Branch `fix/roads-visible-above-parks`. Closes [#129](https://github.com/USerdarER/maquett/issues/129).
+
+---
+
+## ADR-029 — Split OSM water polygons into "large" (carve terrain) vs "small" (flat slab + 1.5 m basin walls)
+
+**Decision:** Water polygons are classified at OSM ingest via a new optional `subKind: "small" | "large"` discriminator on `LandscapeArea`. Hybrid classification (`osmImport.ts:pushLandscapeRing`):
+
+- *Always small:* `leisure=swimming_pool`, `amenity=fountain`, `man_made=reflecting_pool`.
+- *Otherwise:* small if `polygonAreaXZ(ring) < SMALL_WATER_AREA_M2` (500 m²), else large.
+
+Three new tag pairs (way + relation) are added to the Overpass query so pools, fountains, and reflecting pools actually appear in the model.
+
+| | Large water | Small water |
+|---|---|---|
+| Carves terrain via `setWaterCarvings` | yes | **no** |
+| Slab Y | `surfaceY + WATER_EPSILON` (`surfaceY` = MIN of interior heightmap samples, before carving) | `computeSmallWaterSurfaceY(ring) + PARK_EPSILON + SMALL_WATER_LIFT (0.05 m) + WATER_EPSILON` (MAX of interior samples) |
+| Side walls | none — basin geometry comes from the carving | **`SMALL_WATER_WALL_HEIGHT = 1.5 m`** terrain-coloured walls dropped per ring edge |
+| Punches holes in overlapping park polygons | yes | yes (rule unchanged) |
+
+`prepareWaterCarvings` skips `subKind === "small"`. `buildAreaSlabs` runs a third mesh loop that renders small water as a flat slab + a side-wall mesh; both go into the same `waterMeshes` list so the water layer toggle hides them together. `subKind === undefined` is treated as "large" so any persisted scenes pre-dating this field keep their original carved-basin behaviour.
+
+The 1.5 m wall depth deliberately mirrors `WATER_DEPTH` in `terrain.ts` so small and large water read as the same basin depth even though small water doesn't actually carve the heightmap. Wall material reuses the terrain colour/roughness recipe so the rim looks like an excavated cut into the soil, not a separate floating object. Walls are emitted as one quad per ring edge with vertices not shared between neighbouring edges, so corners stay sharp under `computeVertexNormals`.
+
+**Why:** ADR-021's water-polygon basin carving is correct for genuinely large water bodies (seas, oceans, rivers, large ponds) but wrong for pools, fountains, and reflecting pools — dropping the terrain 1.5 m underneath a swimming pool sitting on flat ground makes no physical sense and looks broken in cross-section. The same change had to also pull pools/fountains into the import (Overpass wasn't asking for them), and the user followed up with a second observation: the un-carved flat slab on its own read as a decal because there was no rim showing depth.
+
+The MAX-over-interior-samples surface-Y plus the additional `PARK_EPSILON + SMALL_WATER_LIFT (0.05 m)` lift solves a separate sloped-site problem: park slabs at the same XZ are draped per-vertex over `getHeight + PARK_EPSILON`, so a small-water slab using the same min-of-samples elevation as large water would dip below greenery on slopes and z-fight with it. MAX guarantees clearance over the highest interior heightmap sample; the extra lift keeps the slab visibly above any park slab covering the same patch.
+
+**Alternatives considered:**
+
+- *Keep one global "carve terrain under any water polygon" rule (status quo before this ADR).* Rejected: a swimming pool or fountain doesn't have a real basin in the elevation grid; carving 1.5 m under it produces wrong section views and surprises the user the first time they import a hotel block.
+- *Pure area threshold for classification (no tag-based whitelist).* Simpler. Rejected because OSM area tagging is unreliable for pools and fountains — a hotel courtyard pool can be larger than 500 m² but still wants the "small" treatment, and a small artificial pond can be sub-500 m² but legitimately wants carving. Tags carry the user-meaningful intent; area is the safety net for un-tagged polygons.
+- *Pure tag-based classification.* Rejected for the symmetric reason: many OSM water polygons (small ponds, residential reflecting basins) carry only `natural=water` with no semantic sub-tag — area is what we have for those.
+- *Render small water without walls, at terrain elevation.* Status of the first PR (`#133`) before the wall follow-up. Looks fine top-down but reads as a decal at architectural-massing camera angles, where rim depth is the cue that says "this is a built thing".
+- *Extrude small water as a closed solid (`ExtrudeGeometry`).* Mechanically equivalent to slab + walls, but produces a single mesh with one material — losing the terrain-coloured walls / blue water-surface split that makes the basin read as excavated soil with water inside.
+- *Carve a small basin (e.g. 0.3 m) under small water instead of zero carving.* Rejected: any carving still produces a wrong cross-section (terrain dipping under a pool that sits on flat ground), with no visible benefit over the wall-mesh approach. The wall mesh fakes the depth where it matters (oblique camera angles) and stays out of the heightmap where it would lie about the site.
+
+**Consequences:**
+
+- Pools, fountains, and reflecting pools appear in imported scenes for the first time and look like proper basins from any angle.
+- Park polygons containing a pool/fountain still get a clean hole punched (the park-hole rule from ADR-020 was extended to derive water rings from `areas` directly, capturing both small and large water — bbox-clipping doesn't affect the vertex-inside-ring test).
+- *Limitation, accepted:* `leisure=swimming_pool` polygons mapped over a `building=*` polygon (rooftop pools) plant the slab at ground elevation; the pipeline has no z-resolution for stacked features. Rare enough that the wrong rooftop-pool elevation is not worth the multi-feature stacking machinery yet.
+- *Limitation, accepted:* the 500 m² threshold is a heuristic. Misclassifications can be tuned by editing `SMALL_WATER_AREA_M2` next to `MIN_LANDSCAPE_AREA` in `osmImport.ts`.
+- Wall geometry's bottom is intentionally allowed to bury inside the terrain solid on flat ground — the visible basin lip is exactly the part of the wall that sits above surrounding ground, which is what reads as "depth" at a glance.
+
+**Status:** Accepted. 2026-05-04. Two PRs:
+- Split + small-slab loop: PR [#133](https://github.com/USerdarER/maquett/pull/133), commit `2dc7ac4`, closes [#132](https://github.com/USerdarER/maquett/issues/132).
+- Side-wall addendum: PR [#135](https://github.com/USerdarER/maquett/pull/135), closes [#134](https://github.com/USerdarER/maquett/issues/134).
