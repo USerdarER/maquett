@@ -49,10 +49,15 @@ export type RoadPath = {
 
 /**
  * A polygonal landscape feature (park, forest, water body) projected into
- * world XZ. `kind` drives renderer material selection.
+ * world XZ. `kind` drives renderer material selection. `subKind` is only
+ * meaningful for water: "large" water (seas, rivers, large ponds) carves
+ * a basin into the terrain mesh; "small" water (pools, fountains) renders
+ * as a flat slab at terrain height with no carving. Older scenes that
+ * predate the field are treated as "large" by the carving filter.
  */
 export type LandscapeArea = {
   kind: "park" | "water";
+  subKind?: "small" | "large";
   /** Open ring (last vertex != first), CCW or CW — Three.Shape handles either. */
   ring: Array<[number, number]>;
 };

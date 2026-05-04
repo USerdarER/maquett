@@ -124,6 +124,12 @@ export function prepareWaterCarvings(
   const out: WaterCarvingInput[] = [];
   for (const area of areas) {
     if (area.kind !== "water") continue;
+    // Only "large" water carves the terrain. Small water (pools, fountains,
+    // sub-threshold ponds) renders as a flat slab at terrain height in
+    // `buildAreaSlabs` and never enters the carving registry. `subKind ===
+    // undefined` is treated as "large" so any persisted scenes that pre-date
+    // this field keep their original carved-basin behaviour.
+    if (area.subKind === "small") continue;
     const ring = sutherlandHodgmanClip(area.ring, bboxClipper);
     if (ring.length < 3) continue;
     out.push({ ring, surfaceY: computeWaterSurfaceY(ring) });
@@ -134,6 +140,20 @@ export function prepareWaterCarvings(
 const WATER_SURFACE_SAMPLES = 16;
 
 function computeWaterSurfaceY(ring: Array<[number, number]>): number {
+  return computeWaterSurfaceYExtremum(ring, "min");
+}
+
+// Small water doesn't carve the terrain, so its slab Y must sit at or above
+// the highest interior ground sample (otherwise terrain pokes through on a
+// slope). Min would put the slab below the higher rim.
+function computeSmallWaterSurfaceY(ring: Array<[number, number]>): number {
+  return computeWaterSurfaceYExtremum(ring, "max");
+}
+
+function computeWaterSurfaceYExtremum(
+  ring: Array<[number, number]>,
+  mode: "min" | "max",
+): number {
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;
@@ -144,24 +164,28 @@ function computeWaterSurfaceY(ring: Array<[number, number]>): number {
     if (z < minZ) minZ = z;
     if (z > maxZ) maxZ = z;
   }
-  let minY = Infinity;
+  let extremum = mode === "min" ? Infinity : -Infinity;
+  let hit = false;
   for (let i = 0; i <= WATER_SURFACE_SAMPLES; i++) {
     for (let j = 0; j <= WATER_SURFACE_SAMPLES; j++) {
       const sx = minX + ((maxX - minX) * i) / WATER_SURFACE_SAMPLES;
       const sz = minZ + ((maxZ - minZ) * j) / WATER_SURFACE_SAMPLES;
       if (!pointInRingXZ(sx, sz, ring)) continue;
       const h = getHeight(sx, sz);
-      if (h < minY) minY = h;
+      if (mode === "min" ? h < extremum : h > extremum) extremum = h;
+      hit = true;
     }
   }
   // Tiny polygons may straddle every grid sample without an interior hit.
-  // Fall back to perimeter mean — better than +Infinity.
-  if (!Number.isFinite(minY)) {
-    let sum = 0;
-    for (const [x, z] of ring) sum += getHeight(x, z);
-    minY = sum / ring.length;
+  // Fall back to perimeter samples (use the same extremum rule there).
+  if (!hit) {
+    extremum = mode === "min" ? Infinity : -Infinity;
+    for (const [x, z] of ring) {
+      const h = getHeight(x, z);
+      if (mode === "min" ? h < extremum : h > extremum) extremum = h;
+    }
   }
-  return minY;
+  return extremum;
 }
 
 // Lift park slabs above terrain so they don't z-fight with the heightmap on
@@ -172,6 +196,11 @@ function computeWaterSurfaceY(ring: Array<[number, number]>): number {
 // renders in front of park slabs. Reverses the prior ADR-026 behavior.
 const PARK_EPSILON = 0.20;
 const WATER_EPSILON = 0.02;
+// Extra lift applied only to small-water slabs (pools, fountains, etc.) so
+// they sit clearly above the park-slab plane and the highest interior
+// terrain sample. Large water doesn't need it — it has the carved basin to
+// hide in. 5 cm is enough to read as "above" without looking floaty.
+const SMALL_WATER_LIFT = 0.05;
 
 // Side length of the rasterization cell for park polygons. 8 m is fine
 // enough to follow rolling terrain on a typical OSM site without exploding
@@ -211,10 +240,11 @@ function buildAreaSlabs(
   waterMat.side = THREE.DoubleSide;
   waterMat.shadowSide = THREE.BackSide;
 
-  // Bbox quad as a CCW convex clipper for park rings. Water rings arrive
+  // Bbox quad as a CCW convex clipper for park rings. Large-water rings arrive
   // already clipped via `carvings` (and that clipping was done in
   // `prepareWaterCarvings` so terrain.ts and landscape.ts agree on the
-  // exact polygon used for both carving and rendering).
+  // exact polygon used for both carving and rendering). Small-water rings
+  // come from `areas` directly and get clipped here.
   const bboxClipper: Array<[number, number]> | null = bounds
     ? [
         [0, 0],
@@ -224,13 +254,44 @@ function buildAreaSlabs(
       ]
     : null;
 
-  const waterRings = carvings.map((c) => c.ring);
+  // Park-hole vertex tests need EVERY water ring (large + small) so park
+  // triangles still get punched out under fountains, pools, and sub-threshold
+  // ponds. Sourcing from `areas` instead of `carvings.map(c => c.ring)`
+  // captures small water that never enters the carving registry. The bbox
+  // clip status doesn't affect the vertex-inside-ring test: any park vertex
+  // we test is already inside the bbox.
+  const waterRings: Array<Array<[number, number]>> = [];
+  for (const a of areas) if (a.kind === "water") waterRings.push(a.ring);
 
-  // Water meshes — flat slab at the carving's surfaceY + a small lift so
+  // Large-water meshes — flat slab at the carving's surfaceY + a small lift so
   // depth ties resolve against the carved terrain underneath.
   const waterMeshes: THREE.Mesh[] = [];
   for (const c of carvings) {
     const mesh = buildFlatSlab(c.ring, c.surfaceY, waterMat);
+    if (!mesh) continue;
+    mesh.receiveShadow = true;
+    waterMeshes.push(mesh);
+  }
+
+  // Small-water meshes — flat slab on top of un-modified ground (no carving).
+  // Two differences from large water:
+  //   1. surfaceY uses the MAX interior terrain sample, not the min, so on a
+  //      sloped pool/fountain site the slab clears the highest interior
+  //      ground point instead of dipping below the higher rim.
+  //   2. The slab is lifted above the park-slab plane (PARK_EPSILON) plus a
+  //      safety margin, so greenery draped on the same terrain never pokes
+  //      through the water surface where they overlap.
+  // buildFlatSlab adds its own WATER_EPSILON on top, so the final mesh Y is
+  // maxTerrain + PARK_EPSILON + SMALL_WATER_LIFT + WATER_EPSILON.
+  for (const area of areas) {
+    if (area.kind !== "water" || area.subKind !== "small") continue;
+    const ring = bboxClipper
+      ? sutherlandHodgmanClip(area.ring, bboxClipper)
+      : area.ring.slice();
+    if (ring.length < 3) continue;
+    const surfaceY =
+      computeSmallWaterSurfaceY(ring) + PARK_EPSILON + SMALL_WATER_LIFT;
+    const mesh = buildFlatSlab(ring, surfaceY, waterMat);
     if (!mesh) continue;
     mesh.receiveShadow = true;
     waterMeshes.push(mesh);
