@@ -17,7 +17,7 @@ import {
   INITIAL_SECTION,
   type SectionAxis,
   type SectionState,
-} from "../../sectionState";
+} from "../../../scene/sectionPlane";
 
 const AXES: ReadonlyArray<{ id: SectionAxis; label: string }> = [
   { id: "x", label: "X-Axis" },

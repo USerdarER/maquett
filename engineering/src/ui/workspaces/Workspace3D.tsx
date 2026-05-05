@@ -38,7 +38,7 @@ import {
 import { SelectionPanel } from "../panels/SelectionPanel";
 import { ToolPanel } from "../panels/ToolPanel";
 import { applyToolTransition, type ActiveTool } from "../toolMode";
-import { INITIAL_SECTION, type SectionState } from "../sectionState";
+import { INITIAL_SECTION, type SectionState } from "../../scene/sectionPlane";
 
 type Props = {
   vis: VisState;

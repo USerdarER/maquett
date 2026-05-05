@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { theme } from "../theme";
+import { ringAabb } from "./geometry";
 import { buildTerrainCdt, type TerrainCdt } from "./terrainMesh";
 
 function makeNoise() {
@@ -151,19 +152,11 @@ const WATER_DEPTH = 1.5; // metres — basin depth carved under each water polyg
 let activeWaterCarvings: WaterCarving[] = [];
 
 export function setWaterCarvings(carvings: WaterCarvingInput[]): void {
-  activeWaterCarvings = carvings.map((c) => {
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minZ = Infinity;
-    let maxZ = -Infinity;
-    for (const [x, z] of c.ring) {
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (z < minZ) minZ = z;
-      if (z > maxZ) maxZ = z;
-    }
-    return { ring: c.ring, surfaceY: c.surfaceY, aabb: [minX, minZ, maxX, maxZ] };
-  });
+  activeWaterCarvings = carvings.map((c) => ({
+    ring: c.ring,
+    surfaceY: c.surfaceY,
+    aabb: ringAabb(c.ring),
+  }));
 }
 
 export function resetWaterCarvings(): void {

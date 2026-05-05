@@ -24,7 +24,7 @@ import { clearPreview } from "../editing/drawMode";
 import { clearMeasureGroup } from "../editing/measureMode";
 import { useSceneInteraction, type SceneInteractionRefs } from "../editing/useSceneInteraction";
 import { tickFrameClock } from "./frameClock";
-import { buildSectionPlane, type SectionState } from "../ui/sectionState";
+import { buildSectionPlane, type SectionState } from "./sectionPlane";
 import { exportSceneToObj } from "../export/exportObj";
 import { exportSceneToDae } from "../export/exportDae";
 import type { SceneExportHandle } from "../export/types";

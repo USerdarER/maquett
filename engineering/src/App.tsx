@@ -33,8 +33,8 @@ import type { SceneExportHandle } from "./export/types";
 // MapPicker is now the cold-start landing — eager-imported so the first
 // paint shows the picker immediately, not a Suspense fallback. Phase 5
 // (import-first entry, ADR-025) supersedes the lazy-load logic from #65.
-import { MapPicker } from "./ui/MapPicker";
-import { ImportLanding } from "./ui/ImportLanding";
+import { MapPicker } from "./ui/import/MapPicker";
+import { ImportLanding } from "./ui/import/ImportLanding";
 
 const ALL_VISIBLE: VisState = {
   buildings: true,

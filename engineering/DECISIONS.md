@@ -734,3 +734,24 @@ The "scope-limited to contours and parks" caveat from ADR-030 is now resolved fo
 2. *Dark axis-aligned rectangles around water in the greenery layer.* Per-cell `polygonClipping.difference` (PR #137) can return L-shaped (non-convex) pieces when a water ring nips a cell corner. The existing fan triangulation in `buildDrapedPolygon` is only valid for convex polygons — fanning an L produces triangles that lie outside the polygon AND have mixed winding (some +Y normals, some -Y), which under `DoubleSide`+`shadowSide` rendered dark on top, exactly outlining each water AABB. Fixed in [`landscape.ts`](engineering/src/scene/landscape.ts) by tracking `didSubtract` per cell; cells where water was subtracted route through a new `triangulateConcaveRing` (cdt2d-based with per-triangle signed-area sign normalization to keep `reverseIndices` consistent). Convex (no-subtraction) cells stay on the cheap fan path. Two regression tests in [`landscape.test.ts`](engineering/src/scene/landscape.test.ts) assert every park triangle's face normal Y > 0 for both CW and CCW input ring windings around water.
 
 **Status:** Accepted. 2026-05-05. Follow-up fixes added 2026-05-05. Branch `feat/cdt-terrain-mesh`. Closes [#138](https://github.com/USerdarER/maquett/issues/138).
+
+---
+
+## ADR-032 — Module-boundary tidy-up: leaf `scene/`, dedicated `ui/import/`, polygon utils in `geometry.ts`
+
+**Decision:** Crystalise three module-boundary conventions that recent vibe-coded work had drifted from:
+
+1. *`scene/` is a leaf module.* It does not import from `ui/`. Files that are pure THREE-typed state or geometry but happen to live in `ui/` for legacy reasons get moved down. Specifically: `ui/sectionState.ts` → `scene/sectionPlane.ts`. The new name reflects what the file actually contains (plane math + state shape; no React).
+2. *Import-flow components live in `ui/import/`.* Both `MapPicker.tsx` (662 LOC) and `ImportLanding.tsx` move out of the `ui/` root into `ui/import/`. The rest of `ui/` already lives in subfolders (`ui/panels/`, `ui/shell/`, `ui/workspaces/`, `ui/widgets/`, `ui/icons/`, `ui/export/`); the import flow is now consistent with that pattern.
+3. *Pure 2D polygon utilities belong in `scene/geometry.ts`.* The module's docblock already promises React-free, THREE-free, dependency-light helpers. Moved in: `ringAabb`, `ringSignedAreaXZ`, `sutherlandHodgmanClip`, `triangulateConcaveRing`. Three hand-written AABB scans (in `landscape.ts:computeWaterSurfaceYExtremum`, `landscape.ts:buildDrapedPolygon`, and `terrain.ts:setWaterCarvings`) now go through the single `ringAabb` helper that already existed but wasn't reused.
+
+**Why:** Audit (`~/.claude/plans/i-made-some-vibe-cozy-journal.md`) found localised drift after PRs #131–#139. None of these are decisions per se — they're re-statements of the conventions in `engineering/CLAUDE.md`. Logging here so the boundary is unambiguous next time someone asks "where does this go?"
+
+**Out of scope (deferred):**
+
+- Splitting `MapPicker.tsx`'s HTTP fetching and coordinate math into `geo/mapTiles.ts` — separate, larger refactor.
+- Splitting `landscape.ts` (824 lines) into per-concern files — wait until the next feature pressures it.
+- Tests for `buildings.ts` / `roads.ts` — separate PR, higher risk.
+- Centralising the stub Paint palette into `theme.ts` — wait until the paint tool actually ships.
+
+**Status:** Accepted. 2026-05-05. Branch `chore/tidy-up-pr-140`. Closes [#140](https://github.com/USerdarER/maquett/issues/140).
