@@ -250,6 +250,14 @@ None.
 
 All 42 Vitest tests pass; `type-check` and `lint` clean.
 
+*(2026-05-04 addendum)* **Small-water split + basin walls** — two consecutive PRs against the import-pipeline polish, triggered by user feedback that fountains and swimming pools shouldn't carve a 1.5 m basin into the terrain (the rule from ADR-021 was correct for seas/rivers but wrong for pools/fountains on flat ground), and that the slab alone read as a flat decal.
+
+- **PR [#133](https://github.com/USerdarER/maquett/pull/133), commit `2dc7ac4`, closes [#132](https://github.com/USerdarER/maquett/issues/132).** Added optional `subKind: "small" | "large"` to `LandscapeArea`. Classification happens at OSM ingest (`pushLandscapeRing`), where the metric ring is already projected: "always small" for `leisure=swimming_pool` / `amenity=fountain` / `man_made=reflecting_pool`, otherwise small if `polygonAreaXZ(ring) < 500 m²`. Overpass query extended with the three new tag pairs (way + relation each). `prepareWaterCarvings` skips `subKind === "small"` so small water never enters the carving registry. `buildAreaSlabs` grew a third mesh loop that renders small water as a flat slab at `computeSmallWaterSurfaceY(ring) + PARK_EPSILON + SMALL_WATER_LIFT (0.05 m)` — MAX over interior samples (not MIN) so the slab clears the highest interior ground sample on a sloped pool/fountain site, and the extra `PARK_EPSILON + SMALL_WATER_LIFT` lift keeps the slab clear of greenery draped on the same terrain. Park-hole vertex tests now derive water rings from `areas` directly so park slabs still get holes punched under both small and large water (rule from ADR-020 unchanged). ADR-029.
+
+- **PR [#135](https://github.com/USerdarER/maquett/pull/135), closes [#134](https://github.com/USerdarER/maquett/issues/134).** Added 1.5 m vertical side walls to small-water slabs with a terrain-coloured material (`theme.terrain`, roughness 0.9, metalness 0, DoubleSide) so pools/fountains read as basins instead of decals. New `SMALL_WATER_WALL_HEIGHT = 1.5` mirrors `WATER_DEPTH` from `terrain.ts` so small and large water read as the same basin depth even though small water doesn't actually carve the heightmap. New `buildSmallWaterWalls(ring, topY, height, mat)` emits one quad per ring edge with vertices not shared between neighbours so corners stay sharp under `computeVertexNormals`. Wall top sits at `surfaceY + WATER_EPSILON` (matches the slab's actual world Y, no gap or overlap). On flat ground most of the wall buries inside the terrain solid; only the portion above surrounding ground reads as a basin lip. Walls live in the same `waterMeshes` list so the water layer toggle hides slab + walls together. ADR-029 (addendum).
+
+`type-check`, `lint`, and 55/55 vitest cases green for both PRs.
+
 ---
 
 ## Phase 1 Definition of Done

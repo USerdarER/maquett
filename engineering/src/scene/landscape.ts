@@ -201,6 +201,11 @@ const WATER_EPSILON = 0.02;
 // terrain sample. Large water doesn't need it — it has the carved basin to
 // hide in. 5 cm is enough to read as "above" without looking floaty.
 const SMALL_WATER_LIFT = 0.05;
+// Height of the vertical side walls dropped from each small-water slab edge.
+// Mirrors the WATER_DEPTH used by the large-water carving (terrain.ts) so the
+// two water types read as having the same "basin depth" even though small
+// water doesn't actually carve the heightmap.
+const SMALL_WATER_WALL_HEIGHT = 1.5;
 
 // Side length of the rasterization cell for park polygons. 8 m is fine
 // enough to follow rolling terrain on a typical OSM site without exploding
@@ -239,6 +244,18 @@ function buildAreaSlabs(
   });
   waterMat.side = THREE.DoubleSide;
   waterMat.shadowSide = THREE.BackSide;
+  // Side-wall material for small-water basins. Same colour/roughness recipe as
+  // terrain (terrain.ts:329-334) so the wall reads as a continuation of the
+  // ground material — the slab on top is the only blue surface, the rim looks
+  // like an excavated edge cut into the soil.
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: theme.terrain,
+    roughness: 0.9,
+    metalness: 0.0,
+    flatShading: false,
+  });
+  wallMat.side = THREE.DoubleSide;
+  wallMat.shadowSide = THREE.BackSide;
 
   // Bbox quad as a CCW convex clipper for park rings. Large-water rings arrive
   // already clipped via `carvings` (and that clipping was done in
@@ -295,6 +312,23 @@ function buildAreaSlabs(
     if (!mesh) continue;
     mesh.receiveShadow = true;
     waterMeshes.push(mesh);
+    // Vertical side walls. Their top edge sits at the slab's actual world Y
+    // (surfaceY + WATER_EPSILON, matching what buildFlatSlab does internally)
+    // so there's no gap or overlap between slab and rim. Walls hang down by
+    // SMALL_WATER_WALL_HEIGHT — most of that height ends up buried in the
+    // terrain solid on flat ground, only the portion that sits above the
+    // surrounding heightmap is visible as a basin lip.
+    const wallTopY = surfaceY + WATER_EPSILON;
+    const walls = buildSmallWaterWalls(
+      ring,
+      wallTopY,
+      SMALL_WATER_WALL_HEIGHT,
+      wallMat,
+    );
+    if (walls) {
+      walls.receiveShadow = true;
+      waterMeshes.push(walls);
+    }
   }
 
   // Park meshes — clip rings to bbox, drape with water-ring subtraction.
@@ -337,6 +371,46 @@ function buildFlatSlab(
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.y = surfaceY + WATER_EPSILON;
   return mesh;
+}
+
+/**
+ * Vertical side walls for a small-water basin (pool, fountain, reflecting
+ * pool). One quad per ring edge, hanging from `topY` down `height` metres.
+ * Each edge is its own pair of vertices so adjacent edges don't share a
+ * normal — corners stay sharp instead of being smoothed by `computeVertexNormals`,
+ * which is the right look for a built basin rim.
+ *
+ * Material is THREE.DoubleSide (it's the terrain-look material), so we don't
+ * need to detect ring winding to point normals outward — both faces render.
+ */
+function buildSmallWaterWalls(
+  ring: Array<[number, number]>,
+  topY: number,
+  height: number,
+  mat: THREE.MeshStandardMaterial,
+): THREE.Mesh | null {
+  if (ring.length < 3) return null;
+  const bottomY = topY - height;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    const base = positions.length / 3;
+    // Per-edge quad: [topA, botA, topB, botB]. Vertices are not shared with
+    // neighbouring edges so each edge gets its own face normal pair.
+    positions.push(a[0], topY, a[1]);
+    positions.push(a[0], bottomY, a[1]);
+    positions.push(b[0], topY, b[1]);
+    positions.push(b[0], bottomY, b[1]);
+    indices.push(base, base + 1, base + 2);
+    indices.push(base + 2, base + 1, base + 3);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, mat);
 }
 
 /**
