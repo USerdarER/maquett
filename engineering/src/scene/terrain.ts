@@ -359,6 +359,26 @@ function generateContourSegmentsRect(
       const z0 = j * stepZ;
       const x1 = (i + 1) * stepX;
       const z1 = (j + 1) * stepZ;
+
+      // Skip cells fully inside or straddling any water carving. The carving
+      // step function would otherwise be reconstructed as a smooth ramp by
+      // marching squares — at a different XZ than the terrain mesh's own
+      // reconstruction (different grid resolution), producing the drifting
+      // staircase contours along shorelines visible at large lakes. Cells
+      // fully inside also yield a useless flat-floor contour at surfaceY -
+      // WATER_DEPTH. Small water doesn't carve terrain so it isn't tested.
+      let skip = false;
+      for (const c of activeWaterCarvings) {
+        if (x1 < c.aabb[0] || x0 > c.aabb[2] || z1 < c.aabb[1] || z0 > c.aabb[3]) continue;
+        const c00 = pointInRingXZ(x0, z0, c.ring);
+        const c10 = pointInRingXZ(x1, z0, c.ring);
+        const c01 = pointInRingXZ(x0, z1, c.ring);
+        const c11 = pointInRingXZ(x1, z1, c.ring);
+        const inside = (c00 ? 1 : 0) + (c10 ? 1 : 0) + (c01 ? 1 : 0) + (c11 ? 1 : 0);
+        if (inside === 4 || (inside > 0 && inside < 4)) { skip = true; break; }
+      }
+      if (skip) continue;
+
       const h00 = getCarvedHeight(x0, z0);
       const h10 = getCarvedHeight(x1, z0);
       const h01 = getCarvedHeight(x0, z1);
