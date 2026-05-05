@@ -87,4 +87,114 @@ describe("buildLandscapeGroup — park vs water clipping", () => {
     const verts = collectParkVertices(groups.parks);
     expect(verts.length).toBeGreaterThan(0);
   });
+
+  // Y component of (b - a) × (c - a). Positive => face points up; negative
+  // => face points down (renders dark on top, lit on bottom). Park slabs
+  // are draped on terrain — every triangle must face up. Only x and z of
+  // the cross product feed the Y component, so y-deltas are unused.
+  function triangleFaceNormalY(
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+  ): number {
+    const ux = b[0] - a[0];
+    const uz = b[2] - a[2];
+    const vx = c[0] - a[0];
+    const vz = c[2] - a[2];
+    return uz * vx - ux * vz;
+  }
+
+  function collectParkTriangleNormalsY(parks: THREE.Group): number[] {
+    const out: number[] = [];
+    parks.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const pos = obj.geometry.getAttribute("position");
+      const idx = obj.geometry.getIndex();
+      if (!idx) return;
+      for (let i = 0; i < idx.count; i += 3) {
+        const ia = idx.getX(i);
+        const ib = idx.getX(i + 1);
+        const ic = idx.getX(i + 2);
+        const a: [number, number, number] = [pos.getX(ia), pos.getY(ia), pos.getZ(ia)];
+        const b: [number, number, number] = [pos.getX(ib), pos.getY(ib), pos.getZ(ib)];
+        const c: [number, number, number] = [pos.getX(ic), pos.getY(ic), pos.getZ(ic)];
+        out.push(triangleFaceNormalY(a, b, c));
+      }
+    });
+    return out;
+  }
+
+  // Regression: PR #137 introduced polygon-clipping difference for park ∩
+  // water. polygon-clipping always emits outer rings CCW, but
+  // Sutherland-Hodgman (used elsewhere in buildDrapedPolygon) preserves
+  // input winding. The `reverseIndices` flip was calibrated once per ring,
+  // so cells inside a water AABB had their park triangles wound backward —
+  // producing the dark axis-aligned rectangles around lakes in greenery.
+  // Every park triangle must face +Y regardless of input ring winding OR
+  // whether its source cell ran polygon-clipping difference.
+  it("park face normals point +Y with a CW park ring around water", () => {
+    const park: LandscapeArea = {
+      kind: "park",
+      // CW ring (signed area negative) — the case the bug manifested in.
+      ring: [
+        [10, 10],
+        [10, 90],
+        [90, 90],
+        [90, 10],
+      ],
+    };
+    const water: LandscapeArea = {
+      kind: "water",
+      subKind: "small",
+      ring: [
+        [40, 40],
+        [60, 40],
+        [60, 60],
+        [40, 60],
+      ],
+    };
+    const groups = buildLandscapeGroup(
+      [park, water],
+      [],
+      { width: 100, height: 100 },
+    );
+    const ys = collectParkTriangleNormalsY(groups.parks);
+    expect(ys.length).toBeGreaterThan(0);
+    for (const y of ys) {
+      expect(y).toBeGreaterThan(0);
+    }
+  });
+
+  it("park face normals point +Y with a CCW park ring around water", () => {
+    const park: LandscapeArea = {
+      kind: "park",
+      // CCW ring (signed area positive) — the prior happy path.
+      ring: [
+        [10, 10],
+        [90, 10],
+        [90, 90],
+        [10, 90],
+      ],
+    };
+    const water: LandscapeArea = {
+      kind: "water",
+      subKind: "small",
+      ring: [
+        [40, 40],
+        [60, 40],
+        [60, 60],
+        [40, 60],
+      ],
+    };
+    const groups = buildLandscapeGroup(
+      [park, water],
+      [],
+      { width: 100, height: 100 },
+    );
+    const ys = collectParkTriangleNormalsY(groups.parks);
+    expect(ys.length).toBeGreaterThan(0);
+    for (const y of ys) {
+      expect(y).toBeGreaterThan(0);
+    }
+  });
 });

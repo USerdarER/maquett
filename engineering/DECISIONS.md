@@ -679,3 +679,58 @@ Scope-limited to contours and parks — the terrain mesh itself still uses the u
 - *Limitation, accepted:* the per-cell `polygon-clipping.difference` produces a MultiPolygon whose holes (entire water polygons fitting inside a single 8 m cell) are dropped. Vanishingly rare in OSM data.
 
 **Status:** Accepted. 2026-05-05. Branch `fix/contour-park-shoreline-alignment`. Closes [#136](https://github.com/USerdarER/maquett/issues/136).
+
+---
+
+## ADR-031 — Constrained Delaunay Triangulation for terrain mesh, contours, and water slabs
+
+**Decision:** Replace the uniform-grid PlaneGeometry-style terrain mesh and the marching-squares contour generator with a single Constrained Delaunay Triangulation. Water carving rings are inserted as constraint edges, so the shoreline appears as exact triangle edges. Contours run on the same triangulation via marching triangles; water slabs triangulate via the same library.
+
+- *Pure data layer.* New module [`terrainMesh.ts`](engineering/src/scene/terrainMesh.ts) builds the CDT from a PSLG (perimeter sample points + carving rings + interior grid points), runs `clean-pslg` to repair real-world OSM messiness (duplicate vertices, T-junctions, self-intersections), then `cdt2d(..., {exterior:false})` to drop triangles outside the perimeter and inside any carving in one step (parity rule).
+- *Three.js wrapper.* [`buildTerrainMesh`](engineering/src/scene/terrain.ts) becomes a thin shell around `buildTerrainCdt` — it dumps CDT vertices/triangles into a BufferGeometry top, walks the per-side `perimeterIndices` arrays to quad-strip the four side walls (top Y copied from the matching CDT vertex so the seam is crack-free), and emits a 4-corner base. The CDT mesh is cached in `activeTerrainCdt` so contours read the exact same triangulation.
+- *Contours.* [`buildContourGroup`](engineering/src/scene/terrain.ts) now runs marching triangles on the cached CDT — for each triangle, find the two edges crossed by each contour level and emit one segment. No `pointInRingXZ` filtering needed: triangles physically cannot straddle a constraint edge, so contours never cross a shoreline. The bbox-scaled `lift` heuristic is gone — contour endpoints lie exactly on the terrain mesh, so a fixed 0.05 m offset suffices.
+- *Water slabs.* [`buildFlatSlab`](engineering/src/scene/landscape.ts) switches from `THREE.ShapeGeometry` to `cdt2d`. Vertex Y is baked at construction so there's no per-frame `position.y` translation.
+- *Cell-size heuristic.* The prior `segs = min(2·RES, max(RES, 2·longest))` was tuned for free PlaneGeometry index-buffer setup. Under O(N log N) CDT, sampling a small bbox at 0.5 m cells (40 k+ grid points on 100×100) makes import slow without visible quality gain. Replaced with `cellSize = max(longest / TERRAIN_RES, 4)` — a 4 m floor that keeps small-bbox import fast and lets large bboxes scale to ~7-8 m cells naturally.
+
+Two runtime deps added: `cdt2d@^1.0.0` (~30 KB MIT — the triangulator) and `clean-pslg@^1.1.2` (~20 KB MIT — PSLG sanitiser cdt2d's README explicitly recommends for real-world data). Plus `buffer@^6.0.3` (~10 KB) as a transitive browser polyfill: `clean-pslg → box-intersect → typedarray-pool → require('buffer')`. Without it, Vite externalises `buffer` and `pool.free()` throws on first use in the browser. The bundle grows by ~27 KB minified — acceptable.
+
+ADR-031 supersedes ADR-030's contour cell-skip filter and most of its rationale. The polygon-Boolean park subtraction (the other half of ADR-030) is kept for now — see Out-of-scope below.
+
+**Why:** ADR-030 fixed the *visible* artefacts (drifting contours, park fringes overshooting water) by *filtering* uniform-grid samplers. The underlying problem was that each sampler reconstructed the carving step function on its own grid, producing different staircases that didn't align with each other or the ring. CDT removes the reconstruction: the ring IS in the mesh, exactly. Three concrete consequences:
+
+1. **Terrain shoreline is a sharp vertical edge.** No staircase cliff approximation — adjacent triangles share the constraint edge as their common edge, with one triangle's vertex at DEM height and the other's at basin-floor height.
+2. **Contours align with terrain by construction.** Marching triangles emits segments that lie exactly on the same triangle planes the terrain mesh shows. The "two grids reconstructing the same step function differently" failure mode no longer exists.
+3. **Basin floor is no longer triangulated by terrain.** `cdt2d` with `{exterior:false}` plus inner constraint loops drops those triangles automatically; the water mesh covers the area. Net mesh size shrinks at carved bboxes.
+
+The "scope-limited to contours and parks" caveat from ADR-030 is now resolved for the terrain side. The terrain mesh's carved basin wall — flagged as the remaining staircase in ADR-030 — is gone.
+
+**Alternatives considered:**
+
+- *Status quo (ADR-030 alone).* Works visually but doesn't generalise: any future feature that samples carved height on a third grid (shadow projection, GIS overlay, contour labels) would inherit the same staircase. CDT solves it once at the geometry level. Rejected because we'll keep paying the alignment-by-filtering cost otherwise.
+- *Increase grid resolution.* Staircase steps shrink but never vanish. Triangle count grows quadratically — raycasting and exports degrade. Doesn't help park alignment.
+- *CDT for parks too in this ADR.* Cleanly removes the polygon-clipping-per-cell path and the 8 m grid altogether. Deferred: the migration mechanics differ (per-ring CDT with water as holes vs single CDT for the bbox) and ADR-030's polygon-clipping path is acceptable. See Out of scope.
+- *Pick a different CDT library.* `poly2tri.js` is the main alternative — slightly larger API, no PSLG sanitiser. cdt2d wins on `{exterior:false}` (handles holes via the parity rule in one call) and a smaller dep tree.
+
+**Consequences:**
+
+- Visible: shoreline cliffs are sharp; contour lines stop exactly at the shore (no one-cell gap, no parallel staircase); basin-floor flat-line contours from ADR-030 are gone.
+- The ADR-030 cell-skip filter and the bbox-scaled `lift` heuristic are removed. `getCarvedHeight` and `CONTOUR_RES` are deleted (unused after the contour rewrite).
+- Three new runtime deps (`cdt2d`, `clean-pslg`, `buffer`). Bundle +27 KB minified, +5 KB gzipped. License: MIT.
+- New unit-test file [`terrainMesh.test.ts`](engineering/src/scene/terrainMesh.test.ts) (18 tests) exercises the pure CDT builder. [`terrain.contour.test.ts`](engineering/src/scene/terrain.contour.test.ts) was retargeted to the new pipeline; the strict "no endpoints inside ring" assertion was relaxed to "on-ring or strictly outside" because contour endpoints in CDT can land EXACTLY on a constraint edge (where `pointInRingXZ`'s ray-cast tie-break reports them as inside). [`landscape.test.ts`](engineering/src/scene/landscape.test.ts) gained two face-normal regression tests covering the dark-rectangles bug (see Follow-up fixes below).
+- *Limitation, accepted:* `cdt2d` is at v1.0.0 with no recent releases (2017). The package is small (~600 LoC core) and stable; can be forked if upstream goes dark. Not betting on future updates.
+- *Limitation, accepted:* CDT runs on every import. Empirically <500 ms on a Central Park-scale bbox; acceptable for one-time import. Interactive terrain editing (Phase 4+) will need an incremental CDT or re-triangulation budget.
+- *Limitation, accepted:* `cleanPSLG` may renumber points when it splits T-junctions, so `perimeterIndices` arrays are rebuilt from the cleaned point list (via `pickSide`) rather than tracked during construction.
+
+**Out of scope (deferred):**
+
+- Park rings via per-ring CDT with water rings as holes — removes the per-cell `polygon-clipping.difference` and the 8 m park grid. Independent change; ADR-030's behaviour is acceptable for now.
+- Adaptive Steiner-point insertion (curvature-driven density). No evidence today that 4 m cells look polygonal where they shouldn't.
+- Removing the residual `polygonOffset` biases on park/water materials now that geometry no longer overlaps. Verify visually first.
+- Removing `polygon-clipping` once parks migrate (Phase 2 cleanup).
+
+**Follow-up fixes (caught during integration on Central Park):**
+
+1. *Sawtooth shoreline cliff coverage on large-water rings.* `pointInRingXZ` (PNPoly ray-cast) returns arbitrary inside/outside for points exactly on a ring edge — so ring vertices and `cleanPSLG`-inserted T-junction splits alternately landed at basin-floor or terrain height, producing intermittent cliff panels with flat-grass wedges between them. Fixed in [`terrainMesh.ts`](engineering/src/scene/terrainMesh.ts) by adding `pointOnRingSegmentXZ` (point-to-segment distance with `RING_EPS = 1e-3 m` slack for `cleanPSLG` numeric drift). Every ring-boundary point now deterministically classifies as "in carving", regardless of PNPoly's tie-break. Two new tests in [`terrainMesh.test.ts`](engineering/src/scene/terrainMesh.test.ts) cover slanted (non-axis-aligned) rings — the worst case for PNPoly tie-break.
+2. *Dark axis-aligned rectangles around water in the greenery layer.* Per-cell `polygonClipping.difference` (PR #137) can return L-shaped (non-convex) pieces when a water ring nips a cell corner. The existing fan triangulation in `buildDrapedPolygon` is only valid for convex polygons — fanning an L produces triangles that lie outside the polygon AND have mixed winding (some +Y normals, some -Y), which under `DoubleSide`+`shadowSide` rendered dark on top, exactly outlining each water AABB. Fixed in [`landscape.ts`](engineering/src/scene/landscape.ts) by tracking `didSubtract` per cell; cells where water was subtracted route through a new `triangulateConcaveRing` (cdt2d-based with per-triangle signed-area sign normalization to keep `reverseIndices` consistent). Convex (no-subtraction) cells stay on the cheap fan path. Two regression tests in [`landscape.test.ts`](engineering/src/scene/landscape.test.ts) assert every park triangle's face normal Y > 0 for both CW and CCW input ring windings around water.
+
+**Status:** Accepted. 2026-05-05. Follow-up fixes added 2026-05-05. Branch `feat/cdt-terrain-mesh`. Closes [#138](https://github.com/USerdarER/maquett/issues/138).
