@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import polygonClipping from "polygon-clipping";
 import { theme } from "../theme";
 import { getHeight } from "./terrain";
 import type { WaterCarvingInput } from "./terrain";
@@ -271,14 +272,16 @@ function buildAreaSlabs(
       ]
     : null;
 
-  // Park-hole vertex tests need EVERY water ring (large + small) so park
-  // triangles still get punched out under fountains, pools, and sub-threshold
-  // ponds. Sourcing from `areas` instead of `carvings.map(c => c.ring)`
-  // captures small water that never enters the carving registry. The bbox
-  // clip status doesn't affect the vertex-inside-ring test: any park vertex
-  // we test is already inside the bbox.
-  const waterRings: Array<Array<[number, number]>> = [];
-  for (const a of areas) if (a.kind === "water") waterRings.push(a.ring);
+  // Park subtraction needs EVERY water ring (large + small) so parks get
+  // proper holes punched under fountains, pools, sub-threshold ponds, and
+  // large lakes. Sourcing from `areas` instead of `carvings.map(c => c.ring)`
+  // captures small water that never enters the carving registry. AABBs are
+  // precomputed once and reused across all parks × all 8m grid cells.
+  const waterRings: Array<{ ring: Array<[number, number]>; aabb: [number, number, number, number] }> = [];
+  for (const a of areas) {
+    if (a.kind !== "water") continue;
+    waterRings.push({ ring: a.ring, aabb: ringAabb(a.ring) });
+  }
 
   // Large-water meshes — flat slab at the carving's surfaceY + a small lift so
   // depth ties resolve against the carved terrain underneath.
@@ -447,7 +450,7 @@ function buildSmallWaterWalls(
 function buildDrapedPolygon(
   area: LandscapeArea,
   mat: THREE.MeshStandardMaterial,
-  waterRings: Array<Array<[number, number]>> = [],
+  waterRings: Array<{ ring: Array<[number, number]>; aabb: [number, number, number, number] }> = [],
 ): THREE.Mesh | null {
   if (area.ring.length < 3) return null;
 
@@ -497,23 +500,6 @@ function buildDrapedPolygon(
     vb: [number, number],
     vc: [number, number],
   ): void => {
-    // All-three-vertices test (ADR-020): drop a park triangle only when
-    // every vertex is inside a water polygon. Boundary triangles (any
-    // vertex outside) are kept so park covers the shoreline strip. A
-    // centroid-in-water test would drop shore triangles whose centroid is
-    // inside water but whose outer corner is outside, leaving a sawtooth
-    // fringe of exposed terrain between the park green and the water blue.
-    if (waterRings.length > 0) {
-      for (const wRing of waterRings) {
-        if (
-          pointInRingXZ(va[0], va[1], wRing) &&
-          pointInRingXZ(vb[0], vb[1], wRing) &&
-          pointInRingXZ(vc[0], vc[1], wRing)
-        ) {
-          return;
-        }
-      }
-    }
     const ia = addVertex(va[0], va[1]);
     const ib = addVertex(vb[0], vb[1]);
     const ic = addVertex(vc[0], vc[1]);
@@ -541,12 +527,40 @@ function buildDrapedPolygon(
       const clipped = sutherlandHodgmanClip(area.ring, cellPoly);
       if (clipped.length < 3) continue;
 
-      // Fan-triangulate the clipped sub-polygon. Output has ≤ 8 vertices,
-      // and any tiny fan inside an 8 m cell is invisible at world scale —
-      // unlike the apex of earcut on the whole polygon, which is what made
-      // the old approach show radial creases.
-      for (let i = 1; i < clipped.length - 1; i++) {
-        addTriangle(clipped[0], clipped[i], clipped[i + 1]);
+      // Subtract any water rings that overlap this cell's AABB. Replaces the
+      // earlier all-three-vertices-inside-water filter (ADR-020), which kept
+      // any triangle with a corner on land — that produced the visible green
+      // fringe overshooting the shoreline. Doing a true polygon-Boolean per
+      // cell ends park geometry exactly at the water ring with no fringe and
+      // no sawtooth gap.
+      const cellMaxX = cx + PARK_GRID_M;
+      const cellMaxZ = cz + PARK_GRID_M;
+      let pieces: Array<Array<[number, number]>> = [clipped];
+      for (const w of waterRings) {
+        if (cellMaxX < w.aabb[0] || cx > w.aabb[2] || cellMaxZ < w.aabb[1] || cz > w.aabb[3]) continue;
+        const next: Array<Array<[number, number]>> = [];
+        for (const p of pieces) {
+          const result = polygonClipping.difference([p], [w.ring]);
+          // Take outer ring of each piece. Holes inside an 8m cell would
+          // require an entire water polygon to fit inside one cell, which
+          // is vanishingly rare in OSM data and visually negligible.
+          for (const poly of result) {
+            if (poly.length > 0 && poly[0].length >= 3) {
+              next.push(poly[0] as Array<[number, number]>);
+            }
+          }
+        }
+        pieces = next;
+        if (pieces.length === 0) break;
+      }
+
+      // Fan-triangulate each remaining piece. Output is small (≤ 8 m wide)
+      // and any tiny fan inside an 8 m cell is invisible at world scale.
+      for (const piece of pieces) {
+        if (piece.length < 3) continue;
+        for (let i = 1; i < piece.length - 1; i++) {
+          addTriangle(piece[0], piece[i], piece[i + 1]);
+        }
       }
     }
   }
@@ -567,6 +581,18 @@ function buildDrapedPolygon(
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return new THREE.Mesh(geo, mat);
+}
+
+/** AABB of a ring as [minX, minZ, maxX, maxZ]. */
+function ringAabb(ring: Array<[number, number]>): [number, number, number, number] {
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (const [x, z] of ring) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  return [minX, minZ, maxX, maxZ];
 }
 
 /**

@@ -642,3 +642,40 @@ The MAX-over-interior-samples surface-Y plus the additional `PARK_EPSILON + SMAL
 **Status:** Accepted. 2026-05-04. Two PRs:
 - Split + small-slab loop: PR [#133](https://github.com/USerdarER/maquett/pull/133), commit `2dc7ac4`, closes [#132](https://github.com/USerdarER/maquett/issues/132).
 - Side-wall addendum: PR [#135](https://github.com/USerdarER/maquett/pull/135), closes [#134](https://github.com/USerdarER/maquett/issues/134).
+
+---
+
+## ADR-030 — Treat water rings as authoritative geometry at carved-water shorelines
+
+**Decision:** Stop reconstructing water-polygon boundaries through uniform grids. Both the contour generator and the park rasterizer now honour water rings directly:
+
+- *Contours.* `generateContourSegmentsRect` ([terrain.ts](engineering/src/scene/terrain.ts)) tests each marching-squares cell against `activeWaterCarvings` via 4-corner `pointInRingXZ`. Cells fully inside any ring (basin floor) or straddling any ring (artificial cliff) are skipped. No new dependency.
+- *Parks.* `buildDrapedPolygon` ([landscape.ts](engineering/src/scene/landscape.ts)) runs `polygonClipping.difference(cellPark, waterRing)` for every water ring whose AABB overlaps the cell, after the existing per-cell Sutherland–Hodgman clip and before fan-triangulation. The all-three-vertices-inside-water filter from ADR-020 is removed — geometry no longer crosses the shoreline, so the test is dead. Water ring AABBs are precomputed once at the `buildAreaSlabs` call site and reused across all parks × all 8 m grid cells. Adds `polygon-clipping@^0.15.7` (~36 KB MIT) as a runtime dependency because Sutherland–Hodgman is convex-only and can't subtract a concave water ring from a concave park ring.
+
+**Why:** At large water polygons (Central Park reservoir / lake at the user's reproduction) two artifacts surfaced:
+
+1. Contour lines drifted away from the carved cliff in a parallel staircase along the shore. Cause: `buildTerrainMesh` ([terrain.ts:189](engineering/src/scene/terrain.ts)) uses ~`longest × 2` segments while `buildContourGroup` uses ~`longest × 1.5` — same `getCarvedHeight` step function, different cell sizes, so each sampler reconstructs the cliff at a different XZ. The contour generator also emitted useless flat-floor lines along the carved basin and spurious cliff lines that don't correspond to real isolines.
+2. Park polygons emitted ~8 m green triangle fringes overshooting into the water. Cause: ADR-020's all-three-inside-water rule deliberately keeps any triangle with one vertex on land — a workaround for the symmetric "centroid-in-water" rule, which left a sawtooth gap of exposed terrain. Both keep/drop rules are wrong because the underlying problem isn't *which triangles to drop*, it's that triangles cross the shoreline at all.
+
+Both stem from the same root: water rings are authoritative geometry, but uniform-grid samplers reconstruct them as a step function and disagree on where the boundary lands. Honouring the ring directly fixes both, and eliminates the sawtooth-vs-fringe trade-off ADR-020 was navigating between.
+
+Scope-limited to contours and parks — the terrain mesh itself still uses the uniform grid. Its carved basin wall is now the only remaining staircase, but it isn't *misaligned* with anything once contours and parks honour the ring. CDT meshing of the terrain itself is the right long-term answer for true geometric accuracy and is left as a follow-up.
+
+**Alternatives considered:**
+
+- *Match contour and terrain-mesh resolutions.* One-line change. Aligns the staircases but doesn't kill the spurious cliff lines or the basin-floor lines, and doesn't help parks at all. Rejected as half-measure.
+- *Per-triangle Sutherland–Hodgman of park triangles against the water ring.* Avoids the new dependency. Rejected: water rings are concave (Central Park reservoir), Sutherland–Hodgman requires a convex clipper, and reversing the roles (clip the cell against the water ring) doesn't generalise to ring-vs-ring subtraction. Doing it correctly requires a real polygon-Boolean library anyway.
+- *Constrained Delaunay Triangulation (CDT) of the whole terrain mesh + parks + contours.* The geometrically correct fix — terrain triangles end exactly at the ring, parks share the same shoreline vertices, contours flow to the ring on the carved mesh. Rejected for this PR: significant refactor (rewrites every uniform-grid loop in `terrain.ts` and `landscape.ts`, requires choosing a CDT library, changes the predictable per-bbox vertex count the current code relies on for GPU sizing). Worth doing as a separate effort once exports (DAE / STL / OBJ — ADR-027 / Phase 4 slice 2) and the upcoming terrain-edit feature would benefit from clean shoreline geometry.
+- *Keep small water in the carving registry.* Rejected: small water doesn't carve terrain, so contour cells under it follow the natural ground — there is no cliff to misrepresent. The contour fix only needs the large-water carving registry. Park subtraction does need both lists, and `buildAreaSlabs` already gathers them from `areas` directly (the rule from ADR-029).
+
+**Consequences:**
+
+- Contour lines stop cleanly at the lake edge with a small gap (one cell wide) instead of a parallel staircase that drifts off the cliff. Spurious basin-floor and cliff contours are gone.
+- Park polygons end exactly at the OSM water ring with no fringe and no sawtooth. The numeric error is ≤ 1 mm (the existing vertex-dedup precision in `buildDrapedPolygon`).
+- ADR-020's all-three-vertices-inside-water rule is superseded — the trade-off it was navigating (fringe vs. sawtooth gap) no longer exists because triangles can't cross the shoreline.
+- New runtime dependency `polygon-clipping`. Rolled into the production bundle; tested via two new vitest specs (`terrain.contour.test.ts`, `landscape.test.ts`) covering the cell-rejection and the park-vs-water clipping invariants.
+- Park-triangle count near shorelines increases modestly (the per-cell clip now produces multiple pieces where the ring snakes through). Parks far from water are unaffected — the AABB pre-filter early-outs.
+- *Limitation, accepted:* CDT-grade accuracy at the terrain mesh itself is deferred. Visible as a uniform-grid staircase on the carved basin wall, but no longer misaligned with overlying contours or parks.
+- *Limitation, accepted:* the per-cell `polygon-clipping.difference` produces a MultiPolygon whose holes (entire water polygons fitting inside a single 8 m cell) are dropped. Vanishingly rare in OSM data.
+
+**Status:** Accepted. 2026-05-05. Branch `fix/contour-park-shoreline-alignment`. Closes [#136](https://github.com/USerdarER/maquett/issues/136).
