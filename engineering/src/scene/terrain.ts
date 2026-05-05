@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { theme } from "../theme";
-import { pointInRingXZ } from "./geometry";
+import { buildTerrainCdt, type TerrainCdt } from "./terrainMesh";
 
 function makeNoise() {
   const perm = new Uint8Array(512);
@@ -91,7 +91,6 @@ export function resetHeightFn(): void {
 }
 
 export const TERRAIN_RES = 200;
-export const CONTOUR_RES = 150;
 export const CONTOUR_INTERVAL = 1;
 
 const DEFAULT_TERRAIN_W = 100;
@@ -171,151 +170,149 @@ export function resetWaterCarvings(): void {
   activeWaterCarvings = [];
 }
 
-/**
- * Terrain elevation with water carving applied. Identical to `getHeight`
- * outside any water polygon; returns `surfaceY - WATER_DEPTH` inside one.
- * Used by the terrain mesh and contour generator so they share one carved
- * surface; landscape's water mesh queries the surface elevation directly,
- * not via this function.
- */
-function getCarvedHeight(x: number, z: number): number {
-  for (const c of activeWaterCarvings) {
-    if (x < c.aabb[0] || x > c.aabb[2] || z < c.aabb[1] || z > c.aabb[3]) continue;
-    if (pointInRingXZ(x, z, c.ring)) return c.surfaceY - WATER_DEPTH;
-  }
-  return activeGetHeight(x, z);
+// Cache of the most recently built terrain CDT mesh. Marching-triangles
+// contour generation reads this so contours run on the exact same triangulation
+// as the terrain — alignment is by construction. Same single-instance caveat
+// as activeGetHeight applies; reset implicitly on each buildTerrainMesh call.
+let activeTerrainCdt: TerrainCdt | null = null;
+
+/** The CDT mesh built by the most recent buildTerrainMesh call, or null
+ *  before the first call. Read by buildContourGroup. */
+export function getActiveTerrainCdt(): TerrainCdt | null {
+  return activeTerrainCdt;
 }
 
 export function buildTerrainMesh(): THREE.Mesh {
-  // Closed solid (heightmap top + 4 vertical walls + flat base), so the
-  // terrain reads as a 3D massing model rather than a paper-thin sheet.
+  // Closed solid (CDT top + 4 vertical walls + flat base), so the terrain
+  // reads as a 3D massing model rather than a paper-thin sheet.
   //
-  // Subdivision count scales with the larger dimension so vertex spacing stays
-  // ~constant in metres regardless of bbox size. Capped at 2× default to keep
-  // GPU cost predictable on large bboxes.
+  // Top is a Constrained Delaunay Triangulation with water carving rings as
+  // exact constraint edges (ADR-031). Triangles inside any carving are dropped
+  // in cdt2d via {exterior:false}; the water mesh covers that region.
+  //
+  // Cell-size heuristic for CDT: floor at 4 m. The prior PlaneGeometry used
+  // 0.5 m cells on small bboxes (free index-buffer setup), but cdt2d is
+  // O(N log N) so dense over-sampling isn't free — and 0.5 m is far below the
+  // visual scale at which terrain detail reads (~50 m undulations). A 4 m
+  // floor keeps small-bbox import fast (~600 grid points on 100×100) while
+  // larger bboxes scale up to ~7-8 m cells naturally via the longest/RES term.
   const W = activeTerrainW;
   const H = activeTerrainH;
   const longest = Math.max(W, H);
-  const segs = Math.min(TERRAIN_RES * 2, Math.max(TERRAIN_RES, Math.round(longest * 2)));
-  const N = segs + 1;
+  const cellSize = Math.max(longest / TERRAIN_RES, 4);
 
-  const vertCount = N * N + 8 * N + 4;
-  const triCount = 2 * segs * segs + 8 * segs + 2;
-  const positions = new Float32Array(vertCount * 3);
-  // Vertex count exceeds Uint16 (>65k) at large bboxes — must be Uint32.
-  const indices = new Uint32Array(triCount * 3);
+  const cdt = buildTerrainCdt({
+    width: W,
+    height: H,
+    cellSize,
+    carvings: activeWaterCarvings,
+    heightFn: activeGetHeight,
+    basinDepth: WATER_DEPTH,
+  });
+  activeTerrainCdt = cdt;
 
-  // Position-buffer regions: TOP, then 4 walls, then bottom.
-  const wallWBase = N * N;
-  const wallEBase = wallWBase + 2 * N;
-  const wallSBase = wallEBase + 2 * N;
-  const wallNBase = wallSBase + 2 * N;
-  const bottomBase = wallNBase + 2 * N;
+  // --- Buffer sizing ------------------------------------------------------
+  const topVertCount = cdt.vertices.length;
+  const topTriCount = cdt.triangles.length;
 
-  // Top grid. Track relief here to avoid a second pass.
+  // Track terrain relief from the CDT-sampled heights. Inside-carving vertices
+  // (basin floor) skew minH low — that's intentional, the wall base wants to
+  // sit below the deepest point so the basin walls are fully enclosed.
   let minH = Infinity;
   let maxH = -Infinity;
-  for (let j = 0; j <= segs; j++) {
-    for (let i = 0; i <= segs; i++) {
-      const x = (i / segs) * W;
-      const z = (j / segs) * H;
-      const y = getCarvedHeight(x, z);
-      if (y < minH) minH = y;
-      if (y > maxH) maxH = y;
-      const o = (j * N + i) * 3;
-      positions[o] = x;
-      positions[o + 1] = y;
-      positions[o + 2] = z;
-    }
+  for (let i = 0; i < topVertCount; i++) {
+    const y = cdt.heights[i];
+    if (y < minH) minH = y;
+    if (y > maxH) maxH = y;
   }
-
-  // baseDepth: ~half the visible relief, capped to 5% of the bbox horizontal
-  // extent so dramatic DEMs don't produce a base taller than the site is wide.
-  // 2 m floor so flat procedural noise still has a visible plinth.
   const baseDepth = Math.max(2, Math.min((maxH - minH) * 0.5, longest * 0.05));
   const bottomY = minH - baseDepth;
 
-  // Wall vertices — each wall stores [top_0..top_N-1, bot_0..bot_N-1]. Y on
-  // the top edge is COPIED from the matching TOP vertex (no re-sample) so the
-  // seam has no cracks. Perimeter vertices are intentionally duplicated so
-  // computeVertexNormals produces a sharp 90° edge instead of averaging top
-  // and wall normals.
-  for (let k = 0; k <= segs; k++) {
-    const tW = (k * N) * 3;        // TOP[k, 0]   — west edge
-    const tE = (k * N + segs) * 3; // TOP[k, segs] — east edge
-    const tS = k * 3;              // TOP[0, k]   — south edge
-    const tN = (segs * N + k) * 3; // TOP[segs, k] — north edge
-
-    let o = (wallWBase + k) * 3;
-    positions[o] = 0; positions[o + 1] = positions[tW + 1]; positions[o + 2] = positions[tW + 2];
-    o = (wallWBase + N + k) * 3;
-    positions[o] = 0; positions[o + 1] = bottomY; positions[o + 2] = positions[tW + 2];
-
-    o = (wallEBase + k) * 3;
-    positions[o] = W; positions[o + 1] = positions[tE + 1]; positions[o + 2] = positions[tE + 2];
-    o = (wallEBase + N + k) * 3;
-    positions[o] = W; positions[o + 1] = bottomY; positions[o + 2] = positions[tE + 2];
-
-    o = (wallSBase + k) * 3;
-    positions[o] = positions[tS]; positions[o + 1] = positions[tS + 1]; positions[o + 2] = 0;
-    o = (wallSBase + N + k) * 3;
-    positions[o] = positions[tS]; positions[o + 1] = bottomY; positions[o + 2] = 0;
-
-    o = (wallNBase + k) * 3;
-    positions[o] = positions[tN]; positions[o + 1] = positions[tN + 1]; positions[o + 2] = H;
-    o = (wallNBase + N + k) * 3;
-    positions[o] = positions[tN]; positions[o + 1] = bottomY; positions[o + 2] = H;
+  // Walls — each side walks its perimeter array (CCW around the bbox).
+  // Adjacent corners are shared between two arrays (e.g. SE in both `south`
+  // and `east`), so corner vertices are duplicated across walls — same as the
+  // prior code did, and exactly what computeVertexNormals needs to keep
+  // 90° corner edges sharp instead of averaging top/wall normals.
+  const sides = [
+    cdt.perimeterIndices.south,
+    cdt.perimeterIndices.east,
+    cdt.perimeterIndices.north,
+    cdt.perimeterIndices.west,
+  ];
+  let wallVertCount = 0;
+  let wallTriCount = 0;
+  for (const s of sides) {
+    wallVertCount += 2 * s.length;       // top row + bottom row
+    wallTriCount += 2 * (s.length - 1);  // 2 triangles per quad
   }
 
-  // Bottom corners (BL, BR, TR, TL).
-  positions[bottomBase * 3 + 0] = 0; positions[bottomBase * 3 + 1] = bottomY; positions[bottomBase * 3 + 2] = 0;
-  positions[(bottomBase + 1) * 3 + 0] = W; positions[(bottomBase + 1) * 3 + 1] = bottomY; positions[(bottomBase + 1) * 3 + 2] = 0;
-  positions[(bottomBase + 2) * 3 + 0] = W; positions[(bottomBase + 2) * 3 + 1] = bottomY; positions[(bottomBase + 2) * 3 + 2] = H;
-  positions[(bottomBase + 3) * 3 + 0] = 0; positions[(bottomBase + 3) * 3 + 1] = bottomY; positions[(bottomBase + 3) * 3 + 2] = H;
+  const baseVertCount = 4;
+  const baseTriCount = 2;
 
-  // Top indices — CCW from +Y, same effective triangulation as PlaneGeometry.
-  let idx = 0;
-  for (let j = 0; j < segs; j++) {
-    for (let i = 0; i < segs; i++) {
-      const a = j * N + i;
-      const b = j * N + i + 1;
-      const c = (j + 1) * N + i;
-      const d = (j + 1) * N + i + 1;
-      indices[idx++] = a; indices[idx++] = c; indices[idx++] = b;
-      indices[idx++] = b; indices[idx++] = c; indices[idx++] = d;
+  const totalVerts = topVertCount + wallVertCount + baseVertCount;
+  const totalTris = topTriCount + wallTriCount + baseTriCount;
+  const positions = new Float32Array(totalVerts * 3);
+  // Vertex count exceeds Uint16 (>65k) at large bboxes — must be Uint32.
+  const indices = new Uint32Array(totalTris * 3);
+
+  // --- Top: dump CDT verts + triangles -----------------------------------
+  for (let i = 0; i < topVertCount; i++) {
+    positions[i * 3 + 0] = cdt.vertices[i][0];
+    positions[i * 3 + 1] = cdt.heights[i];
+    positions[i * 3 + 2] = cdt.vertices[i][1];
+  }
+  let triCursor = 0;
+  for (let i = 0; i < topTriCount; i++) {
+    indices[triCursor++] = cdt.triangles[i][0];
+    indices[triCursor++] = cdt.triangles[i][1];
+    indices[triCursor++] = cdt.triangles[i][2];
+  }
+
+  // --- Walls: per-side quad strip ----------------------------------------
+  // For each side, perimeter indices walk CCW (south x↑, east z↑, north x↓,
+  // west z↓). With that walk direction the outward face normal points along
+  // the bbox-outward axis when triangles use the t0-t1-b0 / t1-b1-b0 pattern
+  // — same "flip" branch as wall_E/wall_S took in the prior code, applied
+  // uniformly because all four sides walk in the CCW sense now.
+  let vertCursor = topVertCount;
+  for (const idxs of sides) {
+    const wallBase = vertCursor;
+    // Top row — copies XYZ from the matching CDT perimeter vertex (no re-sample).
+    for (const i of idxs) {
+      positions[vertCursor * 3 + 0] = cdt.vertices[i][0];
+      positions[vertCursor * 3 + 1] = cdt.heights[i];
+      positions[vertCursor * 3 + 2] = cdt.vertices[i][1];
+      vertCursor++;
+    }
+    // Bottom row — same XZ, Y dropped to bottomY.
+    for (const i of idxs) {
+      positions[vertCursor * 3 + 0] = cdt.vertices[i][0];
+      positions[vertCursor * 3 + 1] = bottomY;
+      positions[vertCursor * 3 + 2] = cdt.vertices[i][1];
+      vertCursor++;
+    }
+    const N = idxs.length;
+    for (let k = 0; k < N - 1; k++) {
+      const t0 = wallBase + k;
+      const t1 = wallBase + k + 1;
+      const b0 = wallBase + N + k;
+      const b1 = wallBase + N + k + 1;
+      indices[triCursor++] = t0; indices[triCursor++] = t1; indices[triCursor++] = b0;
+      indices[triCursor++] = t1; indices[triCursor++] = b1; indices[triCursor++] = b0;
     }
   }
 
-  // Wall indices — outward winding differs per wall.
-  // WALL_W (-X) and WALL_N (+Z) wind one way; WALL_E (+X) and WALL_S (-Z) the
-  // other (verified by face-normal cross product against the outward axis).
-  const writeWall = (base: number, flip: boolean) => {
-    for (let k = 0; k < segs; k++) {
-      const t0 = base + k;
-      const t1 = base + k + 1;
-      const b0 = base + N + k;
-      const b1 = base + N + k + 1;
-      if (flip) {
-        indices[idx++] = t0; indices[idx++] = t1; indices[idx++] = b0;
-        indices[idx++] = t1; indices[idx++] = b1; indices[idx++] = b0;
-      } else {
-        indices[idx++] = t0; indices[idx++] = b0; indices[idx++] = t1;
-        indices[idx++] = t1; indices[idx++] = b0; indices[idx++] = b1;
-      }
-    }
-  };
-  writeWall(wallWBase, false);
-  writeWall(wallEBase, true);
-  writeWall(wallSBase, true);
-  writeWall(wallNBase, false);
-
-  // Bottom — two triangles, normal points -Y.
-  const bl = bottomBase;
-  const br = bottomBase + 1;
-  const tr = bottomBase + 2;
-  const tl = bottomBase + 3;
-  indices[idx++] = bl; indices[idx++] = br; indices[idx++] = tr;
-  indices[idx++] = bl; indices[idx++] = tr; indices[idx++] = tl;
+  // --- Base: 4 corners, normal -Y ----------------------------------------
+  const bl = vertCursor + 0;
+  const br = vertCursor + 1;
+  const tr = vertCursor + 2;
+  const tl = vertCursor + 3;
+  positions[bl * 3 + 0] = 0; positions[bl * 3 + 1] = bottomY; positions[bl * 3 + 2] = 0;
+  positions[br * 3 + 0] = W; positions[br * 3 + 1] = bottomY; positions[br * 3 + 2] = 0;
+  positions[tr * 3 + 0] = W; positions[tr * 3 + 1] = bottomY; positions[tr * 3 + 2] = H;
+  positions[tl * 3 + 0] = 0; positions[tl * 3 + 1] = bottomY; positions[tl * 3 + 2] = H;
+  indices[triCursor++] = bl; indices[triCursor++] = br; indices[triCursor++] = tr;
+  indices[triCursor++] = bl; indices[triCursor++] = tr; indices[triCursor++] = tl;
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
@@ -339,69 +336,64 @@ export function buildTerrainMesh(): THREE.Mesh {
   mat.side = THREE.DoubleSide;
   mat.shadowSide = THREE.BackSide;
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.castShadow = true;
+  // Receive shadows from buildings & trees, but don't cast onto self. With the
+  // CDT mesh's irregular triangulation, shadow-map texels straddle triangle
+  // edges of slightly differing orientations and produce diagonal shadow-acne
+  // stripes that track the sun. The terrain doesn't need to cast onto itself
+  // (gross terrain self-occlusion isn't a feature of this app) and the
+  // building/tree casters that DO matter still hit the receiver pass.
+  mesh.castShadow = false;
   mesh.receiveShadow = true;
   return mesh;
 }
 
-function generateContourSegmentsRect(
-  res: number,
-  width: number,
-  height: number,
+/**
+ * Marching triangles on the cached terrain CDT mesh.
+ *
+ * For each triangle, find every contour level within its [minY, maxY] range.
+ * Each level crosses exactly two of the triangle's three edges (or passes
+ * through a vertex, in which case three edges register a crossing — the
+ * extras are coincident with the others and we just take the first two).
+ * Linearly interpolate XZ at each crossing and emit a segment.
+ *
+ * Critical property vs the prior marching-squares approach: every carving
+ * ring is in the CDT as exact constraint edges, so no triangle straddles a
+ * ring. Marching triangles physically cannot emit a segment that crosses
+ * a shoreline — contours stop at the water edge by construction, no
+ * filtering required. ADR-031.
+ */
+function generateContourSegmentsTriangles(
+  cdt: TerrainCdt,
   interval: number,
 ): number[][] {
   const lines: number[][] = [];
-  const stepX = width / res;
-  const stepZ = height / res;
-  for (let i = 0; i < res; i++) {
-    for (let j = 0; j < res; j++) {
-      const x0 = i * stepX;
-      const z0 = j * stepZ;
-      const x1 = (i + 1) * stepX;
-      const z1 = (j + 1) * stepZ;
+  for (const [ia, ib, ic] of cdt.triangles) {
+    const ax = cdt.vertices[ia][0], az = cdt.vertices[ia][1], ay = cdt.heights[ia];
+    const bx = cdt.vertices[ib][0], bz = cdt.vertices[ib][1], by = cdt.heights[ib];
+    const cx = cdt.vertices[ic][0], cz = cdt.vertices[ic][1], cy = cdt.heights[ic];
+    const minY = Math.min(ay, by, cy);
+    const maxY = Math.max(ay, by, cy);
+    const lo = Math.ceil(minY / interval) * interval;
+    const hi = Math.floor(maxY / interval) * interval;
 
-      // Skip cells fully inside or straddling any water carving. The carving
-      // step function would otherwise be reconstructed as a smooth ramp by
-      // marching squares — at a different XZ than the terrain mesh's own
-      // reconstruction (different grid resolution), producing the drifting
-      // staircase contours along shorelines visible at large lakes. Cells
-      // fully inside also yield a useless flat-floor contour at surfaceY -
-      // WATER_DEPTH. Small water doesn't carve terrain so it isn't tested.
-      let skip = false;
-      for (const c of activeWaterCarvings) {
-        if (x1 < c.aabb[0] || x0 > c.aabb[2] || z1 < c.aabb[1] || z0 > c.aabb[3]) continue;
-        const c00 = pointInRingXZ(x0, z0, c.ring);
-        const c10 = pointInRingXZ(x1, z0, c.ring);
-        const c01 = pointInRingXZ(x0, z1, c.ring);
-        const c11 = pointInRingXZ(x1, z1, c.ring);
-        const inside = (c00 ? 1 : 0) + (c10 ? 1 : 0) + (c01 ? 1 : 0) + (c11 ? 1 : 0);
-        if (inside === 4 || (inside > 0 && inside < 4)) { skip = true; break; }
+    for (let level = lo; level <= hi; level += interval) {
+      const pts: Array<[number, number, number]> = [];
+      const triEdges: Array<[number, number, number, number, number, number]> = [
+        [ax, ay, az, bx, by, bz],
+        [bx, by, bz, cx, cy, cz],
+        [cx, cy, cz, ax, ay, az],
+      ];
+      for (const [x1, y1, z1, x2, y2, z2] of triEdges) {
+        if ((y1 <= level && y2 >= level) || (y1 >= level && y2 <= level)) {
+          if (y1 === y2) continue;     // edge AT level — neighbour triangles emit
+          const t = (level - y1) / (y2 - y1);
+          pts.push([x1 + t * (x2 - x1), level, z1 + t * (z2 - z1)]);
+        }
       }
-      if (skip) continue;
-
-      const h00 = getCarvedHeight(x0, z0);
-      const h10 = getCarvedHeight(x1, z0);
-      const h01 = getCarvedHeight(x0, z1);
-      const h11 = getCarvedHeight(x1, z1);
-      const hMin = Math.floor(Math.min(h00, h10, h01, h11) / interval) * interval;
-      const hMax = Math.ceil(Math.max(h00, h10, h01, h11) / interval) * interval;
-      for (let level = hMin; level <= hMax; level += interval) {
-        const pts: Array<[number, number, number]> = [];
-        const edges: Array<[number, number, number, number, number, number]> = [
-          [x0, z0, h00, x1, z0, h10],
-          [x1, z0, h10, x1, z1, h11],
-          [x1, z1, h11, x0, z1, h01],
-          [x0, z1, h01, x0, z0, h00],
-        ];
-        for (const [ax, az, ah, bx, bz, bh] of edges) {
-          if ((ah <= level && bh > level) || (bh <= level && ah > level)) {
-            const t = (level - ah) / (bh - ah);
-            pts.push([ax + t * (bx - ax), level, az + t * (bz - az)]);
-          }
-        }
-        if (pts.length >= 2) {
-          lines.push(pts[0], pts[1]);
-        }
+      // 2 = the normal case; 3 = level passes exactly through a vertex
+      // (one pair coincident — first two are sufficient).
+      if (pts.length >= 2) {
+        lines.push(pts[0], pts[1]);
       }
     }
   }
@@ -410,27 +402,17 @@ function generateContourSegmentsRect(
 
 export function buildContourGroup(): THREE.Group {
   const group = new THREE.Group();
-  // Use the larger bound so contour cells stay roughly square; sample density
-  // scales with bbox so contours stay visible at 1 m intervals on big bboxes.
-  const longest = Math.max(activeTerrainW, activeTerrainH);
-  const res = Math.min(CONTOUR_RES * 2, Math.max(CONTOUR_RES, Math.round(longest * 1.5)));
-  const segments = generateContourSegmentsRect(res, activeTerrainW, activeTerrainH, CONTOUR_INTERVAL);
+  const cdt = activeTerrainCdt;
+  if (!cdt) return group;
+  const segments = generateContourSegmentsTriangles(cdt, CONTOUR_INTERVAL);
   if (segments.length === 0) return group;
 
-  // Pack all segment endpoints into one position buffer and emit a single
-  // LineSegments. Earlier we built one THREE.Line per pair → thousands of
-  // draw calls + raycaster targets on a 300m bbox.
-  //
-  // The lift-above-terrain offset must clear two bbox-scaled effects:
-  //   1. Perspective depth-buffer precision degrades as ~D² with view distance.
-  //      At a 1300 m bbox viewed from ~800 m the resolvable Δz is ~0.4 m;
-  //      a fixed 0.05 m offset is well below that floor and z-fights.
-  //   2. The contour grid (res ≈ longest × 1.5) is coarser than the terrain
-  //      mesh grid (segs ≈ longest × 2), so the two bilinear reconstructions
-  //      of getCarvedHeight diverge by tenths of a metre at intermediate XZ.
-  // Scaling lift with bbox keeps contours visually surface-hugging at small
-  // sites and pulls them clear of both effects at large ones.
-  const lift = Math.max(0.1, Math.max(activeTerrainW, activeTerrainH) * 0.001);
+  // Lift above terrain to avoid z-fighting on slopes. CDT contour endpoints
+  // lie exactly on the terrain mesh (they're linear interpolations along the
+  // mesh's own triangle edges), so a small fixed offset suffices — no need
+  // to scale with bbox to compensate for two diverging grid reconstructions
+  // any more (ADR-031 supersedes that justification).
+  const lift = 0.05;
   const positions = new Float32Array(segments.length * 3);
   for (let i = 0; i < segments.length; i++) {
     const p = segments[i];

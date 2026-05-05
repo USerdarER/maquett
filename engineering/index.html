@@ -8,6 +8,18 @@
   </head>
   <body>
     <div id="root"></div>
+    <!--
+      Browser shim for Node's `global`. typedarray-pool (transitive dep
+      via clean-pslg → box-intersect) reads `global.__TYPEDARRAY_POOL` at
+      module init; in browsers `global` is undefined → ReferenceError.
+      Runs synchronously before the module import below so the dep sees a
+      defined `global`. ADR-031.
+    -->
+    <script>
+      if (typeof globalThis !== "undefined" && typeof globalThis.global === "undefined") {
+        globalThis.global = globalThis;
+      }
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

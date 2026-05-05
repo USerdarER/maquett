@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import polygonClipping from "polygon-clipping";
+import cdt2d from "cdt2d";
 import { theme } from "../theme";
 import { getHeight } from "./terrain";
 import type { WaterCarvingInput } from "./terrain";
@@ -352,11 +353,14 @@ function buildAreaSlabs(
 }
 
 /**
- * Flat water slab. Geometry comes from THREE.Shape (note the `-z` flip:
- * Shape coords treat Y as screen-down; we flip back when rotating into
- * world XZ). Y snaps to the supplied `surfaceY` plus WATER_EPSILON; that
- * surfaceY was sampled before terrain carving, so the carved terrain
- * underneath sits WATER_DEPTH metres lower and can't poke through.
+ * Flat water slab. Triangulated via cdt2d using the ring as a single closed
+ * constraint loop (ADR-031). Vertex Y is baked at `surfaceY + WATER_EPSILON`
+ * so the mesh has no `position.y` offset to apply per frame; the carved
+ * terrain underneath sits WATER_DEPTH metres lower and can't poke through.
+ *
+ * cdt2d handles concave rings correctly (the prior `THREE.ShapeGeometry`
+ * path also did, but the CDT path is uniform with the rest of the water /
+ * terrain pipeline now).
  */
 function buildFlatSlab(
   ring: Array<[number, number]>,
@@ -364,16 +368,32 @@ function buildFlatSlab(
   mat: THREE.MeshStandardMaterial,
 ): THREE.Mesh | null {
   if (ring.length < 3) return null;
-  const shape = new THREE.Shape();
-  shape.moveTo(ring[0][0], -ring[0][1]);
-  for (let i = 1; i < ring.length; i++) {
-    shape.lineTo(ring[i][0], -ring[i][1]);
+  const points: Array<[number, number]> = ring.map(([x, z]) => [x, z]);
+  const edges: Array<[number, number]> = [];
+  for (let i = 0; i < ring.length; i++) {
+    edges.push([i, (i + 1) % ring.length]);
   }
-  const geo = new THREE.ShapeGeometry(shape);
-  geo.rotateX(-Math.PI / 2);
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.y = surfaceY + WATER_EPSILON;
-  return mesh;
+  const tris = cdt2d(points, edges, { exterior: false });
+  if (tris.length === 0) return null;
+
+  const positions = new Float32Array(points.length * 3);
+  const yBaked = surfaceY + WATER_EPSILON;
+  for (let i = 0; i < points.length; i++) {
+    positions[i * 3 + 0] = points[i][0];
+    positions[i * 3 + 1] = yBaked;
+    positions[i * 3 + 2] = points[i][1];
+  }
+  const indices = new Uint32Array(tris.length * 3);
+  for (let i = 0; i < tris.length; i++) {
+    indices[i * 3 + 0] = tris[i][0];
+    indices[i * 3 + 1] = tris[i][1];
+    indices[i * 3 + 2] = tris[i][2];
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, mat);
 }
 
 /**
@@ -474,7 +494,9 @@ function buildDrapedPolygon(
   const gridMaxZ = Math.ceil(maxZ / PARK_GRID_M) * PARK_GRID_M;
 
   // 3. See "Winding subtlety" in the docblock.
-  const reverseIndices = ringSignedAreaXZ(area.ring) > 0;
+  const parkSignedArea = ringSignedAreaXZ(area.ring);
+  const reverseIndices = parkSignedArea > 0;
+  const parkRingSign: 1 | -1 = parkSignedArea > 0 ? 1 : -1;
 
   // 4. Vertex dedup. Cells share corners along grid lines; Sutherland–Hodgman
   //    intersection points along a shared cell edge are computed identically
@@ -536,17 +558,28 @@ function buildDrapedPolygon(
       const cellMaxX = cx + PARK_GRID_M;
       const cellMaxZ = cz + PARK_GRID_M;
       let pieces: Array<Array<[number, number]>> = [clipped];
+      let didSubtract = false;
       for (const w of waterRings) {
         if (cellMaxX < w.aabb[0] || cx > w.aabb[2] || cellMaxZ < w.aabb[1] || cz > w.aabb[3]) continue;
+        didSubtract = true;
         const next: Array<Array<[number, number]>> = [];
         for (const p of pieces) {
           const result = polygonClipping.difference([p], [w.ring]);
           // Take outer ring of each piece. Holes inside an 8m cell would
           // require an entire water polygon to fit inside one cell, which
           // is vanishingly rare in OSM data and visually negligible.
+          //
+          // polygon-clipping always emits outer rings CCW and closes the
+          // ring (last vertex equals first). Drop the duplicate so the
+          // triangulator below sees a clean open ring.
           for (const poly of result) {
             if (poly.length > 0 && poly[0].length >= 3) {
-              next.push(poly[0] as Array<[number, number]>);
+              const ring = poly[0] as Array<[number, number]>;
+              const closed =
+                ring.length >= 2 &&
+                ring[0][0] === ring[ring.length - 1][0] &&
+                ring[0][1] === ring[ring.length - 1][1];
+              next.push(closed ? ring.slice(0, -1) : ring);
             }
           }
         }
@@ -554,12 +587,22 @@ function buildDrapedPolygon(
         if (pieces.length === 0) break;
       }
 
-      // Fan-triangulate each remaining piece. Output is small (≤ 8 m wide)
-      // and any tiny fan inside an 8 m cell is invisible at world scale.
+      // Triangulate each remaining piece. When water was subtracted, the
+      // piece may be non-convex (an L-shape where a cell corner sat inside
+      // a water ring) — fan triangulation of an L produces triangles that
+      // lie OUTSIDE the polygon AND have mixed winding (some +Y, some -Y
+      // normals), which rendered as dark axis-aligned rectangles around
+      // every water AABB once layer Greenery was on. Fall back to cdt2d
+      // for those pieces; pure-cell pieces (no subtraction) stay on the
+      // cheap fan path.
       for (const piece of pieces) {
         if (piece.length < 3) continue;
-        for (let i = 1; i < piece.length - 1; i++) {
-          addTriangle(piece[0], piece[i], piece[i + 1]);
+        if (didSubtract) {
+          triangulateConcaveRing(piece, parkRingSign, addTriangle);
+        } else {
+          for (let i = 1; i < piece.length - 1; i++) {
+            addTriangle(piece[0], piece[i], piece[i + 1]);
+          }
         }
       }
     }
@@ -581,6 +624,45 @@ function buildDrapedPolygon(
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return new THREE.Mesh(geo, mat);
+}
+
+/**
+ * Triangulate a (possibly non-convex) closed ring via cdt2d. Polygon-clipping
+ * difference can return L-shaped pieces inside an 8 m park cell when a water
+ * ring nips a corner — fan triangulation of an L produces "outside" triangles
+ * with mixed winding, which is the bug behind the dark rectangles visible
+ * around water AABBs in greenery (PR #137 regression). cdt2d honours the
+ * ring as a constraint loop so emitted triangles lie inside the polygon.
+ *
+ * cdt2d does NOT guarantee that output triangles inherit the input ring's
+ * winding — they come back in whatever orientation the algorithm produced.
+ * `addTriangle`'s `reverseIndices` flip is calibrated once per source ring,
+ * so we normalize each triangle's signed area to match `targetSignSign`
+ * (the sign of the source ring's signed area) before emitting. That keeps
+ * face normals pointing +Y regardless of input winding.
+ */
+function triangulateConcaveRing(
+  ring: Array<[number, number]>,
+  targetSignSign: 1 | -1,
+  emit: (a: [number, number], b: [number, number], c: [number, number]) => void,
+): void {
+  const n = ring.length;
+  if (n < 3) return;
+  const points: Array<[number, number]> = ring.map(([x, z]) => [x, z]);
+  const edges: Array<[number, number]> = [];
+  for (let i = 0; i < n; i++) edges.push([i, (i + 1) % n]);
+  const tris = cdt2d(points, edges, { exterior: false });
+  for (const t of tris) {
+    const a = ring[t[0]];
+    const b = ring[t[1]];
+    const c = ring[t[2]];
+    // Triangle signed area in (x, z): positive = CCW (math).
+    const signedArea =
+      (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+    if (signedArea === 0) continue; // degenerate
+    if (Math.sign(signedArea) === targetSignSign) emit(a, b, c);
+    else emit(a, c, b);
+  }
 }
 
 /** AABB of a ring as [minX, minZ, maxX, maxZ]. */
