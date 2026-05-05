@@ -8,7 +8,7 @@
 // MapPicker overlay path in App.tsx, NOT through this component.
 
 import { MapPicker } from "./MapPicker";
-import type { BBox } from "../geo/types";
+import type { BBox } from "../../geo/types";
 
 type Props = {
   onConfirm: (bbox: BBox) => void;

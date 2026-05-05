@@ -17,7 +17,7 @@
 // Switch order mirrors the ActiveTool union declaration in ui/toolMode.ts.
 
 import type { ActiveTool } from "../toolMode";
-import type { SectionState } from "../sectionState";
+import type { SectionState } from "../../scene/sectionPlane";
 import { DrawPanel } from "./tools/DrawPanel";
 import { ExtrudePanel } from "./tools/ExtrudePanel";
 import { ReshapePanel } from "./tools/ReshapePanel";

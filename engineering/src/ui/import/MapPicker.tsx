@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
-import type { BBox } from "../geo/types";
-import { bboxMetres } from "../geo/coordinateConvert";
-import { fetchWithTimeout, isTimeoutError } from "../geo/httpClient";
+import type { BBox } from "../../geo/types";
+import { bboxMetres } from "../../geo/coordinateConvert";
+import { fetchWithTimeout, isTimeoutError } from "../../geo/httpClient";
 
 // ---------------------------------------------------------------------------
 // MapPicker

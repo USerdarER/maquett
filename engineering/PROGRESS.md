@@ -223,6 +223,9 @@ None.
 
 ### Week 10 (2026-05-02 →)
 **Planned:** start picking off the Phase 4 candidates from the previous "Notes for next phase" list.
+
+**House-keeping (2026-05-05, issue [#140](https://github.com/USerdarER/maquett/issues/140)):** Code-quality audit ran across the engineering source tree after PRs #131–#139. Localised drift cleared in a single tidy-up PR — `ringAabb` and four polygon-clipping helpers consolidated in `scene/geometry.ts` (three hand-written AABB scans collapsed); `ui/sectionState.ts` moved down to `scene/sectionPlane.ts` because `scene/TopoModel.tsx` was reaching up into `ui/`; `MapPicker.tsx` + `ImportLanding.tsx` moved into a new `ui/import/` folder so the import flow matches the rest of the `ui/` tree's subfolder structure; dead `distanceBetween` removed; one missing WHY comment added. Type-check, lint, full test suite (78 cases) and production build all green. ADR-032.
+
 **Built:** **Section cut tool** (issue [#104](https://github.com/USerdarER/maquett/issues/104), shipped to `main`). Wires the Phase 3 stub `SectionPanel` to a real Three.js section cut. Framed and accepted as a **developer aid** — it gives anyone working on the codebase an in-app way to verify what's inside the geometry (solid terrain block, building extrusion depth, water carving) without an external mesh-viewer round-trip. Student-facing presentation use is a secondary benefit. Current state is final; v2 polish items stay deferred unless a concrete need re-prioritises them.
 
 - New `src/ui/sectionState.ts` — `SectionState` type + `INITIAL_SECTION` + pure `buildSectionPlane(state, target)` that mutates a caller-owned `THREE.Plane` from `{axis, position, angle}`.

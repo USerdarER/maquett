@@ -98,12 +98,3 @@ export function formatDistance(metres: number): string {
   return `${metres.toFixed(2).replace(".", ",")} m`;
 }
 
-/**
- * Compute the 3D Euclidean (slant) distance between two world points in
- * metres. Slant rather than plan-XZ because both points are picked off real
- * 3D surfaces — the Y comes free from the raycast hit and is the truthful
- * answer for what the user actually clicked.
- */
-export function distanceBetween(p1: Vec3, p2: Vec3): number {
-  return Math.hypot(p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]);
-}
