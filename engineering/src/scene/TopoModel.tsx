@@ -136,6 +136,9 @@ export function TopoModel({
   const measureGroupRef = useRef<THREE.Group | null>(null);
   const controlsRef = useRef<CameraControlsHandle | null>(null);
   const frameRef = useRef<number | null>(null);
+  // Dev compass overlay — stays until a finalised compass design lands.
+  // See effect below + JSX at the end of return().
+  const compassRotorRef = useRef<HTMLDivElement | null>(null);
   // Section tool — one shared THREE.Plane mutated in place so the renderer's
   // clippingPlanes array reference is stable across slider drags. The ghost
   // mesh visualises the cut when `hideBack` is off (no real clipping then).
@@ -597,6 +600,30 @@ export function TopoModel({
     return () => onSceneReady(null);
   }, [ready, onSceneReady]);
 
+  // Drive the dev compass overlay's rotation directly from the camera's
+  // world-direction. World convention is +Z=south / -Z=north (ADR-033), so
+  // heading is CW from -Z: 0=N, 90=E, 180=S, 270=W. We rotate the inner
+  // ring by `-heading` so the cardinal label matching the camera-forward
+  // direction climbs to the top of the compass. Direct DOM write avoids
+  // per-frame React re-renders.
+  useEffect(() => {
+    if (!ready) return;
+    const fwd = new THREE.Vector3();
+    let rafId = 0;
+    const tick = () => {
+      const cam = cameraRef.current;
+      const rotor = compassRotorRef.current;
+      if (cam && rotor) {
+        cam.getWorldDirection(fwd);
+        const headingDeg = (Math.atan2(fwd.x, -fwd.z) * 180) / Math.PI;
+        rotor.style.transform = `rotate(${-headingDeg}deg)`;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [ready]);
+
   return (
     <div className="absolute inset-0">
       <div ref={mountRef} className="w-full h-full" />
@@ -612,10 +639,23 @@ export function TopoModel({
         </div>
       </div>
 
-      {/* Compass */}
-      <div className="absolute top-4 right-4 bg-panel/80 backdrop-blur-[8px] rounded-md px-3 py-[10px] border border-stroke flex flex-col items-center">
-        <span className="text-[9px] text-warm font-mono font-bold">N</span>
-        <span className="text-sm text-hi leading-none">↑</span>
+      {/* Dev compass overlay — stays until a finalised compass design lands.
+          Bottom-right (top-right is taken by ViewportControls).
+          Rotor element is mutated directly per-frame by the rAF effect above. */}
+      <div className="absolute bottom-4 right-4 w-[88px] h-[88px] bg-panel/80 backdrop-blur-[8px] rounded-full border border-stroke flex items-center justify-center select-none pointer-events-none">
+        {/* Fixed top-of-ring marker — points to the camera-forward direction. */}
+        <span className="absolute top-1 left-1/2 -translate-x-1/2 text-warm text-[10px] leading-none">▲</span>
+        {/* Rotating ring with cardinals (N highlighted) + ordinals. */}
+        <div ref={compassRotorRef} className="relative w-full h-full">
+          <span className="absolute top-1.5 left-1/2 -translate-x-1/2 text-[11px] font-mono font-bold text-warm">N</span>
+          <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[11px] font-mono font-bold text-hi">E</span>
+          <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[11px] font-mono font-bold text-hi">S</span>
+          <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[11px] font-mono font-bold text-hi">W</span>
+          <span className="absolute top-[14%] right-[14%] text-[8px] font-mono text-dim">NE</span>
+          <span className="absolute bottom-[14%] right-[14%] text-[8px] font-mono text-dim">SE</span>
+          <span className="absolute bottom-[14%] left-[14%] text-[8px] font-mono text-dim">SW</span>
+          <span className="absolute top-[14%] left-[14%] text-[8px] font-mono text-dim">NW</span>
+        </div>
       </div>
 
       {state.importedScene !== null && state.buildings.length === 0 && state.mode === "idle" && (
