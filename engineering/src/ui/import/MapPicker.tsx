@@ -93,6 +93,7 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastQueriedRef = useRef("");
 
   // "view" = left-drag rotates, right-drag pans.
   // "draw" = left-drag draws bbox, right-drag still pans.
@@ -455,6 +456,8 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   useEffect(() => {
     if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
     if (!searchQuery.trim()) return;
+    if (searchQuery === lastQueriedRef.current) return;
+    lastQueriedRef.current = searchQuery;
     const controller = new AbortController();
     searchDebounceRef.current = setTimeout(async () => {
       setIsSearching(true);
@@ -496,6 +499,7 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
     const map = mapRef.current;
     if (!map) return;
     map.flyTo({ center: [parseFloat(result.lon), parseFloat(result.lat)], zoom: 15 });
+    lastQueriedRef.current = result.display_name;
     setSearchQuery(result.display_name);
     setSearchResults([]);
     setSearchError(null);
