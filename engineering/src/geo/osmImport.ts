@@ -759,17 +759,22 @@ export function osmFeaturesToLandscape(
 // ways (land on left, sea on right). To render the sea as a polygon we
 //   1. pull all coastline ways from the response,
 //   2. concatenate adjacent ways into longer chains via shared end nodes,
-//   3. project + clip each chain to the bbox,
-//   4. walk each open clipped arc forward (sea on math-RIGHT) and traverse
+//   3. project + clip each chain to the bbox, then REVERSE each projected
+//      chain (see orientation note below),
+//   4. walk each open reversed arc forward (sea on math-RIGHT) and traverse
 //      the bbox boundary CW between arcs (CW around bbox in (x, z) keeps the
 //      interior — i.e. the sea — on math-RIGHT) to close one polygon per
 //      disconnected sea region.
 //
-// Orientation note: coordinateConvert.ts projects +lat → +z, so +Z is north
-// in this codebase. OSM's "land-on-left, sea-on-right" rule for ways therefore
-// means sea is on the math-right of the projected way direction (rotate way
-// direction 90° CW). CW around the bbox keeps the bbox interior on math-right
-// throughout, so arc and bbox traversals contribute consistently.
+// Orientation note: coordinateConvert.ts projects +lat → −z (the data
+// convention is `+Z = south`, so the camera's lean toward +Z places south at
+// the bottom of the screen). The lon→X axis is preserved, so projection from
+// WGS84 to (x, z) is a Z-axis REFLECTION — orientation-reversing. OSM's
+// "land-on-left, sea-on-right" walking semantics flip across that reflection,
+// so a forward-projected coastline puts sea on the math-LEFT. We reverse the
+// projected node order before clipping, which flips left/right back, restoring
+// "sea on math-right" in the (x, z) plane — and that matches the bbox CW
+// traversal (which keeps the bbox interior on math-right throughout).
 //
 // Closed island chains (closed loops entirely inside the bbox) are skipped
 // in v1 — without inner-ring support the sea polygon will cover them. See
@@ -924,7 +929,10 @@ function synthesiseSeaPolygons(
   // 2. Concatenate by shared end nodes.
   const chains = concatenateCoastlineWays(coastlineWays);
 
-  // 3. Project + clip each open chain to the bbox.
+  // 3. Project + clip each open chain to the bbox. Reverse the projected
+  //    array before clipping so the walk direction has sea on the math-right
+  //    (see orientation note above) — the projection is a Z-axis reflection
+  //    that flipped left/right, and reversing the walk order flips them back.
   const nodeMap = buildNodeMap(resp.elements);
   const arcs: Pt[][] = [];
   for (const chain of chains) {
@@ -935,6 +943,7 @@ function synthesiseSeaPolygons(
       if (node) projected.push(lonLatToWorld(node.lon, node.lat, proj));
     }
     if (projected.length < 2) continue;
+    projected.reverse();
     const subs = clipPolylineToBbox(projected, W, H);
     for (const sub of subs) {
       if (sub.length >= 2) arcs.push(sub);

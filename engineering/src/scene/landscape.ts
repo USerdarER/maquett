@@ -462,12 +462,12 @@ function buildSmallWaterWalls(
  * Returns null on empty input or when nothing survives clipping (rare —
  * happens if the ring is a single point or a sliver thinner than the lattice).
  *
- * Winding subtlety: in this codebase the projection puts +Z = north
- * (coordinateConvert.ts: lat-increasing maps to z-increasing) and +Y is
- * up. A math-CCW ring in (x, z) traces in the same rotational sense as a
- * CCW loop "viewed from -Y", which produces a -Y face normal in 3D. We
- * detect winding via signed area and reverse triangle indices when needed
- * so the face normal points +Y (upward).
+ * Winding subtlety: a math-CCW ring in (x, z) traces in the same rotational
+ * sense as a CCW loop "viewed from -Y", which produces a -Y face normal in
+ * 3D. We detect winding via signed area and reverse triangle indices when
+ * needed so the face normal points +Y (upward). This is independent of the
+ * geographic orientation convention — it depends only on the (x, z) signed
+ * area and the desired +Y up convention.
  */
 function buildDrapedPolygon(
   area: LandscapeArea,

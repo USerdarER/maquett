@@ -28,13 +28,19 @@ export interface TerrainCdt {
   triangles: Array<[number, number, number]>;
   /** Per-vertex Y height, length === vertices.length. */
   heights: Float32Array;
-  /** Indices of perimeter sample points, in CCW order along each side. Used
-   *  by terrain.ts wall builder to quad-strip vertical walls onto the top mesh. */
+  /** Indices of perimeter sample points, in CCW order (in (x, z) math view)
+   *  along each side. Used by terrain.ts wall builder to quad-strip vertical
+   *  walls onto the top mesh.
+   *
+   *  Field names track the geographic edge under the `+Z = south` convention
+   *  (coordinateConvert.ts): the z=0 edge is the NORTH side of the imported
+   *  bbox and z=H is the SOUTH side.
+   */
   perimeterIndices: {
-    south: number[]; // x ascending, z=0
-    east: number[];  // z ascending, x=W
-    north: number[]; // x descending, z=H
-    west: number[];  // z descending, x=0
+    north: number[]; // x ascending, z=0   (geographic north)
+    east: number[];  // z ascending, x=W   (geographic east)
+    south: number[]; // x descending, z=H  (geographic south)
+    west: number[];  // z descending, x=0  (geographic west)
   };
 }
 
@@ -148,10 +154,14 @@ export function buildTerrainCdt(opts: TerrainCdtOpts): TerrainCdt {
   // walking the cleaned point list, picking points whose XZ matches each side
   // plane within an epsilon, and sorting along the side.
   const SIDE_EPS = 1e-6;
+  // Field names follow the geographic edge under `+Z = south`: z=0 is north,
+  // z=H is south. The walk order around the bbox stays the same (CCW in
+  // (x, z) math view: z=0 right → x=W up → z=H left → x=0 down) so the
+  // wall quads in terrain.ts still come out with outward-facing normals.
   const perimeterIndices = {
-    south: pickSide(points, (p) => Math.abs(p[1] - 0) < SIDE_EPS, (a, b) => a[0] - b[0]),
+    north: pickSide(points, (p) => Math.abs(p[1] - 0) < SIDE_EPS, (a, b) => a[0] - b[0]),
     east:  pickSide(points, (p) => Math.abs(p[0] - W) < SIDE_EPS, (a, b) => a[1] - b[1]),
-    north: pickSide(points, (p) => Math.abs(p[1] - H) < SIDE_EPS, (a, b) => b[0] - a[0]),
+    south: pickSide(points, (p) => Math.abs(p[1] - H) < SIDE_EPS, (a, b) => b[0] - a[0]),
     west:  pickSide(points, (p) => Math.abs(p[0] - 0) < SIDE_EPS, (a, b) => b[1] - a[1]),
   };
 

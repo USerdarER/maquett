@@ -221,15 +221,17 @@ export function buildTerrainMesh(): THREE.Mesh {
   const baseDepth = Math.max(2, Math.min((maxH - minH) * 0.5, longest * 0.05));
   const bottomY = minH - baseDepth;
 
-  // Walls — each side walks its perimeter array (CCW around the bbox).
-  // Adjacent corners are shared between two arrays (e.g. SE in both `south`
+  // Walls — each side walks its perimeter array (CCW around the bbox in
+  // (x, z) math view: z=0 → x=W → z=H → x=0). Field names follow the
+  // geographic edge under `+Z = south` (so z=0 is `north`, z=H is `south`).
+  // Adjacent corners are shared between two arrays (e.g. NE in both `north`
   // and `east`), so corner vertices are duplicated across walls — same as the
   // prior code did, and exactly what computeVertexNormals needs to keep
   // 90° corner edges sharp instead of averaging top/wall normals.
   const sides = [
-    cdt.perimeterIndices.south,
-    cdt.perimeterIndices.east,
     cdt.perimeterIndices.north,
+    cdt.perimeterIndices.east,
+    cdt.perimeterIndices.south,
     cdt.perimeterIndices.west,
   ];
   let wallVertCount = 0;

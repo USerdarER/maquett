@@ -7,7 +7,9 @@ const METRES_PER_DEG_LAT = 110_540;
 const METRES_PER_DEG_LON_AT_EQUATOR = 111_320;
 
 describe("bboxToProjection / lonLatToWorld", () => {
-  it("projects bbox SW to [0, 0] and bbox NE to [worldWidth, worldHeight]", () => {
+  it("projects bbox NW to [0, 0] and bbox SE to [worldWidth, worldHeight]", () => {
+    // After ADR-031 follow-up: +Z is south, so the world origin sits at the
+    // NW corner (west lon, north lat) and z=worldHeight at the south edge.
     const proj = bboxToProjection({
       north: 0.001,
       south: 0,
@@ -15,13 +17,13 @@ describe("bboxToProjection / lonLatToWorld", () => {
       east: 0.001,
     });
 
-    const sw = lonLatToWorld(0, 0, proj);
-    expect(sw[0]).toBeCloseTo(0, 9);
-    expect(sw[1]).toBeCloseTo(0, 9);
+    const nw = lonLatToWorld(0, 0.001, proj);
+    expect(nw[0]).toBeCloseTo(0, 9);
+    expect(nw[1]).toBeCloseTo(0, 9);
 
-    const ne = lonLatToWorld(0.001, 0.001, proj);
-    expect(ne[0]).toBeCloseTo(0.001 * proj.scaleX, 9);
-    expect(ne[1]).toBeCloseTo(0.001 * proj.scaleZ, 9);
+    const se = lonLatToWorld(0.001, 0, proj);
+    expect(se[0]).toBeCloseTo(0.001 * proj.scaleX, 9);
+    expect(se[1]).toBeCloseTo(0.001 * proj.scaleZ, 9);
   });
 
   it("renders 0.001° of latitude as ~110.54 m at the equator", () => {

@@ -76,16 +76,16 @@ describe("buildTerrainCdt — empty carvings", () => {
   });
 
   it("perimeter index arrays cover all four sides", () => {
-    expect(cdt.perimeterIndices.south.length).toBeGreaterThanOrEqual(2);
-    expect(cdt.perimeterIndices.east.length).toBeGreaterThanOrEqual(2);
     expect(cdt.perimeterIndices.north.length).toBeGreaterThanOrEqual(2);
+    expect(cdt.perimeterIndices.east.length).toBeGreaterThanOrEqual(2);
+    expect(cdt.perimeterIndices.south.length).toBeGreaterThanOrEqual(2);
     expect(cdt.perimeterIndices.west.length).toBeGreaterThanOrEqual(2);
 
-    // South array sorted x ascending, z=0
-    const south = cdt.perimeterIndices.south.map((i) => cdt.vertices[i]);
-    for (const [, z] of south) expect(z).toBeCloseTo(0, 6);
-    for (let k = 1; k < south.length; k++) {
-      expect(south[k][0]).toBeGreaterThan(south[k - 1][0]);
+    // North array sorted x ascending at z=0 (geographic north under +Z=south).
+    const north = cdt.perimeterIndices.north.map((i) => cdt.vertices[i]);
+    for (const [, z] of north) expect(z).toBeCloseTo(0, 6);
+    for (let k = 1; k < north.length; k++) {
+      expect(north[k][0]).toBeGreaterThan(north[k - 1][0]);
     }
   });
 });
@@ -268,8 +268,8 @@ describe("buildTerrainCdt — perimeter index sorting", () => {
     basinDepth: 1.5,
   });
 
-  it("south walks x ascending at z=0", () => {
-    const xs = cdt.perimeterIndices.south.map((i) => cdt.vertices[i][0]);
+  it("north walks x ascending at z=0", () => {
+    const xs = cdt.perimeterIndices.north.map((i) => cdt.vertices[i][0]);
     for (let k = 1; k < xs.length; k++) expect(xs[k]).toBeGreaterThan(xs[k - 1]);
   });
 
@@ -278,8 +278,8 @@ describe("buildTerrainCdt — perimeter index sorting", () => {
     for (let k = 1; k < zs.length; k++) expect(zs[k]).toBeGreaterThan(zs[k - 1]);
   });
 
-  it("north walks x descending at z=H", () => {
-    const xs = cdt.perimeterIndices.north.map((i) => cdt.vertices[i][0]);
+  it("south walks x descending at z=H", () => {
+    const xs = cdt.perimeterIndices.south.map((i) => cdt.vertices[i][0]);
     for (let k = 1; k < xs.length; k++) expect(xs[k]).toBeLessThan(xs[k - 1]);
   });
 

@@ -4,6 +4,10 @@ Living tracker. Update weekly.
 
 ## Current phase: PHASE 6 — Export pipeline slices 1 + 2 shipped (DAE / SketchUp, 2026-05-04)
 
+**Bugfix landed 2026-05-07:** [issue #142](https://github.com/USerdarER/maquett/issues/142) — imported models were rendered with their north-south axis flipped (south appeared at the top of the screen). Latent since PR #18 (the very first map import); only became visible once the procedural-mode terrain stopped masking it. Fixed by ADR-033: data convention flipped to `+Z = south` so screen-up = world `−Z` = north, matching the static `N ↑` compass. Type-check / lint / 78-test vitest suite all green.
+
+
+
 **Goal:** Continue replacing Phase 3's no-op tool stubs with real behaviour, ordered by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md §8`.
 
 **Latest pick:** Export pipeline. Two slices shipped under the same umbrella so the architecture-student workflow (Maquett → SketchUp) lands end-to-end:

@@ -19,7 +19,12 @@ const METRES_PER_DEG_LON_AT_EQUATOR = 111_320;
 
 /**
  * Build a linear projection from a WGS84 bounding box to world XZ in metres.
- * 1 world unit == 1 metre, origin at the bbox SW corner.
+ * 1 world unit == 1 metre, origin at the bbox NW corner.
+ *
+ * Convention: +X is east (lon increasing → X increasing), +Z is south (lat
+ * increasing → Z DECREASING). The camera leans toward +Z, so on-screen +Z
+ * is the bottom — south at the bottom, north at the top, matching the
+ * static "N ↑" compass.
  *
  * Uses an equirectangular approximation with metres-per-degree evaluated at
  * the bbox centre latitude. Accurate to <0.5 % across a 1–2 km bbox.
@@ -31,7 +36,7 @@ export function bboxToProjection(bbox: BBox): Projection {
   const latSpan = bbox.north - bbox.south;
   return {
     west: bbox.west,
-    south: bbox.south,
+    north: bbox.north,
     scaleX: metresPerDegLon,
     scaleZ: METRES_PER_DEG_LAT,
     worldWidth: Math.max(1, lonSpan * metresPerDegLon),
@@ -41,8 +46,9 @@ export function bboxToProjection(bbox: BBox): Projection {
 
 /**
  * Project a WGS84 lon/lat coordinate to [worldX, worldZ] in metres from the
- * bbox SW corner (1 world unit == 1 metre, per ADR-012).
- * Z increases northward (lat increasing → Z increasing).
+ * bbox NW corner (1 world unit == 1 metre, per ADR-012).
+ * Z increases southward (lat increasing → Z decreasing) so the on-screen
+ * top of the model corresponds to the geographic north of the bbox.
  */
 export function lonLatToWorld(
   lon: number,
@@ -50,7 +56,7 @@ export function lonLatToWorld(
   proj: Projection,
 ): [number, number] {
   const x = (lon - proj.west) * proj.scaleX;
-  const z = (lat - proj.south) * proj.scaleZ;
+  const z = (proj.north - lat) * proj.scaleZ;
   return [x, z];
 }
 

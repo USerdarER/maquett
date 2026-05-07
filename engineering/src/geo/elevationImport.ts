@@ -13,13 +13,21 @@ const BATCH_SIZE = 25;
 
 type LatLon = { lat: number; lon: number };
 
-/** Build a regular cols × rows lat/lon sample grid covering the bbox. */
+/**
+ * Build a regular cols × rows lat/lon sample grid covering the bbox.
+ *
+ * Row 0 sits at the NORTH edge (high lat) so that the grid layout matches the
+ * world XZ convention used by `getHeightFromGrid`: world z=0 corresponds to
+ * the north edge (per coordinateConvert's `+Z = south` rule), so row 0 must
+ * also sit at the north edge for the bilinear lookup `fr = (z/H)*(rows-1)` to
+ * map into the right elevation sample.
+ */
 function buildSampleGrid(bbox: BBox, cols: number, rows: number): LatLon[] {
   const points: LatLon[] = [];
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
       const lon = bbox.west + (col / (cols - 1)) * (bbox.east - bbox.west);
-      const lat = bbox.south + (row / (rows - 1)) * (bbox.north - bbox.south);
+      const lat = bbox.north - (row / (rows - 1)) * (bbox.north - bbox.south);
       points.push({ lat, lon });
     }
   }
