@@ -755,3 +755,36 @@ The "scope-limited to contours and parks" caveat from ADR-030 is now resolved fo
 - Centralising the stub Paint palette into `theme.ts` — wait until the paint tool actually ships.
 
 **Status:** Accepted. 2026-05-05. Branch `chore/tidy-up-pr-140`. Closes [#140](https://github.com/USerdarER/maquett/issues/140).
+
+---
+
+## ADR-033 — World convention `+Z = south` (origin at NW corner) so north-up matches the camera
+
+**Decision:** Flip the data-layer convention from `+Z = north` to `+Z = south`. World origin (0, 0) moves from the bbox SW corner to the **NW corner**:
+
+- [`coordinateConvert.ts:lonLatToWorld`](engineering/src/geo/coordinateConvert.ts) now computes `z = (proj.north − lat) * scaleZ`. `Projection.south` is renamed to `Projection.north`.
+- [`elevationImport.ts:buildSampleGrid`](engineering/src/geo/elevationImport.ts) now seeds row 0 at the NORTH edge so the row-major grid lines up with `getHeightFromGrid`'s `fr = (z / H) * (rows − 1)` lookup (z=0 → row 0, which is now north).
+- [`terrainMesh.ts:perimeterIndices`](engineering/src/scene/terrainMesh.ts) field labels `south` ↔ `north` are swapped so the geographic name still matches the bbox edge under the new convention (z=0 is now `north`, z=H is `south`). The CCW walk order around the bbox is unchanged; only the labels and the consumer's read order in [`terrain.ts`](engineering/src/scene/terrain.ts) flip.
+- [`osmImport.ts:synthesiseSeaPolygons`](engineering/src/geo/osmImport.ts) reverses each projected coastline array before clipping. The new convention is a Z-axis reflection of the old, which flips left/right relative to the walk direction; reversing the walk direction flips them back, restoring "sea on math-right" so the CW-around-bbox traversal stays consistent.
+
+The camera math, lighting code, building extrusion, raycasting, polygon-area helpers, point-in-ring, Sutherland–Hodgman clip, and `triangulateConcaveRing` were left untouched — they're either purely geometric (orientation-blind) or already self-normalize via signed-area sign.
+
+**Why:** [Issue #142](https://github.com/USerdarER/maquett/issues/142). The data layer's `+Z = north` and the camera's default theta/phi (`up = (0, 1, 0)`, target leans toward `+Z`) put screen-up at world `−Z`. Net effect: north appeared at the **bottom** of the screen and south at the top — directly contradicting the static `N ↑` compass in the viewport and the Map Picker's "Reset view (north up, plan view)" tooltip. The bug existed since the very first map-import commit (PR #18 / `d289e50`); the procedural-mode terrain that preceded it had no inherent north so the inversion was invisible until real-world geography started flowing through the projection.
+
+**Alternatives considered:**
+
+- *Change the camera instead — move it to the −Z side of the target.* Sounds smaller (one-line change to `cameraControls.ts`) but isn't: with `up = (0, 1, 0)`, `up × look_back` flips sign, so east ends up on the left of the screen. Restoring east-on-right requires either flipping theta sign on every preset and the mouse-rotation handler, or using a non-standard `up` vector that breaks the orbit math at high pitch. Rejected — the data-side flip is contained and the resulting convention matches what's standard for top-down-camera Three.js scenes.
+- *`scene.scale.z = −1` to mirror at the geometry layer.* Inverts every triangle's normal — lighting and shadow maps go inside-out. Rejected.
+- *Wrap the scene in a Y-axis 180° rotation.* Mirrors east/west too. Rejected.
+- *Make the on-screen compass dynamic so it tracks camera-forward instead.* (The `9bfc0dd` "compass trial" stash explored this.) Surfaces the orientation but doesn't fix it — the geographic top of the bbox would still render at the bottom of the model. Rejected as a workaround that hides the underlying convention bug.
+
+**Consequences:**
+
+- Imported scenes display the bbox in the same orientation as the Map Picker — north at the top, east on the right, matching every paper map and the static compass.
+- The default sun (`az = 45, el = 55`) now visually casts from the south-east in geographic terms (it was casting from the north-east before — physically odd in the northern hemisphere). The shadow direction relative to the screen is unchanged (sun still appears in the bottom-right of the viewport, shadows still extend toward the upper-left); only the geographic *interpretation* shifted.
+- `Projection.south` renamed to `Projection.north` — public-ish type. No external consumers exist (the type is local to `engineering/src/geo/`); internal call sites updated in the same change.
+- [`coordinateConvert.test.ts`](engineering/src/geo/coordinateConvert.test.ts) and [`terrainMesh.test.ts`](engineering/src/scene/terrainMesh.test.ts) updated. Full vitest suite remains 78/78 green.
+- Polygon winding flips sign across the projection (a CCW WGS84 ring becomes CW in projected `(x, z)`). Verified non-issue: every scene material is `THREE.DoubleSide` so building/landscape extrusion is winding-tolerant; [`buildDrapedPolygon`](engineering/src/scene/landscape.ts) was already self-normalizing via `ringSignedAreaXZ`. The single place that DID care — the coastline sea-polygon walker — is fixed via the per-chain `.reverse()`.
+- *Limitation, accepted:* the lighting code's `az = 0` semantically points the sun toward `+Z = south` now (was `+Z = north`). No UI text references a cardinal direction, so no slider label changes. Worth a note if a future "morning / noon / evening" preset is added.
+
+**Status:** Accepted. 2026-05-07. Branch `fix/north-up-orientation`. Closes [#142](https://github.com/USerdarER/maquett/issues/142).

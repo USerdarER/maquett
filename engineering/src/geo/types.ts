@@ -9,7 +9,12 @@ export type BBox = {
 
 /**
  * Pre-computed linear projection from WGS84 bbox → world XZ in metres,
- * with the origin at the bbox SW corner. World units == metres.
+ * with the origin at the bbox NW corner. World units == metres.
+ *
+ * Convention: +X is east, +Z is south (lat increasing → Z decreasing). The
+ * camera in this codebase leans toward +Z, which puts +Z at the bottom of
+ * the screen — so south sits at the bottom and north at the top, matching
+ * the on-screen "N ↑" compass and the standard map orientation.
  *
  * Uses the standard equirectangular approximation
  *   metres_per_degree_lat = 110_540
@@ -19,9 +24,9 @@ export type BBox = {
  */
 export type Projection = {
   west: number;
-  south: number;
+  north: number;
   scaleX: number; // multiply (lon - west) by this to get world X (metres)
-  scaleZ: number; // multiply (lat - south) by this to get world Z (metres)
+  scaleZ: number; // multiply (north - lat) by this to get world Z (metres)
   /** Total world width covered by the projection's bbox, in metres. */
   worldWidth: number;
   /** Total world height covered by the projection's bbox, in metres. */
