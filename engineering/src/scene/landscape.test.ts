@@ -197,4 +197,53 @@ describe("buildLandscapeGroup — park vs water clipping", () => {
       expect(y).toBeGreaterThan(0);
     }
   });
+
+  // ADR-034 flat-mode regression: an earlier fix dropped small water entirely
+  // in flat mode (`if (isFlat) break;` at the top of the small-water loop).
+  // The spec table says small water should still render — pinned to Y=0 with
+  // walls skipped. This test pins the contract: one small-water area in flat
+  // mode → exactly one slab mesh at Y≈WATER_EPSILON, no walls.
+  it("renders small water as a flat slab at Y≈0 in flat mode (no walls)", () => {
+    const water: LandscapeArea = {
+      kind: "water",
+      subKind: "small",
+      ring: [
+        [40, 40],
+        [60, 40],
+        [60, 60],
+        [40, 60],
+      ],
+    };
+    const groupsFlat = buildLandscapeGroup(
+      [water],
+      [],
+      { width: 100, height: 100 },
+      [],
+      true,
+    );
+    const flatMeshes: THREE.Mesh[] = [];
+    groupsFlat.water.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) flatMeshes.push(obj);
+    });
+    // One slab, no walls.
+    expect(flatMeshes.length).toBe(1);
+    const pos = flatMeshes[0].geometry.getAttribute("position");
+    for (let i = 0; i < pos.count; i++) {
+      // surfaceY=0 + WATER_EPSILON=0.02 from buildFlatSlab.
+      expect(pos.getY(i)).toBeCloseTo(0.02, 5);
+    }
+    // Sanity: 3D mode (default) still produces slab + walls and lifts above 0.
+    const groups3D = buildLandscapeGroup(
+      [water],
+      [],
+      { width: 100, height: 100 },
+    );
+    const meshes3D: THREE.Mesh[] = [];
+    groups3D.water.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) meshes3D.push(obj);
+    });
+    expect(meshes3D.length).toBe(2);
+    const pos3D = meshes3D[0].geometry.getAttribute("position");
+    expect(pos3D.getY(0)).toBeGreaterThan(0.2);
+  });
 });

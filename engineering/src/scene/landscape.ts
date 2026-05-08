@@ -77,6 +77,14 @@ export function buildLandscapeGroup(
   trees: TreePoint[],
   bounds?: { width: number; height: number },
   carvings?: WaterCarvingInput[],
+  // ADR-034 flat mode: the ground plane has no relief, so small-water basins
+  // pin their slab to Y=0 (matching the spec's "Water slabs (landscape) — Flat:
+  // At Y=0" row) and the 1.5 m vertical walls are skipped — without a
+  // heightmap to bury the lower edge into, the wall would render as a fence
+  // hanging into empty space. Large water still flows through (passed in via
+  // `carvings` with surfaceY=0). Defaults false so existing call sites and
+  // tests behave unchanged.
+  isFlat?: boolean,
 ): LandscapeGroups {
   const root = new THREE.Group();
   root.userData.kind = "landscape";
@@ -97,6 +105,7 @@ export function buildLandscapeGroup(
       areas,
       bounds,
       carvings ?? [],
+      isFlat ?? false,
     );
     for (const m of parkChildren) parksGroup.add(m);
     for (const m of waterChildren) waterGroup.add(m);
@@ -108,6 +117,38 @@ export function buildLandscapeGroup(
   root.add(treesGroup);
 
   return { root, trees: treesGroup, parks: parksGroup, water: waterGroup };
+}
+
+/**
+ * Internal: filter `areas` down to large-water rings, clip each to the bbox,
+ * and discard sub-triangle slivers. Shared by the 3D and flat-mode public
+ * helpers below — both want the same set of clipped rings; only the per-ring
+ * `surfaceY` differs (sampled vs zero). Treats `subKind === undefined` as
+ * "large" so persisted scenes that pre-date the field keep their original
+ * carved-basin behaviour.
+ */
+function clipLargeWaterRings(
+  areas: LandscapeArea[],
+  bounds: { width: number; height: number },
+): Array<Array<[number, number]>> {
+  const bboxClipper: Array<[number, number]> = [
+    [0, 0],
+    [bounds.width, 0],
+    [bounds.width, bounds.height],
+    [0, bounds.height],
+  ];
+  const rings: Array<Array<[number, number]>> = [];
+  for (const area of areas) {
+    if (area.kind !== "water") continue;
+    // Only "large" water carves the terrain. Small water (pools, fountains,
+    // sub-threshold ponds) renders as a flat slab at terrain height in
+    // `buildAreaSlabs` and never enters the carving registry.
+    if (area.subKind === "small") continue;
+    const ring = sutherlandHodgmanClip(area.ring, bboxClipper);
+    if (ring.length < 3) continue;
+    rings.push(ring);
+  }
+  return rings;
 }
 
 /**
@@ -123,26 +164,26 @@ export function prepareWaterCarvings(
   areas: LandscapeArea[],
   bounds: { width: number; height: number },
 ): WaterCarvingInput[] {
-  const bboxClipper: Array<[number, number]> = [
-    [0, 0],
-    [bounds.width, 0],
-    [bounds.width, bounds.height],
-    [0, bounds.height],
-  ];
-  const out: WaterCarvingInput[] = [];
-  for (const area of areas) {
-    if (area.kind !== "water") continue;
-    // Only "large" water carves the terrain. Small water (pools, fountains,
-    // sub-threshold ponds) renders as a flat slab at terrain height in
-    // `buildAreaSlabs` and never enters the carving registry. `subKind ===
-    // undefined` is treated as "large" so any persisted scenes that pre-date
-    // this field keep their original carved-basin behaviour.
-    if (area.subKind === "small") continue;
-    const ring = sutherlandHodgmanClip(area.ring, bboxClipper);
-    if (ring.length < 3) continue;
-    out.push({ ring, surfaceY: computeWaterSurfaceY(ring) });
-  }
-  return out;
+  return clipLargeWaterRings(areas, bounds).map((ring) => ({
+    ring,
+    surfaceY: computeWaterSurfaceY(ring),
+  }));
+}
+
+/**
+ * Flat-mode counterpart to prepareWaterCarvings (ADR-034). Produces large-water
+ * carving inputs at surfaceY=0 so buildLandscapeGroup renders rivers and
+ * lakes as flat slabs in flat mode. The result is NOT registered with
+ * terrain.ts via setWaterCarvings — flat mode does not carve.
+ */
+export function buildFlatLargeWaterCarvings(
+  areas: LandscapeArea[],
+  bounds: { width: number; height: number },
+): WaterCarvingInput[] {
+  return clipLargeWaterRings(areas, bounds).map((ring) => ({
+    ring,
+    surfaceY: 0,
+  }));
 }
 
 // Interior-grid sample density used by computeWaterSurfaceYExtremum to find
@@ -221,6 +262,15 @@ function buildAreaSlabs(
   areas: LandscapeArea[],
   bounds: { width: number; height: number } | undefined,
   carvings: WaterCarvingInput[],
+  // ADR-034 flat mode: ground is a single plane at Y=0 with no relief. The
+  // 3D-mode small-water recipe (slab lifted to maxTerrain + 0.25 m, walls
+  // hanging 1.5 m down into terrain solid) makes no sense here — there is
+  // no heightmap to sample and no terrain solid for walls to bury into.
+  // In flat mode the slab pins to Y=0 (per spec "Water slabs (landscape)
+  // — Flat: At Y=0") and the wall pass is skipped. Large water still
+  // flows through `carvings` at surfaceY=0. Park-hole subtraction runs
+  // unconditionally, so small water shows through park holes correctly.
+  isFlat: boolean,
 ): { parks: THREE.Mesh[]; water: THREE.Mesh[] } {
   const parkMat = new THREE.MeshStandardMaterial({
     color: theme.park,
@@ -297,27 +347,31 @@ function buildAreaSlabs(
   }
 
   // Small-water meshes — flat slab on top of un-modified ground (no carving).
-  // Two differences from large water:
+  // 3D mode:
   //   1. surfaceY uses the MAX interior terrain sample, not the min, so on a
   //      sloped pool/fountain site the slab clears the highest interior
   //      ground point instead of dipping below the higher rim.
   //   2. The slab is lifted above the park-slab plane (PARK_EPSILON) plus a
   //      safety margin, so greenery draped on the same terrain never pokes
   //      through the water surface where they overlap.
-  // buildFlatSlab adds its own WATER_EPSILON on top, so the final mesh Y is
-  // maxTerrain + PARK_EPSILON + SMALL_WATER_LIFT + WATER_EPSILON.
+  //   3. Vertical 1.5 m walls hang from the slab edge into the terrain solid
+  //      to read as an excavated basin rim.
+  // Flat mode (ADR-034): slab pins to Y=0 (final mesh Y = WATER_EPSILON after
+  // buildFlatSlab's internal lift), walls are skipped.
   for (const area of areas) {
     if (area.kind !== "water" || area.subKind !== "small") continue;
     const ring = bboxClipper
       ? sutherlandHodgmanClip(area.ring, bboxClipper)
       : area.ring.slice();
     if (ring.length < 3) continue;
-    const surfaceY =
-      computeSmallWaterSurfaceY(ring) + PARK_EPSILON + SMALL_WATER_LIFT;
+    const surfaceY = isFlat
+      ? 0
+      : computeSmallWaterSurfaceY(ring) + PARK_EPSILON + SMALL_WATER_LIFT;
     const mesh = buildFlatSlab(ring, surfaceY, waterMat);
     if (!mesh) continue;
     mesh.receiveShadow = true;
     waterMeshes.push(mesh);
+    if (isFlat) continue;
     // Vertical side walls. Their top edge sits at the slab's actual world Y
     // (surfaceY + WATER_EPSILON, matching what buildFlatSlab does internally)
     // so there's no gap or overlap between slab and rim. Walls hang down by

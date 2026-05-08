@@ -43,6 +43,7 @@ const anImportedScene = (buildings: Building[]): ImportedScene => ({
   worldWidth: 100,
   worldHeight: 100,
   bbox: { north: 0, south: 0, east: 0, west: 0 },
+  mode: "3d",
 });
 
 // ---------------------------------------------------------------------------

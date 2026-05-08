@@ -788,3 +788,33 @@ The camera math, lighting code, building extrusion, raycasting, polygon-area hel
 - *Limitation, accepted:* the lighting code's `az = 0` semantically points the sun toward `+Z = south` now (was `+Z = north`). No UI text references a cardinal direction, so no slider label changes. Worth a note if a future "morning / noon / evening" preset is added.
 
 **Status:** Accepted. 2026-05-07. Branch `fix/north-up-orientation`. Closes [#142](https://github.com/USerdarER/maquett/issues/142).
+
+---
+
+## ADR-034 — Generation modes for imported scenes (3D / Flat, registry-extensible)
+
+**Decision:** Imported scenes carry a `GenerationMode` literal (`"3d" | "flat"` today) chosen in MapPicker before clicking Import. The mode is stamped onto `ImportedScene.mode` by [`importOrchestrator.ts:importFromBbox`](engineering/src/geo/importOrchestrator.ts) and consumed once by [`TopoModel.tsx`](engineering/src/scene/TopoModel.tsx)'s import-rebuild effect, which branches on `scene.mode`:
+
+- **3d**: existing behaviour. CDT terrain mesh, marching-triangles contours, large-water carving via [`prepareWaterCarvings`](engineering/src/scene/landscape.ts), height-driven buildings/roads/parks/trees.
+- **flat**: `setHeightFn(() => 0)`, `setWaterCarvings([])`, [`buildFlatGroundMesh`](engineering/src/scene/terrain.ts) replaces `buildTerrainMesh`, contour group is empty, large-water flows through [`buildFlatLargeWaterCarvings`](engineering/src/scene/landscape.ts) so rivers and lakes still render as flat slabs at Y=0.
+
+A single `GENERATION_MODES` registry in [`geo/types.ts`](engineering/src/geo/types.ts) is the source of truth for the picker UI — the MapPicker control iterates it, so adding a future mode is one entry in the registry plus one branch in TopoModel's import effect. No App.tsx, MapPicker, or orchestrator changes per new mode.
+
+**Why:** Architecture students iterating on early massing studies frequently want to ignore site topography. There was no flat-mode escape hatch before — the import pipeline always returned 3D terrain. The cost to add it turned out to be very small because [ADR-031](#adr-031--constrained-delaunay-triangulation-for-terrain-mesh-contours-and-water-slabs)'s `setHeightFn(fn)` and `setWaterCarvings(carvings)` extension points already exist for the 3D case. Forcing height to `() => 0` makes every downstream consumer that calls `getHeight()` (buildings, roads, parks, trees) automatically render at Y=0 with zero per-consumer code change. Flat mode is mostly *configuration* of existing levers plus one new ground-quad builder.
+
+**Alternatives considered:**
+
+- *Runtime mode toggle on the existing scene.* The cached `ImportedScene` makes this cheap to add later — one extra dependency on the import effect, plus mode state in EditState. Rejected for V1: the user explicitly framed this as "how the model is **generated**" (import-time concern) and re-import is the simplest mental model. The data is there for a future toggle if demand emerges.
+- *Per-mode scene builders / parallel pipelines.* Each mode would own its full `buildScene(mode, data)` function. Rejected: most stages are mode-agnostic (OSM fetch, coordinate transforms, camera/fog/sun rescaling) and would have to be duplicated or factored out anyway. Branching at the one effect that already orchestrates the rebuild is much smaller.
+- *Skip the Open-Meteo elevation fetch in flat mode.* Saves ~300 ms. Rejected: not user-perceptible at current import durations, and keeping the path identical leaves cached `ImportedScene.elevationGrid` available if a runtime mode toggle is added later.
+- *Auto-disable the Contours layer toggle in flat mode.* Rejected: the toggle visually flipping while the empty group's `.visible` no-ops is the same pattern as the always-empty Annotations and Sections toggles already in [`DefaultPanel.tsx`](engineering/src/ui/panels/DefaultPanel.tsx). Greying-out would require a new disabled-layer prop down the tree for one mode.
+
+**Consequences:**
+
+- New required field `ImportedScene.mode`. The TS compiler catches every missed call site; default-arg on `importFromBbox` keeps internal call sites backward-compatible without forcing every test to update at once.
+- Flat mode does **not** generate contours (a plane has no isolines) and does **not** carve large-water basins; instead a per-mode `buildFlatLargeWaterCarvings` produces flat-Y=0 slabs so rivers/lakes still render. Without that helper they would vanish.
+- `vis.contours` toggle in Flat mode flips visually but is a no-op (intentional, see above).
+- No persistence: mode resets to `"3d"` on every page load. Re-mounting MapPicker (cold start, re-import) re-runs `useState(DEFAULT_GENERATION_MODE)`, so the segmented control always starts at "3D".
+- Future modes (e.g., `"wireframe"`) are a one-entry-plus-one-branch addition; the registry guarantees the UI never goes out of sync with the type union.
+
+**Status:** Accepted. 2026-05-07. Branch `feat/generation-modes-adr-034`. Closes [#148](https://github.com/USerdarER/maquett/issues/148). Spec at [`docs/generationModesSpec.md`](engineering/docs/generationModesSpec.md).

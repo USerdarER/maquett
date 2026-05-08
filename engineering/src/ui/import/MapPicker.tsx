@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
-import type { BBox } from "../../geo/types";
+import { DEFAULT_GENERATION_MODE, GENERATION_MODES } from "../../geo/types";
+import type { BBox, GenerationMode } from "../../geo/types";
 import { bboxMetres } from "../../geo/coordinateConvert";
 import { fetchWithTimeout, isTimeoutError } from "../../geo/httpClient";
 
@@ -13,7 +14,7 @@ import { fetchWithTimeout, isTimeoutError } from "../../geo/httpClient";
 // ---------------------------------------------------------------------------
 
 type Props = {
-  onConfirm: (bbox: BBox) => void;
+  onConfirm: (bbox: BBox, mode: GenerationMode) => void;
   onCancel?: () => void;
   /**
    * When true, the Import button is disabled and labelled "IMPORTING…".
@@ -102,6 +103,12 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   useEffect(() => {
     modeRef.current = mode;
   }, [mode]);
+
+  // Generation mode (3D vs Flat) chosen before clicking Import. Stamped onto
+  // the resulting ImportedScene; TopoModel branches on scene.mode (ADR-034).
+  // Re-mounting this component (cold start, re-import) resets to "3d" — that
+  // is the intended behaviour per spec (no persistence).
+  const [genMode, setGenMode] = useState<GenerationMode>(DEFAULT_GENERATION_MODE);
 
   // Active gesture (set on mousedown, cleared on mouseup). mousemove can't
   // reliably read e.button across browsers, so we capture the dispatch here.
@@ -510,8 +517,8 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   // ---------------------------------------------------------------------------
   const handleConfirm = useCallback(() => {
     if (!bbox || bboxOverHardCap) return;
-    onConfirm(bbox);
-  }, [bbox, bboxOverHardCap, onConfirm]);
+    onConfirm(bbox, genMode);
+  }, [bbox, bboxOverHardCap, onConfirm, genMode]);
 
   // ---------------------------------------------------------------------------
   // Render
@@ -559,6 +566,48 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
               {searchError}
             </div>
           )}
+        </div>
+
+        {/* Generation mode — picks how the scene is built. Re-import to switch (ADR-034). */}
+        <div>
+          <p
+            id="genmode-label"
+            className="font-mono text-[10px] tracking-[1px] text-dim mb-1.5"
+          >
+            GENERATION MODE
+          </p>
+          {/* aria-labelledby points at the visible heading so screen readers
+              announce "Generation mode" once, not once for the heading and
+              once for the radiogroup's own label. */}
+          <div
+            role="radiogroup"
+            aria-labelledby="genmode-label"
+            className="grid grid-cols-2 gap-1.5"
+          >
+            {GENERATION_MODES.map((m) => {
+              const active = genMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  title={m.description}
+                  onClick={() => setGenMode(m.id)}
+                  // Inactive uses `text-accent` (#c8c8c8 → ~9.5:1 on bg-panel)
+                  // rather than `text-dim` (#6a6a7a → ~2.85:1, below WCAG AA's
+                  // 4.5:1 for small text). Hover still lifts to text-hi.
+                  className={`py-2 rounded-md font-mono text-[11px] transition-colors cursor-pointer border ${
+                    active
+                      ? "bg-warm/10 border-warm text-hi"
+                      : "bg-panel border-stroke text-accent hover:text-hi hover:border-accent"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Instructions */}

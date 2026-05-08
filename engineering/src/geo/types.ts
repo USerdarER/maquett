@@ -7,6 +7,40 @@ export type BBox = {
   west: number;
 };
 
+export type GenerationModeMeta = {
+  // Typed as `string` (not `GenerationMode`) to avoid a circular dependency:
+  // GenerationMode is derived from this registry's `id` literals below.
+  // `as const satisfies` on the array keeps the literal types intact.
+  id: string;
+  label: string;       // shown on the segmented control
+  description: string; // tooltip / accessible hint
+};
+
+/**
+ * Single source of truth for available modes. The MapPicker control iterates
+ * this, so adding a future mode = one entry here + one branch in TopoModel.
+ * `GenerationMode` derives from this list (see below) — there is no separate
+ * union to keep in sync.
+ */
+export const GENERATION_MODES = [
+  { id: "3d",   label: "3D",   description: "Real elevation, terrain mesh, water basins." },
+  { id: "flat", label: "Flat", description: "Single ground plane at sea level — no terrain." },
+] as const satisfies readonly GenerationModeMeta[];
+
+/**
+ * How the imported scene is rendered. Stamped onto every ImportedScene so
+ * TopoModel.tsx branches on scene.mode in its rebuild effect (ADR-034).
+ * Re-import to switch modes — flat mode skips CDT terrain + contours +
+ * water carving and routes large-water through a flat-Y=0 helper.
+ *
+ * Derived from GENERATION_MODES so adding a registry entry automatically
+ * widens the union; a typo'd literal in MapPicker / TopoModel surfaces as
+ * a TypeScript error rather than a silent UX hole.
+ */
+export type GenerationMode = typeof GENERATION_MODES[number]["id"];
+
+export const DEFAULT_GENERATION_MODE: GenerationMode = "3d";
+
 /**
  * Pre-computed linear projection from WGS84 bbox → world XZ in metres,
  * with the origin at the bbox NW corner. World units == metres.
@@ -90,6 +124,8 @@ export type ImportedScene = {
   trees?: TreePoint[];
   /** Source WGS84 bbox the scene was imported from. */
   bbox: BBox;
+  /** Render mode chosen in MapPicker before import (ADR-034). */
+  mode: GenerationMode;
 };
 
 export class ImportError extends Error {

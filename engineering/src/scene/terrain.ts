@@ -343,6 +343,53 @@ export function buildTerrainMesh(): THREE.Mesh {
 }
 
 /**
+ * Flat-mode counterpart to buildTerrainMesh (ADR-034). A single rectangle at
+ * Y=0 spanning the active terrain bounds. Same material recipe as the CDT
+ * terrain so 3D and Flat ground read consistently — no second material to
+ * maintain. No CDT, no walls, no base: Flat mode has no relief to enclose
+ * underneath. Picked over a 1×1 PlaneGeometry-with-segments because we have
+ * no per-vertex height data to baker into; one quad is enough.
+ *
+ * Caller invariant (matches buildTerrainMesh): `setTerrainBounds(W, H)` MUST
+ * have been called for this import; this function reads the module-level
+ * `activeTerrainW/H` rather than taking explicit args so the two ground-mesh
+ * builders share an identical surface.
+ *
+ * Side effect: clears the cached `activeTerrainCdt` so a subsequent
+ * `buildContourGroup()` returns an empty group in flat mode (it has nothing
+ * to march triangles on). Without this, a 3D-then-Flat re-import would leave
+ * the previous CDT cached and any caller of `buildContourGroup()` would
+ * silently emit stale 3D contours over the new flat ground.
+ */
+export function buildFlatGroundMesh(): THREE.Mesh {
+  activeTerrainCdt = null;
+  const W = activeTerrainW;
+  const H = activeTerrainH;
+  // PlaneGeometry's local +Z is its surface normal; rotate -π/2 around X so
+  // the plane lies in world XZ with normal pointing +Y (up).
+  const geo = new THREE.PlaneGeometry(W, H, 1, 1);
+  geo.rotateX(-Math.PI / 2);
+  // Plane is centered at origin; shift so it spans [0, W] × [0, H] in XZ
+  // (matches the CDT terrain's world-space extent at every other call site).
+  geo.translate(W / 2, 0, H / 2);
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: theme.terrain,
+    roughness: 0.9,
+    metalness: 0.0,
+    flatShading: false,
+  });
+  mat.side = THREE.DoubleSide;
+  mat.shadowSide = THREE.BackSide;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
  * Marching triangles on the cached terrain CDT mesh.
  *
  * For each triangle, find every contour level within its [minY, maxY] range.
