@@ -1,8 +1,22 @@
 # Replace cdt2d with a faster triangulator
 
-**Status:** Draft (evaluation framework only — winner TBD)
+**Status:** Parked (2026-05-08) — re-open only if perf regresses or new fixtures push `cdt2d` back to where it was before. The framework below stays as-is for that future case.
 **Date:** 2026-05-08
 **Owner:** ugur serdar er
+
+## Why this is parked
+
+Sibling specs [`terrainCellSizeFloorSpec.md`](./terrainCellSizeFloorSpec.md) ([#153](https://github.com/USerdarER/maquett/pull/153)) and [`terrainCdtWorkerSpec.md`](./terrainCdtWorkerSpec.md) ([#155](https://github.com/USerdarER/maquett/pull/155)) shipped together. They resolved the user-visible problem from the audit: 3D imports no longer freeze the UI, and post-floor `cdt2d` wall-clock on the audit's 900 m fixture is acceptable.
+
+Replacing `cdt2d` is therefore deferred — the headroom is real (5–30× per the audit) but no longer worth the engineering cost relative to other roadmap items. Pick this back up if any of the following happens:
+
+- Users start importing bboxes meaningfully larger than the audit baseline (≫ 900 m) where post-floor `cdt2d` regresses past the threshold of "acceptable wait".
+- A new feature pushes more constraint edges through the triangulator (e.g. dense road network as edges, finer carvings) and the post-floor speedup no longer holds.
+- A WASM CDT lands in the wider ecosystem with a clearly cheap integration path.
+
+When that happens, **re-baseline first** — the post-floor + post-worker `cdt2d` call is much shorter than the 41 s audit baseline, so the "5×" target below should be recomputed against the new baseline before scoping the harness.
+
+The rest of this spec — invariants, fixture matrix, harness shape, acceptance bar — is preserved verbatim as a starting point for that future work.
 
 ## Problem
 

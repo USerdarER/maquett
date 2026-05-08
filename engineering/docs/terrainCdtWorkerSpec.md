@@ -133,4 +133,4 @@ ADR-035 — "Run terrain CDT in a Web Worker" — appended to [`DECISIONS.md`](.
 - [`DECISIONS.md` → ADR-031](../DECISIONS.md) — CDT terrain mesh; declares `buildTerrainCdt` is a pure data layer.
 - [`DECISIONS.md` → ADR-035](../DECISIONS.md) — the paired decision record for this spec.
 - [`terrainCellSizeFloorSpec.md`](./terrainCellSizeFloorSpec.md) — sibling spec; the floor bump can land first or alongside.
-- [`terrainTriangulatorReplacementSpec.md`](./terrainTriangulatorReplacementSpec.md) — sibling spec; depends on this one shipping first.
+- [`terrainTriangulatorReplacementSpec.md`](./terrainTriangulatorReplacementSpec.md) — sibling spec; parked (2026-05-08) since this PR + the cell-size floor PR resolved the user-visible problem.

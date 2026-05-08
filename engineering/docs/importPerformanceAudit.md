@@ -1,6 +1,6 @@
 # 3D Import Performance Audit
 
-**Status:** Findings recorded — fix not started
+**Status:** Findings recorded — proposals 1 & 2 shipped; 3 & 4 parked.
 **Date:** 2026-05-08
 **Owner:** ugur serdar er
 
@@ -65,7 +65,7 @@ It also runs synchronously on the main thread, which is why the UI fully freezes
 
 Ranked by lift relative to engineering effort. None of these are started; each would need its own spec before work begins.
 
-### 1. Bump the cell-size floor (one-line change, ~2-4× speedup)
+### 1. Bump the cell-size floor (one-line change, ~2-4× speedup) — **SHIPPED ([#153](https://github.com/USerdarER/maquett/pull/153))**
 
 [`engineering/src/scene/terrain.ts:195`](../src/scene/terrain.ts) currently uses:
 
@@ -79,7 +79,7 @@ Raising the floor from 4 m to 6-8 m roughly halves N. `cdt2d` does not scale lin
 - **Risk:** wall geometry on the bbox perimeter has fewer subdivisions, which could read as coarser edges. Check on small bboxes (100-200 m) where the original 0.5 m density was already replaced by the 4 m floor.
 - **Open question:** is `TERRAIN_RES = 200` the right ceiling, or should the formula change shape?
 
-### 2. Move `buildTerrainCdt` into a Web Worker
+### 2. Move `buildTerrainCdt` into a Web Worker — **SHIPPED ([#155](https://github.com/USerdarER/maquett/pull/155), ADR-035)**
 
 Same wall-clock duration, but the UI no longer freezes. This unblocks rendering a progress spinner, a cancel button, and continued map interaction during import.
 
@@ -87,7 +87,7 @@ Same wall-clock duration, but the UI no longer freezes. This unblocks rendering 
 - **Cost:** non-trivial refactor. `buildTerrainCdt` is pure (no Three.js, no DOM), so it ports cleanly to a worker, but the surrounding `TopoModel.tsx` orchestration needs to handle the async boundary.
 - **Worth combining with proposal 1** — Web Worker wraps a still-large but no-longer-blocking job.
 
-### 3. Replace `cdt2d` with a faster triangulator
+### 3. Replace `cdt2d` with a faster triangulator — **PARKED**
 
 Options:
 
@@ -98,7 +98,7 @@ Options:
 - **Estimated win:** 5-30× speedup, potentially bringing 3D imports to the same range as Flat.
 - **Cost:** real project. Needs a spec, a benchmark harness against representative bboxes, and a regression check for the carving-edge property `cdt2d` currently provides (carving rings must appear as exact triangle edges — see ADR-031).
 
-### 4. Cache CDTs by bbox
+### 4. Cache CDTs by bbox — **PARKED**
 
 For repeated imports of the same area, key the CDT on `(bbox, cellSize, carvingsHash)` and serve from `localStorage` or `IndexedDB`. Does nothing for first-time imports — the user-perceived problem.
 
@@ -112,6 +112,10 @@ Ship proposal 1 (cell-size floor bump) immediately as a one-line change with a b
 In parallel, scope proposal 2 (Web Worker) and proposal 3 (replace `cdt2d`) into separate specs. Proposal 2 should be done before proposal 3 — once the work is off the main thread, the choice of triangulator becomes a pure perf trade-off without UX implications.
 
 Proposal 4 is opportunistic; revisit when import frequency grows.
+
+## Outcome (2026-05-08)
+
+Proposals 1 and 2 shipped together and resolved the user-visible problem — imports no longer freeze the UI, post-floor wall-clock is acceptable, and the worker plumbing makes a cancel button mechanically possible. Proposal 3 (`cdt2d` replacement) is parked at [`terrainTriangulatorReplacementSpec.md`](./terrainTriangulatorReplacementSpec.md) — the headroom is real but no longer worth the engineering cost relative to other roadmap items. Re-open if perf regresses or new fixtures push `cdt2d` back to where it was. Proposal 4 unchanged — opportunistic, revisit when import frequency grows.
 
 ## Diagnostic instrumentation note
 
