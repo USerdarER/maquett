@@ -4,6 +4,7 @@ import { theme } from "../theme";
 import {
   buildContourGroup,
   buildTerrainMesh,
+  buildFlatGroundMesh,
   setHeightFn,
   resetHeightFn,
   setTerrainBounds,
@@ -14,7 +15,11 @@ import {
 } from "./terrain";
 import { buildRoadGroup } from "./roads";
 import { rebuildBuildingsGroup } from "./buildings";
-import { buildLandscapeGroup, prepareWaterCarvings } from "./landscape";
+import {
+  buildLandscapeGroup,
+  prepareWaterCarvings,
+  buildFlatLargeWaterCarvings,
+} from "./landscape";
 import { createLights, updateSun, updateShadowFrustum } from "./lighting";
 import { attachCameraControls, type CameraControlsHandle, type CameraRefs } from "./cameraControls";
 import { useEditState } from "../editing/useEditState";
@@ -51,6 +56,10 @@ function disposeSceneObject(obj: THREE.Object3D): void {
 // mesh's quaternion so its local +Z aligns with the section plane's world-
 // space normal.
 const GHOST_BASE_NORMAL = new THREE.Vector3(0, 0, 1);
+
+// ADR-034 flat-mode height function. Module-scoped so re-imports don't
+// allocate a fresh closure for the cascading `setHeightFn` call.
+const FLAT_HEIGHT_FN = () => 0;
 
 // ---------------------------------------------------------------------------
 // Workspace camera handle — exposed via the `onControlsReady` prop. A wrapped
@@ -368,38 +377,67 @@ export function TopoModel({
     if (!scene) return;
     if (!state.importedScene) return;
 
-    const { elevationGrid, worldWidth, worldHeight } = state.importedScene;
+    const tEffect = performance.now();
+    const { elevationGrid, worldWidth, worldHeight, mode } = state.importedScene;
+    const isFlat = mode === "flat";
 
     // 1. Resize the world to the bbox metric dimensions BEFORE rebuilding
     //    anything that reads getTerrainBounds().
     setTerrainBounds(worldWidth, worldHeight);
 
-    // 2. Hot-swap height function — buildings effect picks this up
-    setHeightFn(makeGetHeightFromGrid(elevationGrid, worldWidth, worldHeight));
+    // 2. Hot-swap height function. Flat mode (ADR-034) forces every consumer
+    //    that calls getHeight() — buildings, roads, parks, trees — to Y=0
+    //    with no per-consumer code change.
+    if (isFlat) {
+      setHeightFn(FLAT_HEIGHT_FN);
+    } else {
+      setHeightFn(makeGetHeightFromGrid(elevationGrid, worldWidth, worldHeight));
+    }
 
-    // 2b. Compute water carvings using the just-installed height grid, then
-    //     register them with terrain so the next buildTerrainMesh +
-    //     buildContourGroup carve basins under each water polygon. The
-    //     same carvings get passed to buildLandscapeGroup at step 6 so
-    //     water mesh and terrain agree on a single per-polygon surfaceY.
-    const waterCarvings = prepareWaterCarvings(
-      state.importedScene.landscape ?? [],
-      { width: worldWidth, height: worldHeight },
-    );
-    setWaterCarvings(waterCarvings);
+    // 2b. Compute water carvings.
+    //     - 3D mode: register with terrain so buildTerrainMesh + buildContourGroup
+    //       carve basins under each water polygon. Pass the same carvings to
+    //       buildLandscapeGroup (step 6) so water mesh and terrain agree on
+    //       a single per-polygon surfaceY.
+    //     - Flat mode: skip terrain carving (no relief to carve), but still
+    //       produce flat-Y=0 carvings for buildLandscapeGroup so rivers and
+    //       lakes render as flat slabs instead of disappearing.
+    const tCarvings = performance.now();
+    const terrainCarvings = isFlat
+      ? []
+      : prepareWaterCarvings(
+          state.importedScene.landscape ?? [],
+          { width: worldWidth, height: worldHeight },
+        );
+    setWaterCarvings(terrainCarvings);
 
-    // 3. Rebuild terrain mesh
+    const landscapeWaterCarvings = isFlat
+      ? buildFlatLargeWaterCarvings(
+          state.importedScene.landscape ?? [],
+          { width: worldWidth, height: worldHeight },
+        )
+      : terrainCarvings;
+    console.log(`[perf mesh] waterCarvings: ${(performance.now() - tCarvings).toFixed(0)}ms (${terrainCarvings.length} carvings)`);
+
+    // 3. Rebuild ground mesh — CDT terrain (3D) or single Y=0 quad (flat)
+    const tTerrain = performance.now();
     const oldTerrain = terrainMeshRef.current;
     if (oldTerrain) {
       scene.remove(oldTerrain);
       disposeSceneObject(oldTerrain);
     }
-    const newTerrain = buildTerrainMesh();
+    const newTerrain = isFlat ? buildFlatGroundMesh() : buildTerrainMesh();
     newTerrain.visible = showTerrain;
     scene.add(newTerrain);
     terrainMeshRef.current = newTerrain;
+    console.log(`[perf mesh] terrain: ${(performance.now() - tTerrain).toFixed(0)}ms`);
 
-    // 4. Rebuild contour group
+    // 4. Rebuild contour group. Flat mode emits an empty group naturally —
+    //    `buildFlatGroundMesh` cleared `activeTerrainCdt` in step 3, so
+    //    `buildContourGroup` short-circuits to an empty group with no
+    //    triangles to march on. The layer toggle still flips visually
+    //    (matches the existing Annotations/Sections "always-empty" pattern).
+    const tContours = performance.now();
     const oldContours = contoursGroupRef.current;
     if (oldContours) {
       scene.remove(oldContours);
@@ -409,8 +447,10 @@ export function TopoModel({
     newContours.visible = showContours;
     scene.add(newContours);
     contoursGroupRef.current = newContours;
+    console.log(`[perf mesh] contours: ${(performance.now() - tContours).toFixed(0)}ms`);
 
     // 5. Rebuild road group (OSM paths or procedural fallback)
+    const tRoads = performance.now();
     const oldRoads = roadsGroupRef.current;
     if (oldRoads) {
       scene.remove(oldRoads);
@@ -420,10 +460,12 @@ export function TopoModel({
     newRoads.visible = showRoads;
     scene.add(newRoads);
     roadsGroupRef.current = newRoads;
+    console.log(`[perf mesh] roads: ${(performance.now() - tRoads).toFixed(0)}ms`);
 
     // 6. Rebuild landscape group (parks, water, trees) — empty for non-imports.
     //    Each layer is its own subgroup so the layer panel can toggle them
     //    independently. The parent ref still owns disposal + export.
+    const tLandscape = performance.now();
     const oldLandscape = landscapeGroupRef.current;
     if (oldLandscape) {
       scene.remove(oldLandscape);
@@ -433,7 +475,8 @@ export function TopoModel({
       state.importedScene.landscape ?? [],
       state.importedScene.trees ?? [],
       { width: worldWidth, height: worldHeight },
-      waterCarvings,
+      landscapeWaterCarvings,
+      isFlat,
     );
     landscapeGroups.trees.visible = showTrees;
     landscapeGroups.parks.visible = showParks;
@@ -443,6 +486,8 @@ export function TopoModel({
     treesGroupRef.current = landscapeGroups.trees;
     parksGroupRef.current = landscapeGroups.parks;
     waterGroupRef.current = landscapeGroups.water;
+    console.log(`[perf mesh] landscape: ${(performance.now() - tLandscape).toFixed(0)}ms`);
+    console.log(`[perf mesh] import effect total: ${(performance.now() - tEffect).toFixed(0)}ms`);
 
     // 7. Recenter the camera at the new world centre, scale zoom limits
     const longest = Math.max(worldWidth, worldHeight);
@@ -493,7 +538,11 @@ export function TopoModel({
 
   useEffect(() => {
     if (!buildingsGroupRef.current) return;
+    const tRebuild = performance.now();
     rebuildBuildingsGroup(buildingsGroupRef.current, state.buildings);
+    console.log(
+      `[perf buildings] rebuild ${state.buildings.length} buildings: ${(performance.now() - tRebuild).toFixed(0)}ms`,
+    );
     buildingsGroupRef.current.visible = showBuildings;
     applySelectionHighlight(buildingsGroupRef.current, state.selectedId);
   }, [state.buildings, showBuildings, state.selectedId]);

@@ -6,6 +6,8 @@ Living tracker. Update weekly.
 
 **Bugfix landed 2026-05-07:** [issue #142](https://github.com/USerdarER/maquett/issues/142) — imported models were rendered with their north-south axis flipped (south appeared at the top of the screen). Latent since PR #18 (the very first map import); only became visible once the procedural-mode terrain stopped masking it. Fixed by ADR-033: data convention flipped to `+Z = south` so screen-up = world `−Z` = north, matching the static `N ↑` compass. Type-check / lint / 78-test vitest suite all green.
 
+**Feature landed 2026-05-07:** [issue #148](https://github.com/USerdarER/maquett/issues/148) — Generation modes (3D / Flat). MapPicker has a 2-segment picker that decides how the scene is built; flat mode puts buildings, roads, parks, water and trees on a single Y=0 ground plane. ADR-034. Spec: `docs/generationModesSpec.md`.
+
 
 
 **Goal:** Continue replacing Phase 3's no-op tool stubs with real behaviour, ordered by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md §8`.

@@ -8,8 +8,8 @@ import {
   osmFeaturesToLandscape,
   osmFeaturesToTrees,
 } from "./osmImport";
-import { ImportError } from "./types";
-import type { BBox, ImportedScene } from "./types";
+import { DEFAULT_GENERATION_MODE, ImportError } from "./types";
+import type { BBox, GenerationMode, ImportedScene } from "./types";
 
 /**
  * Coarse progress phase reported back to the UI while an import is running.
@@ -21,6 +21,18 @@ import type { BBox, ImportedScene } from "./types";
  * Banner labels and step counters live in the consumer (App.tsx).
  */
 export type ImportStep = "elevation" | "osm" | "building";
+
+/**
+ * Optional knobs for `importFromBbox`. An options bag (rather than positional
+ * defaults) keeps the call site self-documenting and avoids the silent
+ * "forgot to pass mode → got 3D" trap that a third positional default invites.
+ */
+export type ImportFromBboxOptions = {
+  /** Coarse progress callback — see `ImportStep`. */
+  onProgress?: (step: ImportStep) => void;
+  /** Generation mode (3D / Flat). Defaults to `DEFAULT_GENERATION_MODE`. */
+  mode?: GenerationMode;
+};
 
 /**
  * Orchestrate all geo fetches for a bounding box and assemble an
@@ -44,8 +56,10 @@ export type ImportStep = "elevation" | "osm" | "building";
  */
 export async function importFromBbox(
   bbox: BBox,
-  onProgress?: (step: ImportStep) => void,
+  options: ImportFromBboxOptions = {},
 ): Promise<ImportedScene> {
+  const { onProgress, mode = DEFAULT_GENERATION_MODE } = options;
+  const tTotal = performance.now();
   const proj = bboxToProjection(bbox);
 
   onProgress?.("elevation");
@@ -54,6 +68,7 @@ export async function importFromBbox(
   // promise loses the Promise.all race surfaces a user-readable message.
   // Attaching .catch up-front also means a late rejection on the loser
   // never bubbles up as an unhandled promise rejection.
+  const tElevation = performance.now();
   const elevationPromise = fetchElevationGrid(bbox).catch((err) => {
     throw new ImportError(
       isTimeoutError(err)
@@ -62,6 +77,7 @@ export async function importFromBbox(
       err,
     );
   });
+  const tOsm = performance.now();
   const osmPromise = fetchOsmData(bbox).catch((err) => {
     throw new ImportError(
       isTimeoutError(err)
@@ -77,7 +93,14 @@ export async function importFromBbox(
   // effect never triggers an unhandled rejection — Promise.all below owns
   // the error path.
   elevationPromise.then(
-    () => onProgress?.("osm"),
+    () => {
+      console.log(`[perf import] elevation: ${(performance.now() - tElevation).toFixed(0)}ms`);
+      onProgress?.("osm");
+    },
+    () => {},
+  );
+  osmPromise.then(
+    () => console.log(`[perf import] osm: ${(performance.now() - tOsm).toFixed(0)}ms`),
     () => {},
   );
 
@@ -85,10 +108,25 @@ export async function importFromBbox(
 
   onProgress?.("building");
 
+  const tConvert = performance.now();
+  const tBuildings = performance.now();
   const buildings = osmFeaturesToBuildings(osmData, proj);
+  console.log(`[perf import] osm→buildings: ${(performance.now() - tBuildings).toFixed(0)}ms (${buildings.length} buildings)`);
+
+  const tRoads = performance.now();
   const roadPaths = osmFeaturesToRoadPaths(osmData, proj);
+  console.log(`[perf import] osm→roads: ${(performance.now() - tRoads).toFixed(0)}ms (${roadPaths.length} paths)`);
+
+  const tLandscape = performance.now();
   const landscape = osmFeaturesToLandscape(osmData, proj);
+  console.log(`[perf import] osm→landscape: ${(performance.now() - tLandscape).toFixed(0)}ms (${landscape.length} areas)`);
+
+  const tTrees = performance.now();
   const trees = osmFeaturesToTrees(osmData, proj);
+  console.log(`[perf import] osm→trees: ${(performance.now() - tTrees).toFixed(0)}ms (${trees.length} trees)`);
+
+  console.log(`[perf import] convert (4 passes serial): ${(performance.now() - tConvert).toFixed(0)}ms`);
+  console.log(`[perf import] orchestrator total: ${(performance.now() - tTotal).toFixed(0)}ms`);
 
   return {
     buildings,
@@ -99,5 +137,6 @@ export async function importFromBbox(
     landscape,
     trees,
     bbox,
+    mode,
   };
 }

@@ -73,14 +73,24 @@ export async function fetchElevationGrid(
   cols = 10,
   rows = 10,
 ): Promise<ElevationGrid> {
+  const t0 = performance.now();
   const points = buildSampleGrid(bbox, cols, rows);
   const elevations: number[] = [];
 
+  let batchIdx = 0;
   for (let i = 0; i < points.length; i += BATCH_SIZE) {
     const batch = points.slice(i, i + BATCH_SIZE);
+    const tBatch = performance.now();
     const results = await fetchBatch(batch);
+    console.log(
+      `[perf elevation] batch ${++batchIdx} (${batch.length} pts): ${(performance.now() - tBatch).toFixed(0)}ms`,
+    );
     elevations.push(...results);
   }
+
+  console.log(
+    `[perf elevation] grid total ${points.length} pts in ${batchIdx} serial batches: ${(performance.now() - t0).toFixed(0)}ms`,
+  );
 
   return {
     width: cols,

@@ -28,7 +28,7 @@ import { WorkspaceExport } from "./ui/workspaces/WorkspaceExport";
 import type { VisState, SunState } from "./ui/panels/DefaultPanel";
 import type { ImportStep } from "./geo/importOrchestrator";
 import { ImportError } from "./geo/types";
-import type { BBox } from "./geo/types";
+import type { BBox, GenerationMode } from "./geo/types";
 import type { SceneExportHandle } from "./export/types";
 // MapPicker is now the cold-start landing — eager-imported so the first
 // paint shows the picker immediately, not a Suspense fallback. Phase 5
@@ -78,7 +78,7 @@ function AppShell() {
   }, []);
 
   const handleConfirmBbox = useCallback(
-    async (bbox: BBox) => {
+    async (bbox: BBox, mode: GenerationMode) => {
       setShowMapPicker(false);
       setImportError(null);
       setImportStep(null);
@@ -90,7 +90,7 @@ function AppShell() {
         // does on the map picker, so by the time they confirm a bbox it's
         // typically already cached. See #33.
         const { importFromBbox } = await import("./geo/importOrchestrator");
-        const scene = await importFromBbox(bbox, setImportStep);
+        const scene = await importFromBbox(bbox, { onProgress: setImportStep, mode });
         dispatch({ type: "importScene", scene });
       } catch (err) {
         dispatch({ type: "cancelImport" });
