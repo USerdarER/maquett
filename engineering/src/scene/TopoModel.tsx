@@ -13,6 +13,8 @@ import {
   resetWaterCarvings,
   getTerrainBounds,
 } from "./terrain";
+import type { TerrainBuildPhase } from "./terrainMesh";
+import type { SerializableHeightSource } from "./terrainCdt.workerProtocol";
 import { buildRoadGroup } from "./roads";
 import { rebuildBuildingsGroup } from "./buildings";
 import {
@@ -107,6 +109,13 @@ type Props = {
    * the current state.
    */
   onSceneReady?: (handle: SceneExportHandle | null) => void;
+  /**
+   * Sub-step progress while the CDT worker is running. Fires with the
+   * worker's phase (`pslg`/`cleanPSLG`/`cdt2d`/`heights`) and again with
+   * `null` once the import effect finishes (or is aborted). Drives the
+   * `ASSEMBLY · TRIANGULATING…` sub-label in the import banner. ADR-035.
+   */
+  onTerrainPhase?: (phase: TerrainBuildPhase | null) => void;
 };
 
 export function TopoModel({
@@ -122,6 +131,7 @@ export function TopoModel({
   section,
   onControlsReady,
   onSceneReady,
+  onTerrainPhase,
 }: Props) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -377,6 +387,16 @@ export function TopoModel({
     if (!scene) return;
     if (!state.importedScene) return;
 
+    // CDT runs in a worker (ADR-035); the effect spans an async boundary.
+    // `abortController` powers terminate-on-restart: if the user kicks off a
+    // new import before this one's worker resolves, the effect cleanup aborts
+    // the in-flight worker and the awaiter bails out of the post-await block.
+    // `cancelled` is a redundant flag for the post-await scene mutations,
+    // which run synchronously after the worker resolves but still need to
+    // bail if cleanup ran in the same microtask window.
+    const abortController = new AbortController();
+    let cancelled = false;
+
     const tEffect = performance.now();
     const { elevationGrid, worldWidth, worldHeight, mode } = state.importedScene;
     const isFlat = mode === "flat";
@@ -419,120 +439,167 @@ export function TopoModel({
       : terrainCarvings;
     console.log(`[perf mesh] waterCarvings: ${(performance.now() - tCarvings).toFixed(0)}ms (${terrainCarvings.length} carvings)`);
 
-    // 3. Rebuild ground mesh — CDT terrain (3D) or single Y=0 quad (flat)
-    const tTerrain = performance.now();
-    const oldTerrain = terrainMeshRef.current;
-    if (oldTerrain) {
-      scene.remove(oldTerrain);
-      disposeSceneObject(oldTerrain);
-    }
-    const newTerrain = isFlat ? buildFlatGroundMesh() : buildTerrainMesh();
-    newTerrain.visible = showTerrain;
-    scene.add(newTerrain);
-    terrainMeshRef.current = newTerrain;
-    console.log(`[perf mesh] terrain: ${(performance.now() - tTerrain).toFixed(0)}ms`);
+    // The worker takes captured-data form of the height function (ADR-035) —
+    // closures don't cross postMessage. Same `makeGetHeightFromGrid` is
+    // reconstructed inside the worker, so output is byte-identical.
+    const heightSource: SerializableHeightSource = isFlat
+      ? { kind: "flat" }
+      : { kind: "grid", grid: elevationGrid, worldWidth, worldHeight };
 
-    // 4. Rebuild contour group. Flat mode emits an empty group naturally —
-    //    `buildFlatGroundMesh` cleared `activeTerrainCdt` in step 3, so
-    //    `buildContourGroup` short-circuits to an empty group with no
-    //    triangles to march on. The layer toggle still flips visually
-    //    (matches the existing Annotations/Sections "always-empty" pattern).
-    const tContours = performance.now();
-    const oldContours = contoursGroupRef.current;
-    if (oldContours) {
-      scene.remove(oldContours);
-      disposeSceneObject(oldContours);
-    }
-    const newContours = buildContourGroup();
-    newContours.visible = showContours;
-    scene.add(newContours);
-    contoursGroupRef.current = newContours;
-    console.log(`[perf mesh] contours: ${(performance.now() - tContours).toFixed(0)}ms`);
+    void (async () => {
+      // 3. Build ground mesh — CDT terrain (3D, async via worker) or single
+      //    Y=0 quad (flat, sync). The await is the only main-thread yield in
+      //    the import effect; everything before runs synchronously and
+      //    everything after runs synchronously once the worker resolves.
+      const tTerrain = performance.now();
+      let newTerrain: THREE.Mesh;
+      try {
+        if (isFlat) {
+          newTerrain = buildFlatGroundMesh();
+        } else {
+          newTerrain = await buildTerrainMesh({
+            heightSource,
+            signal: abortController.signal,
+            onProgress: (phase) => {
+              if (cancelled) return;
+              onTerrainPhase?.(phase);
+            },
+          });
+        }
+      } catch (err) {
+        // Re-import abort is the expected case — bail silently. Any other
+        // worker error gets logged so it's visible during dev.
+        if ((err as { name?: string }).name === "AbortError") return;
+        console.error("[terrainMesh] worker error:", err);
+        onTerrainPhase?.(null);
+        return;
+      }
 
-    // 5. Rebuild road group (OSM paths or procedural fallback)
-    const tRoads = performance.now();
-    const oldRoads = roadsGroupRef.current;
-    if (oldRoads) {
-      scene.remove(oldRoads);
-      disposeSceneObject(oldRoads);
-    }
-    const newRoads = buildRoadGroup(state.importedScene?.roadPaths);
-    newRoads.visible = showRoads;
-    scene.add(newRoads);
-    roadsGroupRef.current = newRoads;
-    console.log(`[perf mesh] roads: ${(performance.now() - tRoads).toFixed(0)}ms`);
+      if (cancelled) {
+        // Cleanup ran while we were awaiting; discard the freshly-built mesh
+        // so it can't leak into the scene. The next effect run will build
+        // its own.
+        newTerrain.geometry.dispose();
+        return;
+      }
+      onTerrainPhase?.(null);
 
-    // 6. Rebuild landscape group (parks, water, trees) — empty for non-imports.
-    //    Each layer is its own subgroup so the layer panel can toggle them
-    //    independently. The parent ref still owns disposal + export.
-    const tLandscape = performance.now();
-    const oldLandscape = landscapeGroupRef.current;
-    if (oldLandscape) {
-      scene.remove(oldLandscape);
-      disposeSceneObject(oldLandscape);
-    }
-    const landscapeGroups = buildLandscapeGroup(
-      state.importedScene.landscape ?? [],
-      state.importedScene.trees ?? [],
-      { width: worldWidth, height: worldHeight },
-      landscapeWaterCarvings,
-      isFlat,
-    );
-    landscapeGroups.trees.visible = showTrees;
-    landscapeGroups.parks.visible = showParks;
-    landscapeGroups.water.visible = showWater;
-    scene.add(landscapeGroups.root);
-    landscapeGroupRef.current = landscapeGroups.root;
-    treesGroupRef.current = landscapeGroups.trees;
-    parksGroupRef.current = landscapeGroups.parks;
-    waterGroupRef.current = landscapeGroups.water;
-    console.log(`[perf mesh] landscape: ${(performance.now() - tLandscape).toFixed(0)}ms`);
-    console.log(`[perf mesh] import effect total: ${(performance.now() - tEffect).toFixed(0)}ms`);
+      const oldTerrain = terrainMeshRef.current;
+      if (oldTerrain) {
+        scene.remove(oldTerrain);
+        disposeSceneObject(oldTerrain);
+      }
+      newTerrain.visible = showTerrain;
+      scene.add(newTerrain);
+      terrainMeshRef.current = newTerrain;
+      console.log(`[perf mesh] terrain: ${(performance.now() - tTerrain).toFixed(0)}ms`);
 
-    // 7. Recenter the camera at the new world centre, scale zoom limits
-    const longest = Math.max(worldWidth, worldHeight);
-    if (controlsRef.current) {
-      // Distance ~longest dim gives a comfortable framing for any bbox.
-      const dist = Math.max(40, longest);
-      controlsRef.current.setDistLimits(20, Math.max(180, longest * 4));
-      controlsRef.current.setPanSpeed(Math.max(0.15, longest / 600));
-      controlsRef.current.recenter(
-        new THREE.Vector3(worldWidth / 2, 0, worldHeight / 2),
-        dist,
+      // 4. Rebuild contour group. Flat mode emits an empty group naturally —
+      //    `buildFlatGroundMesh` cleared `activeTerrainCdt` in step 3, so
+      //    `buildContourGroup` short-circuits to an empty group with no
+      //    triangles to march on. The layer toggle still flips visually
+      //    (matches the existing Annotations/Sections "always-empty" pattern).
+      const tContours = performance.now();
+      const oldContours = contoursGroupRef.current;
+      if (oldContours) {
+        scene.remove(oldContours);
+        disposeSceneObject(oldContours);
+      }
+      const newContours = buildContourGroup();
+      newContours.visible = showContours;
+      scene.add(newContours);
+      contoursGroupRef.current = newContours;
+      console.log(`[perf mesh] contours: ${(performance.now() - tContours).toFixed(0)}ms`);
+
+      // 5. Rebuild road group (OSM paths or procedural fallback)
+      const tRoads = performance.now();
+      const oldRoads = roadsGroupRef.current;
+      if (oldRoads) {
+        scene.remove(oldRoads);
+        disposeSceneObject(oldRoads);
+      }
+      const newRoads = buildRoadGroup(state.importedScene?.roadPaths);
+      newRoads.visible = showRoads;
+      scene.add(newRoads);
+      roadsGroupRef.current = newRoads;
+      console.log(`[perf mesh] roads: ${(performance.now() - tRoads).toFixed(0)}ms`);
+
+      // 6. Rebuild landscape group (parks, water, trees) — empty for non-imports.
+      //    Each layer is its own subgroup so the layer panel can toggle them
+      //    independently. The parent ref still owns disposal + export.
+      const tLandscape = performance.now();
+      const oldLandscape = landscapeGroupRef.current;
+      if (oldLandscape) {
+        scene.remove(oldLandscape);
+        disposeSceneObject(oldLandscape);
+      }
+      const landscapeGroups = buildLandscapeGroup(
+        state.importedScene!.landscape ?? [],
+        state.importedScene!.trees ?? [],
+        { width: worldWidth, height: worldHeight },
+        landscapeWaterCarvings,
+        isFlat,
       );
-    }
+      landscapeGroups.trees.visible = showTrees;
+      landscapeGroups.parks.visible = showParks;
+      landscapeGroups.water.visible = showWater;
+      scene.add(landscapeGroups.root);
+      landscapeGroupRef.current = landscapeGroups.root;
+      treesGroupRef.current = landscapeGroups.trees;
+      parksGroupRef.current = landscapeGroups.parks;
+      waterGroupRef.current = landscapeGroups.water;
+      console.log(`[perf mesh] landscape: ${(performance.now() - tLandscape).toFixed(0)}ms`);
+      console.log(`[perf mesh] import effect total: ${(performance.now() - tEffect).toFixed(0)}ms`);
 
-    // 8. Scale fog + camera far plane to the new world. The original 150/300
-    //    fog and 500 m far plane were tuned for the procedural 100 m world;
-    //    on metric imports the camera is allowed out to longest*4, easily
-    //    putting the model in the fog ramp. longest*5 keeps fog as a horizon
-    //    fade; longest*8 keeps the far plane beyond setDistLimits + diagonal.
-    if (scene.fog instanceof THREE.Fog) {
-      scene.fog.near = Math.max(150, longest * 1.5);
-      scene.fog.far = Math.max(300, longest * 5);
-    }
-    if (cameraRef.current) {
-      cameraRef.current.far = Math.max(500, longest * 8);
-      cameraRef.current.updateProjectionMatrix();
-    }
+      // 7. Recenter the camera at the new world centre, scale zoom limits
+      const longest = Math.max(worldWidth, worldHeight);
+      if (controlsRef.current) {
+        // Distance ~longest dim gives a comfortable framing for any bbox.
+        const dist = Math.max(40, longest);
+        controlsRef.current.setDistLimits(20, Math.max(180, longest * 4));
+        controlsRef.current.setPanSpeed(Math.max(0.15, longest / 600));
+        controlsRef.current.recenter(
+          new THREE.Vector3(worldWidth / 2, 0, worldHeight / 2),
+          dist,
+        );
+      }
 
-    // 9. Anchor sun orbit + shadow frustum to the new scene bounds. Both read
-    //    getTerrainBounds() set in step 1, so this must run after. updateSun
-    //    re-orbits around the bbox centre with a radius that scales to the
-    //    longest dim; updateShadowFrustum sizes the orthographic projection so
-    //    corner shadows are not clipped on imports > 100 m.
-    if (dirLightRef.current) {
-      updateShadowFrustum(dirLightRef.current);
-      updateSun(dirLightRef.current, lightAngle, lightElevation);
-    }
+      // 8. Scale fog + camera far plane to the new world. The original 150/300
+      //    fog and 500 m far plane were tuned for the procedural 100 m world;
+      //    on metric imports the camera is allowed out to longest*4, easily
+      //    putting the model in the fog ramp. longest*5 keeps fog as a horizon
+      //    fade; longest*8 keeps the far plane beyond setDistLimits + diagonal.
+      if (scene.fog instanceof THREE.Fog) {
+        scene.fog.near = Math.max(150, longest * 1.5);
+        scene.fog.far = Math.max(300, longest * 5);
+      }
+      if (cameraRef.current) {
+        cameraRef.current.far = Math.max(500, longest * 8);
+        cameraRef.current.updateProjectionMatrix();
+      }
+
+      // 9. Anchor sun orbit + shadow frustum to the new scene bounds. Both read
+      //    getTerrainBounds() set in step 1, so this must run after. updateSun
+      //    re-orbits around the bbox centre with a radius that scales to the
+      //    longest dim; updateShadowFrustum sizes the orthographic projection so
+      //    corner shadows are not clipped on imports > 100 m.
+      if (dirLightRef.current) {
+        updateShadowFrustum(dirLightRef.current);
+        updateSun(dirLightRef.current, lightAngle, lightElevation);
+      }
+    })();
 
     return () => {
+      cancelled = true;
+      abortController.abort();
+      onTerrainPhase?.(null);
       resetHeightFn();
     };
   // showContours / showRoads / showTerrain / showTrees / showParks /
-  // showWater / lightAngle / lightElevation are intentionally omitted —
-  // visibility and slider changes are handled by their own effects. This
-  // effect only runs on import changes.
+  // showWater / lightAngle / lightElevation / onTerrainPhase are
+  // intentionally omitted — visibility and slider changes are handled by
+  // their own effects, and the phase callback identity is stable enough
+  // that re-running the import effect on its change would be wrong.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.importedScene]);
 

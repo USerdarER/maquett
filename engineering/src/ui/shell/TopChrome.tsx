@@ -11,6 +11,7 @@ import type { ReactNode } from "react";
 import { Icons } from "../icons";
 import type { WorkspaceTab } from "./workspaceTab";
 import type { ImportStep } from "../../geo/importOrchestrator";
+import type { TerrainBuildPhase } from "../../scene/terrainMesh";
 
 const TABS: readonly { id: WorkspaceTab; label: string; icon: ReactNode }[] = [
   { id: "3d", label: "3D Model", icon: <Icons.Cube size={14} /> },
@@ -28,12 +29,24 @@ const IMPORT_STEP_LABELS: Record<ImportStep, string> = {
   building: "ASSEMBLY… 3/3",
 };
 
+// Sub-labels for the worker phases (ADR-035). Fire after the orchestrator
+// finishes — `state.isImporting` is already false at this point — so the
+// label switches from `IMPORT_STEP_LABELS` to one of these. `cdt2d` is the
+// long phase (~10 s on a 900 m bbox); the others typically blink past.
+const TERRAIN_PHASE_LABELS: Record<TerrainBuildPhase, string> = {
+  pslg: "ASSEMBLY · COLLECTING SAMPLES…",
+  cleanPSLG: "ASSEMBLY · CLEANING GRAPH…",
+  cdt2d: "ASSEMBLY · TRIANGULATING…",
+  heights: "ASSEMBLY · SAMPLING HEIGHTS…",
+};
+
 type TopChromeProps = {
   tab: WorkspaceTab;
   setTab: (t: WorkspaceTab) => void;
   projectName: string;
   isImporting: boolean;
   importStep: ImportStep | null;
+  terrainPhase: TerrainBuildPhase | null;
   onShowSite: () => void;
   onImport: () => void;
   onUndo: () => void;
@@ -46,19 +59,27 @@ export function TopChrome({
   projectName,
   isImporting,
   importStep,
+  terrainPhase,
   onShowSite,
   onImport,
   onUndo,
   onRedo,
 }: TopChromeProps) {
-  // Fall back to the generic label when isImporting is true but no step has
-  // landed yet (the gap between dispatch("startImport") and the first
-  // onProgress("elevation") call is short but observable).
-  const importLabel = isImporting
-    ? importStep
-      ? IMPORT_STEP_LABELS[importStep]
-      : "IMPORTING…"
-    : "IMPORT";
+  // Label resolution order, most-specific first:
+  //   1. terrainPhase     — worker is grinding (post-orchestrator).
+  //   2. isImporting+step — orchestrator is fetching elevation/OSM.
+  //   3. isImporting only — gap between dispatch and first onProgress call.
+  //   4. idle             — "IMPORT".
+  // The button stays enabled when only terrainPhase is set so the user can
+  // re-import (which terminates the in-flight worker — terminate-on-restart,
+  // ADR-035). Disabling on isImporting alone matches today's behaviour.
+  const importLabel = terrainPhase
+    ? TERRAIN_PHASE_LABELS[terrainPhase]
+    : isImporting
+      ? importStep
+        ? IMPORT_STEP_LABELS[importStep]
+        : "IMPORTING…"
+      : "IMPORT";
   return (
     <header className="relative flex h-11 min-h-11 items-center gap-3.5 border-b border-stroke bg-panel-2 px-3.5">
       {/* Brand + project */}
