@@ -183,16 +183,15 @@ export function buildTerrainMesh(): THREE.Mesh {
   // exact constraint edges (ADR-031). Triangles inside any carving are dropped
   // in cdt2d via {exterior:false}; the water mesh covers that region.
   //
-  // Cell-size heuristic for CDT: floor at 4 m. The prior PlaneGeometry used
-  // 0.5 m cells on small bboxes (free index-buffer setup), but cdt2d is
-  // O(N log N) so dense over-sampling isn't free — and 0.5 m is far below the
-  // visual scale at which terrain detail reads (~50 m undulations). A 4 m
-  // floor keeps small-bbox import fast (~600 grid points on 100×100) while
-  // larger bboxes scale up to ~7-8 m cells naturally via the longest/RES term.
+  // Cell-size floor for the CDT input grid. Audit measured cdt2d at 97% of
+  // 3D-import wall-clock on a 900×720 m bbox; raising the floor 4 m → 8 m
+  // shrinks the interior grid ~3× (predicted 3–4× wall-clock cut). Cost:
+  // bboxes under TERRAIN_RES × floor = 1600 m are now coarser; ≤200 m sites
+  // feel it most. See docs/terrainCellSizeFloorSpec.md.
   const W = activeTerrainW;
   const H = activeTerrainH;
   const longest = Math.max(W, H);
-  const cellSize = Math.max(longest / TERRAIN_RES, 4);
+  const cellSize = Math.max(longest / TERRAIN_RES, 8);
 
   const cdt = buildTerrainCdt({
     width: W,
