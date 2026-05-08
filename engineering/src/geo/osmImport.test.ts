@@ -4,6 +4,7 @@ import {
   osmFeaturesToRoadPaths,
   osmFeaturesToLandscape,
   osmFeaturesToTrees,
+  synthesiseSeaPolygons,
 } from "./osmImport";
 import { bboxToProjection } from "./coordinateConvert";
 import sample from "./__fixtures__/overpass-sample.json" with { type: "json" };
@@ -13,6 +14,7 @@ import sample from "./__fixtures__/overpass-sample.json" with { type: "json" };
 // Cast through the function's parameter type so the cast tracks the source if
 // the converter signature ever changes.
 const data = sample as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
+type OsmResp = Parameters<typeof synthesiseSeaPolygons>[0];
 
 const proj = bboxToProjection({
   north: 0.001,
@@ -64,3 +66,73 @@ describe("osmFeaturesToTrees", () => {
     expect(osmFeaturesToTrees(data, proj)).toEqual([]);
   });
 });
+
+describe("synthesiseSeaPolygons", () => {
+  it("emits one ring for a coastline that crosses the bbox once", () => {
+    // West-to-east coastline running through the bbox interior. Single arc,
+    // self-pairs back to its own sStart — produces one ring.
+    const fixture = {
+      elements: [
+        { type: "node", id: 1, lat: 0.0005, lon: -0.0001 },
+        { type: "node", id: 2, lat: 0.0005, lon: 0.0011 },
+        {
+          type: "way",
+          id: 100,
+          nodes: [1, 2],
+          tags: { natural: "coastline" },
+        },
+      ],
+    } as unknown as OsmResp;
+    expect(synthesiseSeaPolygons(fixture, proj)).toHaveLength(1);
+  });
+
+  it("emits two rings when one coastline crosses the bbox 4 times", () => {
+    // Way enters via the east edge, zigzags out and back across the north
+    // edge twice, exits to the NW. After clipping, two arcs remain — each
+    // with its own sStart as the closest CW match (no chain pairing).
+    // Pre-fix the seed loop forced cross-pairing and produced a single
+    // self-intersecting ring (Three.Shape silently failed to triangulate it,
+    // and PNPoly misclassified terrain → "raised carvings" symptom).
+    const fixture = {
+      elements: [
+        { type: "node", id: 1, lat: 0.0006, lon: 0.0011 },
+        { type: "node", id: 2, lat: 0.0006, lon: 0.0008 },
+        { type: "node", id: 3, lat: 0.0009, lon: 0.0006 },
+        { type: "node", id: 4, lat: 0.0011, lon: 0.0006 },
+        { type: "node", id: 5, lat: 0.0009, lon: 0.0004 },
+        { type: "node", id: 6, lat: 0.0011, lon: 0.0003 },
+        { type: "node", id: 7, lat: 0.0011, lon: -0.0001 },
+        {
+          type: "way",
+          id: 200,
+          nodes: [1, 2, 3, 4, 5, 6, 7],
+          tags: { natural: "coastline" },
+        },
+      ],
+    } as unknown as OsmResp;
+    const polygons = synthesiseSeaPolygons(fixture, proj);
+    expect(polygons).toHaveLength(2);
+    // Sanity: no ring may revisit the same bbox corner — that's the
+    // signature of the self-intersecting ring this fix prevents.
+    for (const poly of polygons) {
+      expect(maxCornerVisits(poly.ring, proj.worldWidth, proj.worldHeight))
+        .toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+function maxCornerVisits(
+  ring: ReadonlyArray<readonly [number, number]>,
+  W: number,
+  H: number,
+): number {
+  const eps = 1e-3;
+  const counts = [0, 0, 0, 0]; // NW, NE, SW, SE
+  for (const [x, z] of ring) {
+    if (Math.abs(x) < eps && Math.abs(z) < eps) counts[0]++;
+    else if (Math.abs(x - W) < eps && Math.abs(z) < eps) counts[1]++;
+    else if (Math.abs(x) < eps && Math.abs(z - H) < eps) counts[2]++;
+    else if (Math.abs(x - W) < eps && Math.abs(z - H) < eps) counts[3]++;
+  }
+  return Math.max(...counts);
+}

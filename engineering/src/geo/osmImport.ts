@@ -911,7 +911,7 @@ function walkBboxCWAddCorners(
   for (const q of queued) ring.push([q.p[0], q.p[1]]);
 }
 
-function synthesiseSeaPolygons(
+export function synthesiseSeaPolygons(
   resp: OsmResponse,
   proj: Projection,
 ): LandscapeArea[] {
@@ -994,13 +994,15 @@ function synthesiseSeaPolygons(
       const arc = arcs[cur.idx];
       for (let i = 0; i < arc.length; i++) ring.push(arc[i]);
 
-      // Find next arc CW from this arc's exit. Allow seed to be revisited so
-      // the loop can close.
+      // Find next arc CW from this arc's exit. Self-pairing (e === cur) is
+      // allowed: a coastline that crosses the bbox 4+ times produces arcs
+      // whose own sStart is sometimes the closest CW from their sExit. Both
+      // cur and seed are exempt from the visited filter (cur was just marked
+      // visited at the top of this iteration) so the loop can close.
       let next: ArcEntry | null = null;
       let bestD = Infinity;
       for (const e of entries) {
-        if (e.idx === cur.idx) continue;
-        if (visited.has(e.idx) && e.idx !== seed.idx) continue;
+        if (visited.has(e.idx) && e.idx !== seed.idx && e.idx !== cur.idx) continue;
         let d = e.sStart - cur.sExit;
         if (d <= 0) d += PERIMETER;
         if (d < bestD) {
@@ -1010,7 +1012,16 @@ function synthesiseSeaPolygons(
       }
 
       if (!next) {
-        // Single-arc case: close the polygon by walking bbox CW back to seed.
+        // Defensive: cur is always a candidate, so this is unreachable.
+        walkBboxCWAddCorners(cur.sExit, seed.sStart, PERIMETER, corners, ring);
+        break;
+      }
+
+      // Mid-chain self-loop (cur ≠ seed, next === cur): close back to
+      // seed.sStart so the partial chain doesn't orphan. The seed-self case
+      // (cur === seed === next) has next.sStart === seed.sStart and falls
+      // through to the natural `next.idx === seed.idx` break below.
+      if (next.idx === cur.idx && cur.idx !== seed.idx) {
         walkBboxCWAddCorners(cur.sExit, seed.sStart, PERIMETER, corners, ring);
         break;
       }
