@@ -818,3 +818,34 @@ A single `GENERATION_MODES` registry in [`geo/types.ts`](engineering/src/geo/typ
 - Future modes (e.g., `"wireframe"`) are a one-entry-plus-one-branch addition; the registry guarantees the UI never goes out of sync with the type union.
 
 **Status:** Accepted. 2026-05-07. Branch `feat/generation-modes-adr-034`. Closes [#148](https://github.com/USerdarER/maquett/issues/148). Spec at [`docs/generationModesSpec.md`](engineering/docs/generationModesSpec.md).
+
+---
+
+## ADR-035 — Run terrain CDT in a Web Worker
+
+**Decision:** `buildTerrainCdt` ([`terrainMesh.ts`](engineering/src/scene/terrainMesh.ts)) moves into a dedicated Vite-managed Web Worker at `engineering/src/scene/terrainCdt.worker.ts` (new file). The `importedScene` effect in [`TopoModel.tsx`](engineering/src/scene/TopoModel.tsx) posts a `run` message with the inputs the in-process closure currently captures (elevation grid + carvings + basin depth) and `await`s a `done` message carrying the same `TerrainCdt` shape that exists today. Three.js geometry construction stays main-thread because it needs the GL context and the audit measured it at < 60 ms anyway.
+
+Two conventions are introduced and recorded here for future workerised passes:
+
+1. **Closures stay main-side.** The pre-worker `heightFn: (x, z) => number` is a closure over the imported elevation grid and carving descriptors; closures cannot cross a `postMessage` boundary. Instead of serialising functions, the worker receives the closure's *captured data* and reconstructs an equivalent function locally. This pattern generalises — any future worker port follows the same rule.
+2. **Terminate-on-restart cancellation.** `cdt2d` is a single synchronous call inside the worker, so cooperative mid-call cancellation is impossible. The main thread tracks a `generation` counter; on a new import it calls `worker.terminate()` and spawns a fresh one. Stale messages from terminated workers are discarded by `generation` mismatch on the receive side.
+
+**Why:** [`docs/importPerformanceAudit.md`](engineering/docs/importPerformanceAudit.md) measured `buildTerrainCdt` at 42 s on the 900 × 720 m Sultanahmet fixture, blocking the main thread for the entire duration. Even after [`docs/terrainCellSizeFloorSpec.md`](engineering/docs/terrainCellSizeFloorSpec.md) trims it to ~12 s, the freeze is long enough to be jarring and prevents progress UI from rendering. Wall-clock duration is unchanged by the worker port; perceived performance is dramatically better, and the cancel/progress affordances become possible. ADR-031 already declared `buildTerrainCdt` a "Pure data layer" — no Three.js, no DOM — so the port is mechanical.
+
+**Alternatives considered:**
+
+- *Cooperative cancellation via `requestIdleCallback`-style yields inside the CDT loop.* Not feasible — `cdt2d` is a black-box library call we don't own; there's nowhere to interleave a cancel check inside its inner loop. Rejected.
+- *Pre-sample `heightFn` on the main thread and pass a `Float32Array` to the worker.* Forces the main thread to do the per-vertex sampling work the worker is supposed to take. Defeats the point. Rejected.
+- *Spawn one worker per bbox tile and parallelise.* Premature — the audit attributes 97 % of cost to a single non-tileable `cdt2d` call, and tiling complicates the carving-ring constraint guarantee from ADR-031 (a ring may straddle tile boundaries). Worth revisiting only after a faster triangulator (future ADR-036) lands.
+- *Defer the worker port until after the triangulator swap.* Rejected: the freeze is the user-visible problem and is independent of which triangulator runs. Shipping the worker first removes UX risk from the triangulator evaluation, which is exactly what [`docs/terrainTriangulatorReplacementSpec.md`](engineering/docs/terrainTriangulatorReplacementSpec.md) needs.
+
+**Consequences:**
+
+- New file `engineering/src/scene/terrainCdt.worker.ts` plus a Node-runnable equality test against the in-process baseline (worker output must be byte-identical on the same inputs).
+- The `importedScene` effect in [`TopoModel.tsx`](engineering/src/scene/TopoModel.tsx) becomes async at the terrain step. The orchestrator's outer `Promise<ImportedScene>` shape from [`importOrchestrator.ts`](engineering/src/geo/importOrchestrator.ts) is unchanged.
+- Worker chunk is bundled by Vite 8's native `?worker` machinery — no plugin or [`vite.config.ts`](engineering/vite.config.ts) change. Verify the chunk stays under ~200 KB gzipped.
+- The `IMPORT_STEP_LABELS` map in [`TopChrome.tsx`](engineering/src/ui/shell/TopChrome.tsx) gains finer-grained sub-labels driven by worker `progress` events (`pslg`, `cleanPSLG`, `cdt2d`, `heights`).
+- A user-visible cancel button is *not* part of this ADR but is now mechanically possible — the terminate-on-restart plumbing is the same plumbing a cancel button would call.
+- Future workerised passes inherit the closures-stay-main + terminate-on-restart conventions established here.
+
+**Status:** Draft. 2026-05-08. Spec at [`docs/terrainCdtWorkerSpec.md`](engineering/docs/terrainCdtWorkerSpec.md).
