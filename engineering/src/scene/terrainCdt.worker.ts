@@ -6,8 +6,12 @@
 // sub-label (`ASSEMBLY · TRIANGULATING…`).
 //
 // Vite bundles this module + its imports as a separate worker chunk, so it
-// pulls in `cdt2d` / `clean-pslg` independently of the main app bundle.
+// pulls in `cdt2d` / `clean-pslg` independently of the main app bundle. The
+// `global` shim must run before that import — otherwise typedarray-pool's
+// `global.__TYPEDARRAY_POOL` read throws ReferenceError at module init
+// (workers don't get the index.html shim).
 
+import "./workerGlobalShim";
 import { runTerrainCdtFromSerialized, type WorkerInMessage } from "./terrainCdt.workerProtocol";
 
 // Minimal local declaration so this file compiles under the app's DOM lib

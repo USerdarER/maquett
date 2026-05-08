@@ -847,5 +847,6 @@ Two conventions are introduced and recorded here for future workerised passes:
 - The `IMPORT_STEP_LABELS` map in [`TopChrome.tsx`](engineering/src/ui/shell/TopChrome.tsx) gains finer-grained sub-labels driven by worker `progress` events (`pslg`, `cleanPSLG`, `cdt2d`, `heights`).
 - A user-visible cancel button is *not* part of this ADR but is now mechanically possible — the terminate-on-restart plumbing is the same plumbing a cancel button would call.
 - Future workerised passes inherit the closures-stay-main + terminate-on-restart conventions established here.
+- Workers that pull in `clean-pslg` / `cdt2d` boot independently of [`index.html`](engineering/index.html) and therefore miss its `globalThis.global = globalThis` shim (ADR-031). A separate `engineering/src/scene/workerGlobalShim.ts` mirrors the assignment and must be the FIRST import of any such worker — `typedarray-pool` reads `global.__TYPEDARRAY_POOL` at module-init, before any `onmessage` handler can run.
 
 **Status:** Draft. 2026-05-08. Spec at [`docs/terrainCdtWorkerSpec.md`](engineering/docs/terrainCdtWorkerSpec.md).
