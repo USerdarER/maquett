@@ -21,6 +21,7 @@
 import { useEffect, useState } from "react";
 import { useEditState } from "../../editing/useEditState";
 import { TopoModel, type WorkspaceCameraHandle } from "../../scene/TopoModel";
+import type { TerrainBuildPhase } from "../../scene/terrainMesh";
 import type { SceneExportHandle } from "../../export/types";
 import { IconRail } from "../shell/IconRail";
 import {
@@ -57,6 +58,11 @@ type Props = {
    * doesn't consume the handle, just routes it.
    */
   onSceneReady?: (handle: SceneExportHandle | null) => void;
+  /**
+   * Forwarded to TopoModel — App.tsx owns the worker phase state for the
+   * import banner sub-label (ADR-035). Workspace3D just routes it.
+   */
+  onTerrainPhase?: (phase: TerrainBuildPhase | null) => void;
 };
 
 const INITIAL_LOCKED: LockState = {
@@ -71,7 +77,7 @@ const INITIAL_LOCKED: LockState = {
   sections: false,
 };
 
-export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, onSceneReady }: Props) {
+export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, onSceneReady, onTerrainPhase }: Props) {
   const { state, dispatch } = useEditState();
   const [tool, setTool] = useState<ActiveTool>(null);
   const [locked, setLocked] = useState<LockState>(INITIAL_LOCKED);
@@ -160,6 +166,7 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, onSceneRead
           section={tool === "section" ? section : null}
           onControlsReady={setControls}
           onSceneReady={onSceneReady}
+          onTerrainPhase={onTerrainPhase}
         />
         <ViewportControls
           projection={projection}

@@ -11,17 +11,43 @@ import {
   resetWaterCarvings,
 } from "./terrain";
 import { pointInRingXZ } from "./geometry";
+import type { SerializableHeightSource } from "./terrainCdt.workerProtocol";
+import type { ElevationGrid } from "../geo/types";
 
 // Verifies marching-triangles contour generation on the cached CDT mesh
 // (ADR-031). Since contours derive directly from the terrain triangulation,
 // no segment can cross a constraint edge — and carving rings are constraint
 // edges. Tests build the terrain first to populate the CDT cache, then
 // generate contours and inspect endpoints.
+//
+// `buildTerrainMesh` is async (worker-bound, ADR-035). In the node test env
+// the worker host detects a missing `Worker` global and runs the CDT
+// synchronously in-process — so an `await` here just awaits an already-
+// resolved promise.
+
+// 2×2 elevation grid producing the slope `0.05*x + 0.05*z` over a 100×100
+// world via bilinear interpolation (corner heights 0, 5, 5, 10 → linear
+// gradient sampled exactly). Replaces the old `setHeightFn(...)` call site
+// since `buildTerrainMesh` now takes the height source as captured data.
+const SLOPE_GRID: ElevationGrid = {
+  width: 2,
+  height: 2,
+  data: new Float32Array([0, 5, 5, 10]),
+  bbox: { west: 0, east: 1, south: 0, north: 1 },
+};
+const SLOPE_HEIGHT_SOURCE: SerializableHeightSource = {
+  kind: "grid",
+  grid: SLOPE_GRID,
+  worldWidth: 100,
+  worldHeight: 100,
+};
 
 describe("buildContourGroup — water-carving skip", () => {
   beforeEach(() => {
     setTerrainBounds(100, 100);
-    // Sloped ground so contours actually exist on the natural surface.
+    // Kept for any code that still calls getHeight() during the test (e.g.
+    // landscape utilities) — terrain mesh itself now reads SLOPE_GRID via
+    // heightSource, not this closure.
     setHeightFn((x, z) => 0.05 * x + 0.05 * z);
   });
 
@@ -67,7 +93,7 @@ describe("buildContourGroup — water-carving skip", () => {
     return false;
   }
 
-  it("emits no contour endpoints strictly inside a registered carving", () => {
+  it("emits no contour endpoints strictly inside a registered carving", async () => {
     // Stronger than the prior ADR-030 cell-skip check: under marching squares
     // we asserted no endpoint was ever "inside" per pointInRingXZ. Under CDT
     // marching triangles, contour endpoints can land EXACTLY on a constraint
@@ -82,7 +108,7 @@ describe("buildContourGroup — water-carving skip", () => {
       [30, 70],
     ];
     setWaterCarvings([{ ring, surfaceY: 5 }]);
-    buildTerrainMesh(); // populates the cached CDT
+    await buildTerrainMesh({ heightSource: SLOPE_HEIGHT_SOURCE }); // populates the cached CDT
     const group = buildContourGroup();
     const endpoints = collectSegmentEndpoints(group);
     expect(endpoints.length).toBeGreaterThan(0); // sanity — slope produces contours outside the ring
@@ -93,7 +119,7 @@ describe("buildContourGroup — water-carving skip", () => {
     }
   });
 
-  it("emits contour segments outside the ring (sanity — wraps around)", () => {
+  it("emits contour segments outside the ring (sanity — wraps around)", async () => {
     const ring: Array<[number, number]> = [
       [30, 30],
       [70, 30],
@@ -101,7 +127,7 @@ describe("buildContourGroup — water-carving skip", () => {
       [30, 70],
     ];
     setWaterCarvings([{ ring, surfaceY: 5 }]);
-    buildTerrainMesh();
+    await buildTerrainMesh({ heightSource: SLOPE_HEIGHT_SOURCE });
     const group = buildContourGroup();
     const endpoints = collectSegmentEndpoints(group);
     // Count endpoints clearly outside the ring's AABB. Should be many, since
@@ -114,9 +140,9 @@ describe("buildContourGroup — water-carving skip", () => {
     expect(outside).toBeGreaterThan(0);
   });
 
-  it("produces normal contours when no carving is registered", () => {
+  it("produces normal contours when no carving is registered", async () => {
     setWaterCarvings([]);
-    buildTerrainMesh();
+    await buildTerrainMesh({ heightSource: SLOPE_HEIGHT_SOURCE });
     const group = buildContourGroup();
     const endpoints = collectSegmentEndpoints(group);
     expect(endpoints.length).toBeGreaterThan(0);

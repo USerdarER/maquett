@@ -30,6 +30,7 @@ import type { ImportStep } from "./geo/importOrchestrator";
 import { ImportError } from "./geo/types";
 import type { BBox, GenerationMode } from "./geo/types";
 import type { SceneExportHandle } from "./export/types";
+import type { TerrainBuildPhase } from "./scene/terrainMesh";
 // MapPicker is now the cold-start landing — eager-imported so the first
 // paint shows the picker immediately, not a Suspense fallback. Phase 5
 // (import-first entry, ADR-025) supersedes the lazy-load logic from #65.
@@ -62,6 +63,13 @@ function AppShell() {
   const [showMapPicker, setShowMapPicker] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importStep, setImportStep] = useState<ImportStep | null>(null);
+  // Worker-phase sub-progress for the terrain CDT (ADR-035). Set from
+  // TopoModel via the onTerrainPhase prop chain, read by TopChrome to
+  // compose `ASSEMBLY · TRIANGULATING…`-style sub-labels. Lives in App
+  // because the worker progress fires after `state.isImporting` flips
+  // false (importScene reducer) — the orchestrator-level `importStep` is
+  // already null by the time the worker starts.
+  const [terrainPhase, setTerrainPhase] = useState<TerrainBuildPhase | null>(null);
   // TopoModel publishes this handle once its scene refs are populated; we
   // mirror it here so WorkspaceExport (a sibling of Workspace3D) can call
   // exportToObj. Same callback shape as TopoModel's onControlsReady.
@@ -82,6 +90,7 @@ function AppShell() {
       setShowMapPicker(false);
       setImportError(null);
       setImportStep(null);
+      setTerrainPhase(null);
       dispatch({ type: "startImport" });
       try {
         // Lazy-load the geo-fetch chain (orchestrator + osm + elevation +
@@ -135,6 +144,7 @@ function AppShell() {
             projectName="Untitled Project"
             isImporting={state.isImporting}
             importStep={importStep}
+            terrainPhase={terrainPhase}
             onShowSite={handleShowSite}
             onImport={handleOpenMapPicker}
             onUndo={() => {}}
@@ -156,6 +166,7 @@ function AppShell() {
               setSun={setSun}
               siteRequest={siteRequest}
               onSceneReady={setSceneExportHandle}
+              onTerrainPhase={setTerrainPhase}
             />
           </div>
           <div className={tab === "2d" ? "flex flex-1 min-h-0" : "hidden"}>

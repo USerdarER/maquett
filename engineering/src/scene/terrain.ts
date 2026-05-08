@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import { theme } from "../theme";
 import { ringAabb } from "./geometry";
-import { buildTerrainCdt, type TerrainCdt } from "./terrainMesh";
+import type { TerrainBuildPhase, TerrainCdt } from "./terrainMesh";
+import type { SerializableHeightSource } from "./terrainCdt.workerProtocol";
+import { runTerrainCdtInWorker } from "./terrainCdt.workerHost";
 
 function makeNoise() {
   const perm = new Uint8Array(512);
@@ -175,7 +177,17 @@ export function getActiveTerrainCdt(): TerrainCdt | null {
   return activeTerrainCdt;
 }
 
-export function buildTerrainMesh(): THREE.Mesh {
+/** Args for `buildTerrainMesh`. The `heightSource` crosses the worker boundary
+ *  in serialized form (ADR-035) — pass the captured data instead of a closure. */
+export type BuildTerrainMeshOpts = {
+  heightSource: SerializableHeightSource;
+  /** Aborts the worker mid-flight; rejects the returned promise with `AbortError`. */
+  signal?: AbortSignal;
+  /** Phase callback for sub-step UI labels. */
+  onProgress?: (phase: TerrainBuildPhase) => void;
+};
+
+export async function buildTerrainMesh(opts: BuildTerrainMeshOpts): Promise<THREE.Mesh> {
   // Closed solid (CDT top + 4 vertical walls + flat base), so the terrain
   // reads as a 3D massing model rather than a paper-thin sheet.
   //
@@ -193,14 +205,21 @@ export function buildTerrainMesh(): THREE.Mesh {
   const longest = Math.max(W, H);
   const cellSize = Math.max(longest / TERRAIN_RES, 8);
 
-  const cdt = buildTerrainCdt({
-    width: W,
-    height: H,
-    cellSize,
-    carvings: activeWaterCarvings,
-    heightFn: activeGetHeight,
-    basinDepth: WATER_DEPTH,
-  });
+  // Heavy `cdt2d` work runs in a Web Worker (ADR-035) so the main thread can
+  // keep painting frames during a 12 s import on a 900 m bbox. The geometry
+  // assembly below stays main-side because BufferGeometry needs the GL
+  // context anyway and the audit measured it at < 60 ms.
+  const cdt = await runTerrainCdtInWorker(
+    {
+      width: W,
+      height: H,
+      cellSize,
+      carvings: activeWaterCarvings,
+      basinDepth: WATER_DEPTH,
+      heightSource: opts.heightSource,
+    },
+    { signal: opts.signal, onProgress: opts.onProgress },
+  );
   activeTerrainCdt = cdt;
 
   // --- Buffer sizing ------------------------------------------------------

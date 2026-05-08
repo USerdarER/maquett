@@ -44,6 +44,9 @@ export interface TerrainCdt {
   };
 }
 
+/** Coarse phases of `buildTerrainCdt`. Emitted in order via `TerrainCdtOpts.onProgress`. */
+export type TerrainBuildPhase = "pslg" | "cleanPSLG" | "cdt2d" | "heights";
+
 export interface TerrainCdtOpts {
   width: number;
   height: number;
@@ -52,6 +55,8 @@ export interface TerrainCdtOpts {
   heightFn: (x: number, z: number) => number;
   /** Distance below `surfaceY` to place the basin floor. WATER_DEPTH from terrain.ts. */
   basinDepth: number;
+  /** Optional phase callback for sub-step UI labels. Fires before each phase begins. */
+  onProgress?: (phase: TerrainBuildPhase) => void;
 }
 
 /**
@@ -82,10 +87,12 @@ export interface TerrainCdtOpts {
  */
 export function buildTerrainCdt(opts: TerrainCdtOpts): TerrainCdt {
   const t0 = performance.now();
-  const { width: W, height: H, cellSize, carvings, heightFn, basinDepth } = opts;
+  const { width: W, height: H, cellSize, carvings, heightFn, basinDepth, onProgress } = opts;
 
   const points: Array<[number, number]> = [];
   const edges: Array<[number, number]> = [];
+
+  onProgress?.("pslg");
 
   // (a) Perimeter sample points + perimeter constraint loop.
   const stepsX = Math.max(1, Math.round(W / cellSize));
@@ -146,6 +153,7 @@ export function buildTerrainCdt(opts: TerrainCdtOpts): TerrainCdt {
   }
 
   // (d) Repair the PSLG. Mutates points/edges in place.
+  onProgress?.("cleanPSLG");
   cleanPSLG(points, edges);
 
   // (e) Re-collect perimeter index arrays AFTER cleanPSLG. cleanPSLG may have
@@ -168,6 +176,7 @@ export function buildTerrainCdt(opts: TerrainCdtOpts): TerrainCdt {
   // (f) Triangulate. exterior:false drops triangles outside the outer
   // perimeter loop AND inside the carving inner loops (cdt2d uses the
   // even-odd parity rule) — we get just the punctured-rectangle region.
+  onProgress?.("cdt2d");
   const triangles = cdt2d(points, edges, { exterior: false }) as Array<[number, number, number]>;
 
   // (g) Sample heights. Vertices inside any carving sit at the basin floor
@@ -181,6 +190,7 @@ export function buildTerrainCdt(opts: TerrainCdtOpts): TerrainCdt {
   // (intermittent cliff panels with flat-grass gaps between them). The
   // pointOnRingSegmentXZ check makes the basin-floor step apply to ALL
   // boundary points, so adjacent boundary triangles all produce the cliff.
+  onProgress?.("heights");
   const RING_EPS = 1e-3; // metres — tolerant of cleanPSLG numeric drift
   const heights = new Float32Array(points.length);
   for (let i = 0; i < points.length; i++) {

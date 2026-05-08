@@ -101,6 +101,7 @@ The existing UI surfaces a coarse three-step label (`ELEVATION` → `MAP DATA` �
 - **Bundle size.** The worker chunk pulls in `cdt2d` and `clean-pslg`, possibly duplicating them in a separate chunk. *Mitigation:* Vite 8 splits worker chunks automatically; verify the chunk is < 200 KB gzipped on `npm run build`.
 - **Module resolution mismatch.** Worker code can't always pull Vite-only paths. *Mitigation:* use only relative imports inside `terrainCdt.worker.ts`; no aliases.
 - **Stale-message races.** A `done` message arriving after a `terminate()` should be discarded. *Mitigation:* the generation counter + early-return on mismatch.
+- **Browser `global` shim.** Workers boot independently of [`index.html`](../index.html), so the `globalThis.global = globalThis` shim added there for `typedarray-pool` (transitive via `clean-pslg` → `box-intersect`, ADR-031) doesn't reach the worker. The dep reads `global.__TYPEDARRAY_POOL` at module-init time, so the worker would throw `ReferenceError: global is not defined` before its `onmessage` handler ever runs. *Mitigation:* a one-line [`workerGlobalShim.ts`](../src/scene/workerGlobalShim.ts) imported as the **first** import of `terrainCdt.worker.ts`, before the protocol module pulls in `clean-pslg`.
 
 ## Acceptance criteria
 
