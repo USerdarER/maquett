@@ -45,5 +45,10 @@ export default defineConfig({
     include: ['src/**/*.test.ts'],
     environment: 'node',
     globals: false,
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html'],
+      exclude: ['**/*.test.ts', '**/__fixtures__/**', 'vite.config.ts', 'src/main.tsx'],
+    },
   },
 })
