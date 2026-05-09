@@ -403,13 +403,23 @@ function relationRings(
 const DEFAULT_FLOORS = 3;
 const DEFAULT_PART_HEIGHT = 6; // metres — used only when a part lacks every height tag
 
-const ROOF_SHAPE_MAP: Record<string, RoofShape> = {
+// Pre-Phase-C shapes — radius-driven cone family. Always recognised on parts;
+// pre-Phase-C, parents weren't given roof shapes at all.
+const LEGACY_ROOF_SHAPE_MAP: Record<string, RoofShape> = {
   pyramidal: "pyramidal",
   conical: "conical",
   cone: "conical",
   dome: "dome",
   onion: "onion",
-  // Phase C (ADR-036) bbox-based shapes. OSM uses these tag values directly.
+};
+
+// Phase C (ADR-036) bbox-based shapes — gated on `detail.roofShapes`. Unioned
+// with the legacy map so the resolver returns the Phase-C union when the
+// flag is on. Splitting the map (instead of one map + post-filter) keeps the
+// gating semantics local to the lookup and makes the pre-Phase-C surface
+// area explicit.
+const PHASE_C_ROOF_SHAPE_MAP: Record<string, RoofShape> = {
+  ...LEGACY_ROOF_SHAPE_MAP,
   gabled: "gabled",
   hipped: "hipped",
   mansard: "mansard",
@@ -451,10 +461,19 @@ function partMinHeight(tags: Record<string, string>): number {
   );
 }
 
-function roofShapeFromTags(tags: Record<string, string>): RoofShape | undefined {
+// `phaseC` flips the lookup map so a caller that hasn't opted into Phase C
+// (i.e. parts under `detail.roofShapes=false`) gets the same `undefined` as
+// pre-Phase-C for `flat` / `gabled` / `hipped` / `mansard` / `skillion` /
+// `shed`. The parent path is wholly gated by `detail.roofShapes` outside the
+// resolver and always passes `phaseC=true` from inside that gate.
+function roofShapeFromTags(
+  tags: Record<string, string>,
+  phaseC: boolean,
+): RoofShape | undefined {
   const raw = tags["roof:shape"]?.toLowerCase();
   if (!raw) return undefined;
-  return ROOF_SHAPE_MAP[raw];
+  const map = phaseC ? PHASE_C_ROOF_SHAPE_MAP : LEGACY_ROOF_SHAPE_MAP;
+  return map[raw];
 }
 
 // Phase C (ADR-036): convert OSM `roof:direction` (degrees clockwise from
@@ -599,7 +618,13 @@ export function osmFeaturesToBuildings(
       const topY = partHeight(tags);
       const baseY = partMinHeight(tags);
       const extrusionH = Math.max(0.1, topY - baseY);
-      const roofShape = roofShapeFromTags(tags);
+      // Parts have always carried `roof:shape` (pre-Phase-A behaviour). Pass
+      // `detail.roofShapes` so the Phase-C bbox-based shapes (flat / gabled /
+      // hipped / mansard / skillion) only resolve when the toggle is on —
+      // with the flag OFF, a part tagged `roof:shape=flat` falls back to the
+      // pre-Phase-C `undefined` so the cap path stays cap-less. Cone-family
+      // shapes (pyramidal / dome / etc.) always resolve, matching today.
+      const roofShape = roofShapeFromTags(tags, detail.roofShapes);
       const roofHeight = parseMetres(tags["roof:height"]) ?? undefined;
       const b = polygonToBuilding(ring, proj, tags, DEFAULT_FLOORS, {
         baseY,
@@ -617,7 +642,8 @@ export function osmFeaturesToBuildings(
     // is independently gated, so toggling one off does not affect the others.
     const opts: BuildingOptions = {};
     if (detail.roofShapes) {
-      const shape = roofShapeFromTags(tags);
+      // Whole branch is gated, so always pass `phaseC=true` to the resolver.
+      const shape = roofShapeFromTags(tags, true);
       if (shape) opts.roofShape = shape;
       const rh = parseMetres(tags["roof:height"]);
       if (rh && rh > 0) opts.roofHeight = rh;
