@@ -521,7 +521,7 @@ export function TopoModel({
       //    `buildFlatGroundMesh` cleared `activeTerrainCdt` in step 3, so
       //    `buildContourGroup` short-circuits to an empty group with no
       //    triangles to march on. The layer toggle still flips visually
-      //    (matches the existing Annotations/Sections "always-empty" pattern).
+      //    (same harmless no-op as toggling Trees in a scene with no trees).
       const tContours = performance.now();
       const oldContours = contoursGroupRef.current;
       if (oldContours) {

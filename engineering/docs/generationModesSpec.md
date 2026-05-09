@@ -59,7 +59,7 @@ The MapPicker control iterates the registry, so adding a future mode = one entry
 
 - Runtime mode toggle on an existing scene (re-import is required).
 - localStorage persistence — mode resets to "3D" on every reload.
-- Auto-greying-out of the Contours layer toggle in Flat mode (no-op visually is acceptable, matches the existing Annotations/Sections pattern).
+- Auto-greying-out of the Contours layer toggle in Flat mode. Acceptable: the toggle visually flipping while the empty contour group's `.visible` no-ops is the same harmless cosmetic pattern as toggling Trees in a scene with no trees. Greying-out would require a new disabled-layer prop down the tree for one mode.
 - Skipping the Open-Meteo elevation fetch in Flat mode (~300 ms saving — not user-perceptible).
 - Procedural cold-start scene → Flat mode (procedural path doesn't go through `importedScene`; remains 3D until user imports).
 

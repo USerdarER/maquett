@@ -55,7 +55,7 @@ The single source of truth for what each control does in this phase.
 ### Stub (control is rendered but click is a no-op)
 
 Top chrome: project-name dropdown, Undo, Redo, "SAVED 2m ago" indicator (display-only).
-Default panel: Trees / Annotations / Sections / Terrain visibility eyes; every lock toggle; Ground grid + Shadows env toggles.
+Default panel: every lock toggle; Ground grid + Shadows env toggles.
 Selection panel: Roof picker (4 buttons), material picker (5 swatches), Façade Windows / Entrances / Window-ratio slider, Duplicate.
 Rail tools: Extrude, Reshape, Roof, Paint, Terrain sculpt, Annotate, Section cut. Each opens its tool panel. Picking the tool sets UI state but does NOT enter the scene's edit mode — the scene continues to behave as if Select.
 Tool panels (all controls inside): every Extrude / Reshape / Roof / Paint / Terrain / Annotate / Section input. Measure panel non-distance modes, units, precision, behavior toggles. Settings (Preferences) panel — every input.
@@ -237,8 +237,7 @@ Footer: Help + Preferences.
 `DefaultPanel.tsx` — three sections:
 
 1. **Layers** — eye + lock per row.
-   - Real eyes: Buildings / Roads / Contours.
-   - Stub eyes: Terrain / Trees / Annotations / Sections.
+   - Real eyes: Buildings / Roads / Terrain / Contours / Trees / Greenery / Water (all 7).
    - All locks stub.
 2. **Sun position** — Azimuth + Elevation sliders (real, replaces existing SceneControls sliders).
 3. **Environment** — Ground grid, Shadows toggles (stub).

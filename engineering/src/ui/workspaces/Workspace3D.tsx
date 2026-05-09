@@ -73,8 +73,6 @@ const INITIAL_LOCKED: LockState = {
   trees: false,
   parks: false,
   water: false,
-  annotations: false,
-  sections: false,
 };
 
 export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, onSceneReady, onTerrainPhase }: Props) {
