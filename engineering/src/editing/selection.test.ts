@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import * as THREE from "three";
 import { applySelectionHighlight } from "./selection";
 import { acquireMaterial } from "../scene/materialCache";
@@ -11,10 +11,14 @@ import { acquireMaterial } from "../scene/materialCache";
 //      └─ N THREE.Line floor lines (userData.role = "floorLine", visible: false)
 // ---------------------------------------------------------------------------
 
+// `restRole` is set on every group to mirror buildBuildingGroup's contract
+// (ADR-037 §3). Tests that exercise the missing-restRole regression path
+// build groups directly via `fakeBuildingGroupNoRestRole` below.
 function fakeBuildingGroup(id: string, lineCount = 2): THREE.Group {
   const group = new THREE.Group();
   group.userData.buildingId = id;
   group.userData.materialRole = "default";
+  group.userData.restRole = "default";
 
   const mainBox = new THREE.Mesh(
     new THREE.BoxGeometry(1, 1, 1),
@@ -148,5 +152,87 @@ describe("applySelectionHighlight — material role still flips", () => {
 
     applySelectionHighlight(scene, null);
     expect(child.userData.materialRole).toBe("landmark");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ADR-037 §3 — fail-loudly when a building group is missing userData.restRole
+// ---------------------------------------------------------------------------
+
+// Regression-shape factory: omits `restRole` to simulate a future scene
+// module that constructs a building group without going through
+// `buildBuildingGroup`. `materialRole` is still set so the deselect swap
+// path engages (oldRole=selected → newRole=default via fallback).
+function fakeBuildingGroupNoRestRole(id: string): THREE.Group {
+  const group = new THREE.Group();
+  group.userData.buildingId = id;
+  group.userData.materialRole = "default";
+  const mainBox = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    acquireMaterial("default"),
+  );
+  mainBox.userData.buildingId = id;
+  mainBox.userData.role = "mainBox";
+  group.add(mainBox);
+  return group;
+}
+
+describe("applySelectionHighlight — restRole tightening (ADR-037 §3)", () => {
+  it("warns once when restRole is missing on a deselect", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const parent = new THREE.Group();
+      const child = fakeBuildingGroupNoRestRole("b1");
+      parent.add(child);
+
+      // Select first — does not warn (selection path doesn't read restRole).
+      applySelectionHighlight(parent, "b1");
+      expect(warn).not.toHaveBeenCalled();
+
+      // Deselect — warn fires once because restRole is undefined.
+      applySelectionHighlight(parent, null);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain("missing userData.restRole");
+      expect(warn.mock.calls[0][0]).toContain("b1");
+
+      // Re-select then deselect again — flag-stamped on the group, no
+      // second warn (one warning is enough; we don't want to flood the
+      // console for a single misbehaving module).
+      applySelectionHighlight(parent, "b1");
+      applySelectionHighlight(parent, null);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("does not warn when restRole is set to default (happy path)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const scene = fakeScene("b1");
+      // Round-trip select → deselect; the factory now stamps restRole so
+      // the warn condition is never met.
+      applySelectionHighlight(scene, "b1");
+      applySelectionHighlight(scene, null);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("does not warn when restRole is set to landmark (kind-tagged path)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const scene = fakeScene("b1");
+      const child = buildingChild(scene, "b1");
+      child.userData.restRole = "landmark";
+      child.userData.materialRole = "landmark";
+
+      applySelectionHighlight(scene, "b1");
+      applySelectionHighlight(scene, null);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
