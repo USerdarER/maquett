@@ -41,9 +41,14 @@ export function pickBuildingId(
  * Phase B (ADR-036): the deselect target role is read from
  * `userData.restRole` rather than hard-coded to `"default"`, so kind-tagged
  * buildings (`landmark` material) revert to their kind tint instead of
- * collapsing to the generic white. Buildings authored before the field
- * existed (Draw tool, seed) fall through to `"default"` via the `?? "default"`
- * default; that matches their pre-Phase-B behaviour.
+ * collapsing to the generic white. Every building group is constructed via
+ * `buildBuildingGroup` ([`scene/buildings.ts`](../scene/buildings.ts)),
+ * which stamps `restRole` unconditionally — `"default"` for generic
+ * buildings, `"landmark"` for kind-tagged ones. The `?? "default"` fallback
+ * here is defensive: if a future scene module creates a building group
+ * without going through that helper, the editor stays usable, but a
+ * `console.warn` fires once per group at the deselect call site (see
+ * ADR-037 §3) so the silent regression surfaces in dev / test.
  */
 export function applySelectionHighlight(
   buildingsGroup: THREE.Group,
@@ -60,10 +65,27 @@ export function applySelectionHighlight(
       }
     }
 
-    const restRole = (child.userData.restRole as MatRole | undefined) ?? "default";
+    const restRoleRaw = child.userData.restRole as MatRole | undefined;
+    const restRole: MatRole = restRoleRaw ?? "default";
     const newRole: MatRole = isSelected ? "selected" : restRole;
     const oldRole = child.userData.materialRole as MatRole | undefined;
     if (oldRole === newRole) continue;
+
+    // ADR-037 §3: a missing `restRole` on a deselect path means a building
+    // group was constructed without going through `buildBuildingGroup` and
+    // is about to silently fall back to `"default"` — masking any
+    // kind-derived tint. Warn once per group so the regression doesn't
+    // hide. The `?? "default"` above keeps the editor running.
+    if (
+      !isSelected &&
+      restRoleRaw === undefined &&
+      !child.userData.restRoleWarned
+    ) {
+      console.warn(
+        `[selection] building group ${id ?? "(no id)"} is missing userData.restRole; deselect is falling back to "default" and may silently revert a kind-derived tint. Every building group must stamp userData.restRole at construction (see ADR-037 §3).`,
+      );
+      child.userData.restRoleWarned = true;
+    }
 
     const newMat = acquireMaterial(newRole);
     if (oldRole) releaseMaterial(oldRole);
