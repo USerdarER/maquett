@@ -889,3 +889,85 @@ Plumbing-first (Phase A) is a deliberate choice. The alternative — landing fet
 - Phase A accepted. 2026-05-09. Branch `feat/detail-flags-phase-a`. Tracks [#164](https://github.com/USerdarER/maquett/issues/164). Spec at [`docs/PHASE_3/detailFlagsSpec.md`](engineering/docs/PHASE_3/detailFlagsSpec.md).
 - Phase B accepted. 2026-05-09. Branch `feat/detail-flags-phase-b`. Wires `landmarks` / `monuments` / `walls` / `plazas` end-to-end: parameterised `buildOverpassQuery` + `fetchOsmData`, `Building.kind` discriminator with `"landmark"` material role + `restRole` deselect-target, new `osmFeaturesToWalls` / `osmFeaturesToMonumentMarkers` converters, new `scene/walls.ts` + `scene/monuments.ts` modules, plaza branch in `landscape.ts buildAreaSlabs`, wall + monument groups wired into `TopoModel.tsx` (visibility piggybacks on `vis.buildings`; plazas piggyback on `vis.parks`).
 - Phase C accepted. 2026-05-09. Branch `feat/detail-flags-phase-c`. Wires `roofShapes` / `courtyards` / `terrainHugging` end-to-end: extends `RoofShape` with `gabled | hipped | mansard | flat | skillion` and `buildRoofCap` with the matching geometry primitives (bbox-based, not polygon-aware — Phase D); sets `roofShape` / `roofDirection` on parent buildings under `detail.roofShapes`; renames `relationOuterRings` → `relationRings` to also collect `inner` members for `Building.holes` → `THREE.Shape.holes`; adds a per-vertex `getHeight` re-Y pass over `ExtrudeGeometry` for terrain-hugging walls. Floor lines emit on hole rings; terrain-hugged buildings skip floor lines. After Phase C, all 7 DETAIL toggles change the rendered scene end-to-end.
+- See [ADR-037](#adr-037--phase-bc-implementation-decisions-for-adr-036-detail-flags) for the seven downstream design choices that landed across Phase B + C and the Phase-C-fix (single `landmark` material role; VisState piggyback; `userData.restRole`; `relationRings` rename; floor-line suppression on terrain-hugged buildings; `roof:direction` → `ridgeAngleDeg` conversion; `LEGACY_` / `PHASE_C_` roof-shape map split).
+
+---
+
+## ADR-037 — Phase B+C implementation decisions for ADR-036 detail flags
+
+**Decision:** During the Phase A → B → C rollout of [ADR-036](#adr-036--per-feature-detail-toggles-in-map-import-registry--plumbing-first), seven implementation choices were made that shape the resulting code but were never logged as decision records — they live in PR descriptions ([#166](https://github.com/USerdarER/maquett/pull/166), [#167](https://github.com/USerdarER/maquett/pull/167), [#168](https://github.com/USerdarER/maquett/pull/168)) and as inline comments. This ADR backfills them so a future contributor doesn't need to read four merged PRs to understand the why.
+
+Each sub-decision is small in isolation, so the format here is shortened (Decision / Why / Alternatives / Consequences in one paragraph each) rather than the full per-ADR scaffold.
+
+### 1. Single `"landmark"` material role for all non-generic `BuildingKind` values
+
+**Decision:** All non-generic kinds (`historic`, `religious`, `landmark`, `tower`) share one `"landmark"` material role in the role-keyed cache ([ADR-008](#adr-008--centralize-material-lifecycle-behind-a-ref-counted-cache)). [`buildings.ts:418-422`](engineering/src/scene/buildings.ts) routes every `kind !== "generic"` to the same warm-sandstone tint.
+
+**Why:** The visual distinction the user actually asked for is generic vs landmark — "is this special" — not landmark-vs-mosque. One role keeps the cache footprint at two `MeshStandardMaterial`s + selected + edge instead of N + selected + edge.
+
+**Alternatives:** Per-kind tints (sandstone for historic, cool-grey for religious, gold for tourism). Rejected for Phase B: bloats the cache, requires N theme tokens, and does not buy the user any affordance the binary tint already provides. The `kind` field is preserved verbatim on `Building` so per-kind tints can land in Phase D as a pure addition.
+
+**Consequences:** `BuildingKind` today is a discriminator with no distinct render output beyond the binary generic-vs-landmark switch. Worth re-evaluating before Phase D adds new kinds — if `kind` will never drive distinct rendering, it should collapse to a boolean.
+
+### 2. VisState piggyback for new feature classes
+
+**Decision:** Wall + monument groups piggyback on `vis.buildings` for visibility; plazas mesh into the existing `parksGroup` and piggyback on `vis.parks`. No new `vis.walls` / `vis.monuments` / `vis.plazas` entries in `VisState`.
+
+**Why:** Adding a new `vis.*` toggle costs touches across `DefaultPanel.tsx`, `StatusBar.tsx`, `App.tsx`, and the keybindings reducer — that's UI-shape work independent of the per-feature gating Phase B was supposed to deliver. Bundling it would have ballooned an already-dense Phase B PR.
+
+**Alternatives:** Separate VisState entries per feature class. Rejected for Phase B scope. The right place for that decision is its own ADR once we have a usability signal that users want to hide buildings while showing fortifications.
+
+**Consequences:** A user cannot toggle walls / monuments separately from buildings, or plazas separately from parks. Acceptable for v1; should be revisited when an issue surfaces ("read the city walls without the buildings").
+
+### 3. `userData.restRole` deselect-target mechanism
+
+**Decision:** Each building group stamps `userData.restRole: MatRole` at construction ([`buildings.ts:418-422`](engineering/src/scene/buildings.ts)) — `"default"` for generic, `"landmark"` for kinded buildings. [`selection.ts:63`](engineering/src/editing/selection.ts) reads this on deselect to swap back to the kind-appropriate role.
+
+**Why:** Pre-Phase-B, the deselect path hard-coded `"default"`. After Phase B added the `"landmark"` role, every Hagia Sophia would have collapsed back to white on deselect — the kind discriminator's whole point is to survive the round-trip.
+
+**Alternatives:** Re-derive kind from `Building` on deselect. Rejected: `kind` is a data-record field; `selection.ts` operates on `THREE.Group` and has no back-pointer.
+
+**Consequences:** Every code path that creates a building group must set `restRole`. The Draw tool and seed-data paths predate the field and rely on the `?? "default"` fallback at the read site. Issue [#171](https://github.com/USerdarER/maquett/issues/171) tightens this so a future module forgetting `restRole` fails loudly instead of silently snapping back to white.
+
+### 4. `relationOuterRings` → `relationRings` rename
+
+**Decision:** Renamed [`relationOuterRings`](engineering/src/geo/osmImport.ts) to `relationRings`. Return shape widened from `Array<Array<[number, number]>>` to `{ outers, inners }`. Two call sites updated atomically.
+
+**Why:** Phase C added the inner-ring pass for courtyards. Keeping the old name would have been a lie. Returning a discriminated record (rather than a tuple) keeps call sites self-documenting — `const { outers, inners } = relationRings(...)` reads as data, not as ordering trivia.
+
+**Alternatives:** Add a parallel `relationInnerRings`. Rejected: would walk `rel.members` twice and split a single-purpose function into two for no upside.
+
+**Consequences:** Landscape consumers continue using `outers` only ([`osmImport.ts:988`](engineering/src/geo/osmImport.ts)). Inner-ring landscape (water-in-park, park-with-pond) needs slab subtraction beyond `THREE.Shape.holes` since landscape renders as draped slabs, not extrusions — separate ADR if demand emerges.
+
+### 5. Floor-line suppression on terrain-hugged buildings
+
+**Decision:** When `b.terrainHug` is true, the floor-line builder at [`buildings.ts:553`](engineering/src/scene/buildings.ts) is skipped. Selecting a terrain-hugged building shows no horizontal floor outlines.
+
+**Why:** Floor lines are horizontal slices at fixed Y intervals. On a sloped wall (where the base follows terrain and the top stays flat), a horizontal slice would intersect the wall at one corner and float outside it at the opposite corner. Slope-adapted slices need per-wall geometry, which is out of scope for a flag-gated import path.
+
+**Alternatives:** Render slices anyway. Rejected: visibly broken on every sloped building — the worst kind of polish bug. Better to ship a known visual difference than a known visual bug.
+
+**Consequences:** Selection still works (the wall material flips), users just don't see floor outlines on terrain-hugged buildings. Phase D may add slope-adapted slices.
+
+### 6. OSM `roof:direction` → renderer `ridgeAngleDeg` conversion
+
+**Decision:** [`roofDirectionFromTags`](engineering/src/geo/osmImport.ts) converts OSM compass bearing (degrees clockwise from north) to the renderer's `ridgeAngleDeg` (0 = ridge along world `+X`). Formula: `my = ((90 − osm) mod 360 + 360) mod 360`. Falls back to `roof:orientation` (`"along"` → 0, `"across"` → 90) when no direction is tagged.
+
+**Why:** [ADR-033](#adr-033--world-convention-z--south-origin-at-nw-corner-so-north-up-matches-the-camera) sets `+X = east`, `+Z = south`. OSM's compass bearing isn't directly usable — `0°` (north) would point along `−Z`, not along any world axis. Ridges are bidirectional, so the mod-180 equivalence class is what matters at render time; the formula bakes this in implicitly via the mod-360 wrap.
+
+**Alternatives:** Pass OSM bearing through and convert in the renderer. Rejected: per-shape primitives in `buildRoofCap` already speak `ridgeAngleDeg`. The conversion is an import-time concern (once per building), not a render-time one.
+
+**Consequences:** A `roof:direction=270°` roof renders identically to a `90°` roof — correct for ridges. Asymmetric roof features (one-sided dormers, an entry-side overhang) would need a non-bidirectional convention; that's a Phase D concern.
+
+### 7. `LEGACY_ROOF_SHAPE_MAP` / `PHASE_C_ROOF_SHAPE_MAP` split
+
+**Decision:** Two maps in [`osmImport.ts:408-429`](engineering/src/geo/osmImport.ts). The legacy map carries cone-family shapes (`pyramidal` / `conical` / `dome` / `onion`); the Phase C map extends it with `gabled` / `hipped` / `mansard` / `flat` / `skillion` (and `shed` as a synonym for skillion). `roofShapeFromTags(tags, phaseC: boolean)` flips between maps based on the caller's gate.
+
+**Why:** [PR #168](https://github.com/USerdarER/maquett/pull/168) fixed a regression where Phase C's new shapes leaked onto `building:part` extrusions because the resolver was widened in place and the part path called it unconditionally. The split keeps the gating semantics **local to the lookup** — pre-Phase-C surface area is permanently frozen by design rather than by post-filter.
+
+**Alternatives:** One unified map plus a post-filter (`if (!phaseC && PHASE_C_ONLY.has(shape)) return undefined`). Rejected: the post-filter is an out-of-band gate the next reader has to know about. Two named maps with explicit time semantics — `LEGACY_*` for the pre-flag surface area, `PHASE_C_*` for the gated additions — is more readable and harder to break.
+
+**Consequences:** Future gated shape additions extend `PHASE_C_ROOF_SHAPE_MAP` (or get their own map if they live behind a different toggle). New entries must NOT go into `LEGACY_*` — the legacy map is closed for additions by convention. The pattern generalises: any tag-mapping helper that gets a new gated branch should split rather than widen.
+
+**Status:** Accepted. 2026-05-09. Backfills design choices already shipped in [#166](https://github.com/USerdarER/maquett/pull/166), [#167](https://github.com/USerdarER/maquett/pull/167), [#168](https://github.com/USerdarER/maquett/pull/168). Closes [#170](https://github.com/USerdarER/maquett/issues/170). No code changes — pure documentation.
+
