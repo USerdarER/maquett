@@ -850,3 +850,38 @@ Two conventions are introduced and recorded here for future workerised passes:
 - Workers that pull in `clean-pslg` / `cdt2d` boot independently of [`index.html`](engineering/index.html) and therefore miss its `globalThis.global = globalThis` shim (ADR-031). A separate `engineering/src/scene/workerGlobalShim.ts` mirrors the assignment and must be the FIRST import of any such worker — `typedarray-pool` reads `global.__TYPEDARRAY_POOL` at module-init, before any `onmessage` handler can run.
 
 **Status:** Draft. 2026-05-08. Spec at [`docs/terrainCdtWorkerSpec.md`](engineering/docs/terrainCdtWorkerSpec.md).
+
+---
+
+## ADR-036 — Per-feature detail toggles in map import (registry + plumbing-first)
+
+**Decision:** Map import gains a per-feature detail surface. A new `DETAIL_FLAGS` registry in [`geo/types.ts`](engineering/src/geo/types.ts) is the single source of truth for the toggles shown in MapPicker directly below `GENERATION MODE`; a `DetailFlags = Record<DetailFlagId, boolean>` object is plumbed through `MapPicker → ImportLanding → App.tsx → importFromBbox` via `ImportFromBboxOptions.detail`. The seven initial flags are `landmarks`, `monuments`, `walls`, `plazas`, `roofShapes`, `courtyards`, `terrainHugging`; `landmarks` and `monuments` default ON (the things the user explicitly asked for), the rest default OFF (opt-in to keep first imports fast and predictable).
+
+The rollout is phased into three independently shippable PRs:
+
+- **Phase A — plumbing + UI scaffold (this ADR's scope).** The registry, the `ImportFromBboxOptions.detail` field, the visual `DETAIL` block in MapPicker. Toggles render and toggle but produce no behaviour change. Locks in the type contract before fetchers or geometry move.
+- **Phase B — wire fetched-feature toggles.** `landmarks` / `walls` / `monuments` / `plazas` start gating Overpass query segments and converters; new `osmFeaturesToWalls` / `osmFeaturesToMonumentMarkers`; new `walls.ts` / `monuments.ts` scene modules; `Building.kind` discriminator; `LandscapeArea.kind` widens with `"plaza"`.
+- **Phase C — geometry richness.** `buildRoofCap` extends to `gabled | hipped | mansard | flat | skillion` and applies to parent buildings; multipolygon inner rings flow into `Building.holes` for courtyards; polygon extrusion samples `getHeight` per footprint vertex for terrain hugging.
+
+**Why:** Today the OSM import treats every `building=*` feature identically (extruded prism + optional cone/dome roof on `building:part` only) and never queries `historic=*`, `barrier=wall`, `man_made=tower`, `tourism=attraction`, or plaza-style tags. In a city like Istanbul that means Topkapı walls, the Galata Tower, the Theodosian land walls, Sultanahmet Square, and dozens of historic ruins either come in as plain boxes or do not import at all. The right granularity is per-feature, not a single "low / medium / high" knob: each detail dimension has different cost, different OSM-tag coverage, and different user demand. A registry-driven array (mirroring [ADR-034](#adr-034--generation-modes-for-imported-scenes-3d--flat-registry-extensible)'s `GENERATION_MODES` pattern) is the cheapest way to encode that and keep the UI in lockstep with the type union.
+
+Plumbing-first (Phase A) is a deliberate choice. The alternative — landing fetchers and geometry in the same PR — couples a type-system change with several converter rewrites and at least two new scene modules. Splitting the type contract from the behaviour means Phase B and C reviewers see only their phase's diff, not 700 + lines of mixed plumbing.
+
+**Alternatives considered:**
+
+- *Single low / medium / high "detail level" knob.* Simpler UI but blunter — a user who wants walls but not gabled roofs cannot express that. Rejected: each flag is independent and several flags differ in fetch cost or rendering cost. A coarse knob also forces an opinionated mapping (does "high" include terrain hugging?) that creates support questions.
+- *Always-on flags with no UI control.* Cheapest to ship but defeats the goal — the user explicitly asked for a control on the map-import page, mirroring the existing generation-mode buttons. Defaults-only also forecloses opting out of expensive flags (terrain hugging) on slow connections.
+- *Persist toggle state across sessions via `localStorage`.* Rejected for v1: matches `genMode`'s no-persistence contract (re-mounting MapPicker resets to defaults). Easy to add later as a one-line `useLocalStorage` swap once the toggles actually change scenes; adding it now would couple two unrelated concerns in the same PR.
+- *One PR for all three phases.* Rejected: the resulting diff would touch eight files (types, orchestrator, two converters, two new scene modules, MapPicker, App), mixing type-system widening with geometry rewrites. Reviewer cognitive load goes up sharply; rollback granularity goes down. Phasing keeps each PR small enough to read in one sitting.
+- *Skip the registry, hand-write a discriminated union.* Rejected: same trade-off ADR-034 already settled — a typo'd literal in MapPicker should surface as a TS error, not a silent UX hole. The registry guarantees this; a parallel union does not.
+
+**Consequences:**
+
+- New optional field `ImportFromBboxOptions.detail: DetailFlags`. The orchestrator does not destructure it in Phase A — the type widening is forward-compatible and Phase B will start reading it without a further signature change.
+- `MapPicker.Props.onConfirm` and `ImportLanding.Props.onConfirm` widen to `(bbox, mode, detail) => void`. App.tsx's `handleConfirmBbox` accepts `detail` with a `DEFAULT_DETAIL_FLAGS` default so any future caller that omits the argument still type-checks. The compiler catches every existing call site.
+- `MapPicker` re-mount resets toggles to defaults — same no-persistence contract as `genMode`. Persistence (if we want it) is a follow-on once toggles actually change scenes.
+- Sidebar height grows by ~7 rows × ~26 px = ~180 px. The `overflow-y-auto` on the sidebar means viewports under ~700 px scroll the inner content; no layout regression.
+- Each row carries `role="radio"` + `aria-checked`, wrapped in a `role="radiogroup"` with `aria-label={f.label}`. Keyboard navigation (Tab → arrow keys to swap state) works without further wiring.
+- Phase B / C inherit a stable type contract — adding the eighth flag is one entry in the registry plus one branch in the consumer, exactly like the existing `GENERATION_MODES` pattern.
+
+**Status:** Phase A accepted. 2026-05-09. Branch `feat/detail-flags-phase-a`. Tracks [#164](https://github.com/USerdarER/maquett/issues/164). Spec at [`docs/PHASE_3/detailFlagsSpec.md`](engineering/docs/PHASE_3/detailFlagsSpec.md). Phase B + C remain Draft pending separate PRs.

@@ -9,7 +9,7 @@ import {
   osmFeaturesToTrees,
 } from "./osmImport";
 import { DEFAULT_GENERATION_MODE, ImportError } from "./types";
-import type { BBox, GenerationMode, ImportedScene } from "./types";
+import type { BBox, DetailFlags, GenerationMode, ImportedScene } from "./types";
 
 /**
  * Coarse progress phase reported back to the UI while an import is running.
@@ -32,6 +32,18 @@ export type ImportFromBboxOptions = {
   onProgress?: (step: ImportStep) => void;
   /** Generation mode (3D / Flat). Defaults to `DEFAULT_GENERATION_MODE`. */
   mode?: GenerationMode;
+  /**
+   * Per-feature detail toggles chosen in MapPicker. Phase A (current commit):
+   * the field is plumbed through the call chain but the orchestrator does
+   * not read it — every import behaves identically regardless of value.
+   * Phase B will gate Overpass query segments and converters on these flags;
+   * Phase C extends building geometry. See ADR-036.
+   *
+   * Optional here so existing callers still type-check; App.tsx passes
+   * `DEFAULT_DETAIL_FLAGS` explicitly so the orchestrator never sees
+   * `undefined` once Phase B starts reading the field.
+   */
+  detail?: DetailFlags;
 };
 
 /**

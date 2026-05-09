@@ -41,6 +41,67 @@ export type GenerationMode = typeof GENERATION_MODES[number]["id"];
 
 export const DEFAULT_GENERATION_MODE: GenerationMode = "3d";
 
+export type DetailFlagMeta = {
+  // Typed as `string` (not `DetailFlagId`) to avoid a circular dependency:
+  // DetailFlagId is derived from this registry's `id` literals below.
+  // `as const satisfies` on the array keeps the literal types intact.
+  id: string;
+  label: string;       // shown on the per-flag row in MapPicker
+  description: string; // tooltip / accessible hint
+  defaultValue: boolean;
+};
+
+/**
+ * Single source of truth for the per-feature detail toggles shown in the
+ * MapPicker `DETAIL` section, directly below `GENERATION MODE`. MapPicker
+ * iterates this list, so adding a future flag = one entry here + one branch
+ * in the orchestrator / converters / renderers (per phase).
+ *
+ * Phase A (this commit): the registry + UI render; toggles flip state but do
+ * not change the imported scene. Phase B will gate Overpass query segments
+ * and converters on these flags; Phase C extends building geometry. See
+ * ADR-036 and `docs/PHASE_3/detailFlagsSpec.md`.
+ *
+ * `DetailFlagId` derives from this list (see below) — there is no separate
+ * union to keep in sync.
+ */
+export const DETAIL_FLAGS = [
+  { id: "landmarks",      label: "Landmarks",     description: "Historic buildings, mosques, churches, palaces, castles.",                  defaultValue: true  },
+  { id: "monuments",      label: "Monuments",     description: "Standalone towers, obelisks, memorials.",                                   defaultValue: true  },
+  { id: "walls",          label: "Walls",         description: "City walls, fortifications, fences, retaining walls.",                      defaultValue: false },
+  { id: "plazas",         label: "Plazas",        description: "Public squares, pedestrian areas, marketplaces.",                           defaultValue: false },
+  { id: "roofShapes",     label: "Roof shapes",   description: "Gabled, hipped, mansard, flat — applied to parent buildings.",              defaultValue: false },
+  { id: "courtyards",     label: "Courtyards",    description: "Preserve inner rings of multipolygon buildings as real holes.",             defaultValue: false },
+  { id: "terrainHugging", label: "Terrain hug",   description: "Building bases slope to follow ground instead of snapping to centroid.",  defaultValue: false },
+] as const satisfies readonly DetailFlagMeta[];
+
+/**
+ * Stable identifier for a single detail flag. Derived from `DETAIL_FLAGS` so
+ * a typo'd literal in MapPicker / orchestrator surfaces as a TypeScript error
+ * rather than a silent UX hole.
+ */
+export type DetailFlagId = typeof DETAIL_FLAGS[number]["id"];
+
+/**
+ * Map of every detail flag to its current on/off state. Plumbed from
+ * MapPicker → App → `importFromBbox` so the scene rebuild can branch on
+ * individual flags without growing a parallel positional argument list.
+ */
+export type DetailFlags = Record<DetailFlagId, boolean>;
+
+/**
+ * The defaults rendered when MapPicker first mounts. Phase A: re-mounting
+ * the picker resets to these values (no persistence). Persistence — if we
+ * want it — is a follow-on once the toggles actually change scenes.
+ *
+ * `Object.fromEntries` returns `Record<string, V>` so we cast back to
+ * `DetailFlags`; the cast is sound because we map directly over the readonly
+ * registry.
+ */
+export const DEFAULT_DETAIL_FLAGS: DetailFlags = Object.fromEntries(
+  DETAIL_FLAGS.map((f) => [f.id, f.defaultValue]),
+) as DetailFlags;
+
 /**
  * Pre-computed linear projection from WGS84 bbox → world XZ in metres,
  * with the origin at the bbox NW corner. World units == metres.

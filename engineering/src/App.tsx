@@ -27,8 +27,8 @@ import { Workspace2D } from "./ui/workspaces/Workspace2D";
 import { WorkspaceExport } from "./ui/workspaces/WorkspaceExport";
 import type { VisState, SunState } from "./ui/panels/DefaultPanel";
 import type { ImportStep } from "./geo/importOrchestrator";
-import { ImportError } from "./geo/types";
-import type { BBox, GenerationMode } from "./geo/types";
+import { DEFAULT_DETAIL_FLAGS, ImportError } from "./geo/types";
+import type { BBox, DetailFlags, GenerationMode } from "./geo/types";
 import type { SceneExportHandle } from "./export/types";
 import type { TerrainBuildPhase } from "./scene/terrainMesh";
 // MapPicker is now the cold-start landing — eager-imported so the first
@@ -86,7 +86,11 @@ function AppShell() {
   }, []);
 
   const handleConfirmBbox = useCallback(
-    async (bbox: BBox, mode: GenerationMode) => {
+    // `detail` defaults to `DEFAULT_DETAIL_FLAGS` so legacy two-arg callers
+    // (none currently — both MapPicker and ImportLanding pass three) still
+    // type-check cleanly. Phase A: the orchestrator ignores `detail`; Phase
+    // B will gate Overpass query segments + converters on each flag.
+    async (bbox: BBox, mode: GenerationMode, detail: DetailFlags = DEFAULT_DETAIL_FLAGS) => {
       setShowMapPicker(false);
       setImportError(null);
       setImportStep(null);
@@ -99,7 +103,11 @@ function AppShell() {
         // does on the map picker, so by the time they confirm a bbox it's
         // typically already cached. See #33.
         const { importFromBbox } = await import("./geo/importOrchestrator");
-        const scene = await importFromBbox(bbox, { onProgress: setImportStep, mode });
+        const scene = await importFromBbox(bbox, {
+          onProgress: setImportStep,
+          mode,
+          detail,
+        });
         dispatch({ type: "importScene", scene });
       } catch (err) {
         dispatch({ type: "cancelImport" });

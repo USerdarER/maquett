@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { DEFAULT_GENERATION_MODE, GENERATION_MODES } from "../../geo/types";
-import type { BBox, GenerationMode } from "../../geo/types";
+import {
+  DEFAULT_DETAIL_FLAGS,
+  DEFAULT_GENERATION_MODE,
+  DETAIL_FLAGS,
+  GENERATION_MODES,
+} from "../../geo/types";
+import type { BBox, DetailFlags, GenerationMode } from "../../geo/types";
 import { bboxMetres } from "../../geo/coordinateConvert";
 import { fetchWithTimeout, isTimeoutError } from "../../geo/httpClient";
 
@@ -14,7 +19,7 @@ import { fetchWithTimeout, isTimeoutError } from "../../geo/httpClient";
 // ---------------------------------------------------------------------------
 
 type Props = {
-  onConfirm: (bbox: BBox, mode: GenerationMode) => void;
+  onConfirm: (bbox: BBox, mode: GenerationMode, detail: DetailFlags) => void;
   onCancel?: () => void;
   /**
    * When true, the Import button is disabled and labelled "IMPORTING…".
@@ -109,6 +114,12 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   // Re-mounting this component (cold start, re-import) resets to "3d" — that
   // is the intended behaviour per spec (no persistence).
   const [genMode, setGenMode] = useState<GenerationMode>(DEFAULT_GENERATION_MODE);
+
+  // Per-feature detail toggles. Phase A (ADR-036): plumbed through the
+  // onConfirm chain to App.tsx → importFromBbox, but the orchestrator
+  // currently ignores them. Re-mounting MapPicker resets to defaults — same
+  // no-persistence contract as `genMode` above.
+  const [detail, setDetail] = useState<DetailFlags>(DEFAULT_DETAIL_FLAGS);
 
   // Active gesture (set on mousedown, cleared on mouseup). mousemove can't
   // reliably read e.button across browsers, so we capture the dispatch here.
@@ -517,8 +528,8 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   // ---------------------------------------------------------------------------
   const handleConfirm = useCallback(() => {
     if (!bbox || bboxOverHardCap) return;
-    onConfirm(bbox, genMode);
-  }, [bbox, bboxOverHardCap, onConfirm, genMode]);
+    onConfirm(bbox, genMode, detail);
+  }, [bbox, bboxOverHardCap, onConfirm, genMode, detail]);
 
   // ---------------------------------------------------------------------------
   // Render
@@ -605,6 +616,67 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
                 >
                   {m.label}
                 </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Detail toggles — per-feature dimensions of the import. Phase A
+            (ADR-036): rendered + plumbed through onConfirm, but the
+            orchestrator currently ignores them. Phase B / C will wire each
+            row up to Overpass query segments and renderer branches. */}
+        <div>
+          <p
+            id="detail-label"
+            className="font-mono text-[10px] tracking-[1px] text-dim mb-1.5"
+          >
+            DETAIL
+          </p>
+          {/* The wrapping div is presentational; per-row radiogroups carry
+              their own aria-label so screen readers announce the toggled
+              feature, not a generic "DETAIL" group. */}
+          <div className="flex flex-col gap-1">
+            {DETAIL_FLAGS.map((f) => {
+              const on = detail[f.id];
+              return (
+                <div
+                  key={f.id}
+                  className="flex items-center justify-between gap-2"
+                >
+                  <span
+                    className="font-mono text-[11px] text-accent truncate"
+                    title={f.description}
+                  >
+                    {f.label}
+                  </span>
+                  <div
+                    role="radiogroup"
+                    aria-label={f.label}
+                    className="grid grid-cols-2 gap-1 flex-shrink-0"
+                  >
+                    {(["off", "on"] as const).map((v) => {
+                      const active = (v === "on") === on;
+                      return (
+                        <button
+                          key={v}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() =>
+                            setDetail((prev) => ({ ...prev, [f.id]: v === "on" }))
+                          }
+                          className={`px-2.5 py-1 rounded font-mono text-[10px] transition-colors cursor-pointer border ${
+                            active
+                              ? "bg-warm/10 border-warm text-hi"
+                              : "bg-panel border-stroke text-accent hover:text-hi hover:border-accent"
+                          }`}
+                        >
+                          {v === "on" ? "On" : "Off"}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               );
             })}
           </div>
