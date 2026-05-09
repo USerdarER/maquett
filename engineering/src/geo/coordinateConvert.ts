@@ -6,10 +6,27 @@ export type BuildingOptions = {
   baseY?: number;
   /** Explicit metric height. When set, overrides floors derivation. */
   height?: number;
-  /** Roof cap shape (currently emitted only for parts). */
+  /** Roof cap shape (Phase C extends to parents under `detail.roofShapes`). */
   roofShape?: RoofShape;
   /** Cap height in metres. */
   roofHeight?: number;
+  /**
+   * Phase C (ADR-036) courtyards: inner ring lon/lat footprints. Projected
+   * to world XZ inside `polygonToBuilding` and stashed on `Building.holes`.
+   * Sanitised the same way as the outer ring (closing-duplicate strip,
+   * <3-vertex drop). Caller passes `[]` or omits to skip.
+   */
+  holes?: Array<Array<[number, number]>>;
+  /**
+   * Phase C (ADR-036) ridge / slope direction in degrees, 0 = along world X.
+   * Stashed on `Building.roofDirection` for the renderer to consume.
+   */
+  roofDirection?: number;
+  /**
+   * Phase C (ADR-036) terrain hug flag. Stashed on `Building.terrainHug`
+   * so the polygon-extrusion path knows to per-vertex sample `getHeight`.
+   */
+  terrainHug?: boolean;
 };
 
 const MIN_FOOTPRINT = 0.5; // world metres; discard degenerate buildings below this
@@ -175,5 +192,28 @@ export function polygonToBuilding(
   if (explicitHeight && explicitHeight > 0) out.height = explicitHeight;
   if (options?.roofShape) out.roofShape = options.roofShape;
   if (options?.roofHeight && options.roofHeight > 0) out.roofHeight = options.roofHeight;
+  // Phase C (ADR-036): project + sanitise hole rings the same way as the
+  // outer ring (closing-duplicate strip, <3-vertex drop). The output sits
+  // on Building.holes for `THREE.Shape.holes` to consume.
+  if (options?.holes && options.holes.length > 0) {
+    const projectedHoles: Array<Array<[number, number]>> = [];
+    for (const holeLonLat of options.holes) {
+      if (holeLonLat.length < 3) continue;
+      const ring: Array<[number, number]> = holeLonLat.map(([lon, lat]) =>
+        lonLatToWorld(lon, lat, proj),
+      );
+      if (ring.length >= 2) {
+        const first = ring[0];
+        const last = ring[ring.length - 1];
+        if (first[0] === last[0] && first[1] === last[1]) ring.pop();
+      }
+      if (ring.length >= 3) projectedHoles.push(ring);
+    }
+    if (projectedHoles.length > 0) out.holes = projectedHoles;
+  }
+  if (options?.roofDirection !== undefined && Number.isFinite(options.roofDirection)) {
+    out.roofDirection = options.roofDirection;
+  }
+  if (options?.terrainHug) out.terrainHug = true;
   return out;
 }
