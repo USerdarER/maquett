@@ -1,5 +1,9 @@
 import type { Building, BuildingKind, RoofShape } from "../scene/buildings";
-import { polygonToBuilding, lonLatToWorld } from "./coordinateConvert";
+import {
+  polygonToBuilding,
+  lonLatToWorld,
+  type BuildingOptions,
+} from "./coordinateConvert";
 import { fetchWithTimeout, isTimeoutError, MAQUETT_USER_AGENT } from "./httpClient";
 import type {
   BBox,
@@ -334,37 +338,62 @@ function assembleRings(segments: number[][], context?: string): number[][] {
 }
 
 /**
- * Resolve a multipolygon relation's outer member ways into one or more closed
- * rings of [lon, lat] vertices. Members with role !== "outer" are skipped
- * (inner rings would need Shape.holes plumbing — out of scope for v1).
+ * Resolve a multipolygon relation's member ways into closed outer + inner
+ * rings of [lon, lat] vertices. Each role assembles independently so a
+ * relation with two outer ways and one inner way produces two outers and
+ * one inner, not three rings of mixed roles.
+ *
+ * Phase C (ADR-036) added the inner pass — pre-Phase-C this returned
+ * outers only and the function was named `relationOuterRings`. Inners
+ * feed `Building.holes` under `detail.courtyards`; landscape consumers
+ * still ignore inners (separate ADR if we want park-with-pond holes).
+ *
+ * Members with role !== "outer" / "inner" / "" are skipped. Empty role
+ * on multipolygons is rare but legal — treated as outer (the existing
+ * convention pre-Phase-C).
  */
-function relationOuterRings(
+function relationRings(
   rel: OsmRelation,
   wayMap: Map<number, OsmWay>,
   nodeMap: Map<number, { lat: number; lon: number }>,
-): Array<Array<[number, number]>> {
+): {
+  outers: Array<Array<[number, number]>>;
+  inners: Array<Array<[number, number]>>;
+} {
   const outerSegments: number[][] = [];
+  const innerSegments: number[][] = [];
   for (const m of rel.members) {
     if (m.type !== "way") continue;
-    // Empty role on multipolygons is rare but legal — treat as outer.
-    if (m.role !== "outer" && m.role !== "") continue;
     const w = wayMap.get(m.ref);
-    if (w) outerSegments.push(w.nodes);
+    if (!w) continue;
+    if (m.role === "outer" || m.role === "") outerSegments.push(w.nodes);
+    else if (m.role === "inner") innerSegments.push(w.nodes);
   }
-  if (outerSegments.length === 0) return [];
 
   const ctx = `relation ${rel.id}${rel.tags?.["name"] ? ` (${rel.tags["name"]})` : ""}`;
-  const rings = assembleRings(outerSegments, ctx);
-  const out: Array<Array<[number, number]>> = [];
-  for (const ringIds of rings) {
-    const ring: Array<[number, number]> = [];
-    for (const nodeId of ringIds) {
-      const node = nodeMap.get(nodeId);
-      if (node) ring.push([node.lon, node.lat]);
+
+  const ringsFromSegments = (
+    segments: number[][],
+    label: string,
+  ): Array<Array<[number, number]>> => {
+    if (segments.length === 0) return [];
+    const ringsIds = assembleRings(segments, `${ctx} ${label}`);
+    const out: Array<Array<[number, number]>> = [];
+    for (const ringIds of ringsIds) {
+      const ring: Array<[number, number]> = [];
+      for (const nodeId of ringIds) {
+        const node = nodeMap.get(nodeId);
+        if (node) ring.push([node.lon, node.lat]);
+      }
+      if (ring.length >= 3) out.push(ring);
     }
-    if (ring.length >= 3) out.push(ring);
-  }
-  return out;
+    return out;
+  };
+
+  return {
+    outers: ringsFromSegments(outerSegments, "outer"),
+    inners: ringsFromSegments(innerSegments, "inner"),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -380,6 +409,13 @@ const ROOF_SHAPE_MAP: Record<string, RoofShape> = {
   cone: "conical",
   dome: "dome",
   onion: "onion",
+  // Phase C (ADR-036) bbox-based shapes. OSM uses these tag values directly.
+  gabled: "gabled",
+  hipped: "hipped",
+  mansard: "mansard",
+  flat: "flat",
+  skillion: "skillion",
+  shed: "skillion", // OSM synonym
 };
 
 /**
@@ -415,10 +451,31 @@ function partMinHeight(tags: Record<string, string>): number {
   );
 }
 
-function partRoofShape(tags: Record<string, string>): RoofShape | undefined {
+function roofShapeFromTags(tags: Record<string, string>): RoofShape | undefined {
   const raw = tags["roof:shape"]?.toLowerCase();
   if (!raw) return undefined;
   return ROOF_SHAPE_MAP[raw];
+}
+
+// Phase C (ADR-036): convert OSM `roof:direction` (degrees clockwise from
+// north) to our renderer's `ridgeAngleDeg` (0 = ridge along world +X). Our
+// +X is east, +Z is south, so:
+//   OSM 0 (N)  → ridge runs N-S → along world Z → my 90
+//   OSM 90 (E) → ridge runs E-W → along world X → my 0
+// Formula: my = ((90 - osm) mod 360 + 360) mod 360. Ridges are bidirectional,
+// so the mod-180 equivalence class is what matters at render time. Falls
+// back to `roof:orientation` ("along" = ridge along the long bbox axis = 0;
+// "across" = perpendicular = 90) when no direction is tagged.
+function roofDirectionFromTags(tags: Record<string, string>): number | undefined {
+  const dir = tags["roof:direction"];
+  if (dir) {
+    const n = parseFloat(dir);
+    if (Number.isFinite(n)) return (((90 - n) % 360) + 360) % 360;
+  }
+  const ori = tags["roof:orientation"]?.toLowerCase();
+  if (ori === "along") return 0;
+  if (ori === "across") return 90;
+  return undefined;
 }
 
 // Phase B (ADR-036): kind detection used by `osmFeaturesToBuildings` to
@@ -531,6 +588,7 @@ export function osmFeaturesToBuildings(
     ring: Array<[number, number]>,
     tags: Record<string, string>,
     isPart: boolean,
+    relationInners: Array<Array<[number, number]>>,
   ): void => {
     const kind = deriveBuildingKind(tags, detail);
     if (isPart) {
@@ -541,7 +599,7 @@ export function osmFeaturesToBuildings(
       const topY = partHeight(tags);
       const baseY = partMinHeight(tags);
       const extrusionH = Math.max(0.1, topY - baseY);
-      const roofShape = partRoofShape(tags);
+      const roofShape = roofShapeFromTags(tags);
       const roofHeight = parseMetres(tags["roof:height"]) ?? undefined;
       const b = polygonToBuilding(ring, proj, tags, DEFAULT_FLOORS, {
         baseY,
@@ -555,7 +613,24 @@ export function osmFeaturesToBuildings(
       }
       return;
     }
-    const b = polygonToBuilding(ring, proj, tags, DEFAULT_FLOORS);
+    // Phase C (ADR-036): assemble parent options from `detail` flags. Each
+    // is independently gated, so toggling one off does not affect the others.
+    const opts: BuildingOptions = {};
+    if (detail.roofShapes) {
+      const shape = roofShapeFromTags(tags);
+      if (shape) opts.roofShape = shape;
+      const rh = parseMetres(tags["roof:height"]);
+      if (rh && rh > 0) opts.roofHeight = rh;
+      const rd = roofDirectionFromTags(tags);
+      if (rd !== undefined) opts.roofDirection = rd;
+    }
+    if (detail.courtyards && relationInners.length > 0) {
+      opts.holes = relationInners;
+    }
+    if (detail.terrainHugging) {
+      opts.terrainHug = true;
+    }
+    const b = polygonToBuilding(ring, proj, tags, DEFAULT_FLOORS, opts);
     if (!b || !b.footprint) return;
     if (kind !== "generic") b.kind = kind;
     let minX = Infinity;
@@ -592,15 +667,20 @@ export function osmFeaturesToBuildings(
         const node = nodeMap.get(nodeId);
         if (node) ring.push([node.lon, node.lat]);
       }
-      handleRing(ring, tags, isPart);
+      // Single-way buildings have no multipolygon inners; pass `[]` so the
+      // courtyard branch in `handleRing` is a no-op.
+      handleRing(ring, tags, isPart, []);
       continue;
     }
 
     if (el.type === "relation") {
       if (tags["type"] !== "multipolygon") continue;
-      const rings = relationOuterRings(el, wayMap, nodeMap);
-      for (const ring of rings) {
-        handleRing(ring, tags, isPart);
+      const { outers, inners } = relationRings(el, wayMap, nodeMap);
+      // Phase C (ADR-036): inners apply only to parent buildings — parts
+      // are stand-alone volumes, not multipolygons. The courtyard gate
+      // lives inside `handleRing` (it reads `detail.courtyards`).
+      for (const ring of outers) {
+        handleRing(ring, tags, isPart, isPart ? [] : inners);
       }
     }
   }
@@ -875,8 +955,12 @@ export function osmFeaturesToLandscape(
       if (!kind) continue;
       if (tags["type"] !== "multipolygon") continue;
 
-      const rings = relationOuterRings(el, wayMap, nodeMap);
-      for (const ring of rings) {
+      // Landscape currently uses outer rings only — inner rings (water-in-park,
+      // park-with-pond) would need slab subtraction beyond `THREE.Shape.holes`
+      // since the slabs render as draped meshes, not extrusions. Separate ADR
+      // if we want it.
+      const { outers } = relationRings(el, wayMap, nodeMap);
+      for (const ring of outers) {
         pushLandscapeRing(out, kind, ring, proj, tags);
       }
     }

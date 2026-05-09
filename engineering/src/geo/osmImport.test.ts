@@ -78,6 +78,122 @@ describe("osmFeaturesToTrees", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Phase C (ADR-036) gates
+// ---------------------------------------------------------------------------
+
+describe("Phase C — roof shapes", () => {
+  it("sets `b.roofShape` on a parent building when `detail.roofShapes` is on", () => {
+    const fixture = {
+      elements: [
+        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
+        { type: "node", id: 2, lat: 0.0001, lon: 0.0009 },
+        { type: "node", id: 3, lat: 0.0009, lon: 0.0009 },
+        { type: "node", id: 4, lat: 0.0009, lon: 0.0001 },
+        {
+          type: "way",
+          id: 100,
+          nodes: [1, 2, 3, 4, 1],
+          tags: { building: "yes", "roof:shape": "gabled", "roof:height": "3" },
+        },
+      ],
+    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
+
+    const onDetail = { ...detail, roofShapes: true };
+    const offDetail = { ...detail, roofShapes: false };
+
+    const onBuildings = osmFeaturesToBuildings(fixture, proj, onDetail);
+    expect(onBuildings).toHaveLength(1);
+    expect(onBuildings[0].roofShape).toBe("gabled");
+    expect(onBuildings[0].roofHeight).toBe(3);
+
+    // OFF: gate skips roofShape population so the parent renders cap-less
+    // (matches pre-Phase-C behaviour for parents).
+    const offBuildings = osmFeaturesToBuildings(fixture, proj, offDetail);
+    expect(offBuildings).toHaveLength(1);
+    expect(offBuildings[0].roofShape).toBeUndefined();
+    expect(offBuildings[0].roofHeight).toBeUndefined();
+  });
+
+  it("translates OSM `roof:direction` (compass) to renderer ridgeAngleDeg (world-X 0)", () => {
+    const fixture = {
+      elements: [
+        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
+        { type: "node", id: 2, lat: 0.0001, lon: 0.0009 },
+        { type: "node", id: 3, lat: 0.0009, lon: 0.0009 },
+        { type: "node", id: 4, lat: 0.0009, lon: 0.0001 },
+        {
+          type: "way",
+          id: 100,
+          nodes: [1, 2, 3, 4, 1],
+          // OSM 90° = ridge running E-W (along world X) → renderer 0°.
+          tags: { building: "yes", "roof:shape": "gabled", "roof:direction": "90" },
+        },
+      ],
+    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
+
+    const buildings = osmFeaturesToBuildings(fixture, proj, { ...detail, roofShapes: true });
+    expect(buildings).toHaveLength(1);
+    expect(buildings[0].roofDirection).toBe(0);
+  });
+});
+
+describe("Phase C — courtyards", () => {
+  it("stashes inners as `Building.holes` when `detail.courtyards` is on and a multipolygon has inner members", () => {
+    const fixture = {
+      elements: [
+        // Outer ring (square, 100 m side).
+        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
+        { type: "node", id: 2, lat: 0.0001, lon: 0.0009 },
+        { type: "node", id: 3, lat: 0.0009, lon: 0.0009 },
+        { type: "node", id: 4, lat: 0.0009, lon: 0.0001 },
+        // Inner ring (small courtyard, ~20 m side, centred).
+        { type: "node", id: 5, lat: 0.0004, lon: 0.0004 },
+        { type: "node", id: 6, lat: 0.0004, lon: 0.0006 },
+        { type: "node", id: 7, lat: 0.0006, lon: 0.0006 },
+        { type: "node", id: 8, lat: 0.0006, lon: 0.0004 },
+        { type: "way", id: 100, nodes: [1, 2, 3, 4, 1], tags: {} },
+        { type: "way", id: 101, nodes: [5, 6, 7, 8, 5], tags: {} },
+        {
+          type: "relation",
+          id: 200,
+          members: [
+            { type: "way", ref: 100, role: "outer" },
+            { type: "way", ref: 101, role: "inner" },
+          ],
+          tags: { type: "multipolygon", building: "yes" },
+        },
+      ],
+    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
+
+    const onBuildings = osmFeaturesToBuildings(fixture, proj, { ...detail, courtyards: true });
+    expect(onBuildings).toHaveLength(1);
+    expect(onBuildings[0].holes).toBeDefined();
+    expect(onBuildings[0].holes!).toHaveLength(1);
+    // Closing duplicate stripped → 4 unique vertices for the courtyard.
+    expect(onBuildings[0].holes![0]).toHaveLength(4);
+
+    // OFF: gate hands `[]` to handleRing so the parent has no holes — donut
+    // collapses to a filled extrusion (matches pre-Phase-C behaviour).
+    const offBuildings = osmFeaturesToBuildings(fixture, proj, { ...detail, courtyards: false });
+    expect(offBuildings).toHaveLength(1);
+    expect(offBuildings[0].holes).toBeUndefined();
+  });
+});
+
+describe("Phase C — terrain hugging", () => {
+  it("sets `b.terrainHug = true` on parent buildings when `detail.terrainHugging` is on", () => {
+    const onBuildings = osmFeaturesToBuildings(data, proj, { ...detail, terrainHugging: true });
+    expect(onBuildings).toHaveLength(1);
+    expect(onBuildings[0].terrainHug).toBe(true);
+
+    // OFF: leave the field unset so the legacy centroid-based path runs.
+    const offBuildings = osmFeaturesToBuildings(data, proj, { ...detail, terrainHugging: false });
+    expect(offBuildings).toHaveLength(1);
+    expect(offBuildings[0].terrainHug).toBeUndefined();
+  });
+});
+
 describe("synthesiseSeaPolygons", () => {
   it("emits one ring for a coastline that crosses the bbox once", () => {
     // West-to-east coastline running through the bbox interior. Single arc,
