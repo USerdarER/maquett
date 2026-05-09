@@ -298,6 +298,23 @@ function buildAreaSlabs(
   });
   waterMat.side = THREE.DoubleSide;
   waterMat.shadowSide = THREE.BackSide;
+  // Phase B (ADR-036) plaza material. Same polygonOffset bias as parks so
+  // plaza wins against terrain on slopes; in the rare park-plaza overlap
+  // both carry (-1, -1) and the later draw call wins (plazas, since they
+  // run after parks below). Distinct stone-warm colour so plazas read as
+  // paved ground next to park-green and water-blue without competing with
+  // building tints. Higher roughness (0.85) than parks (0.95) gives plazas
+  // a faintly polished look.
+  const plazaMat = new THREE.MeshStandardMaterial({
+    color: theme.plazaSurface,
+    roughness: 0.85,
+    metalness: 0.0,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  plazaMat.side = THREE.DoubleSide;
+  plazaMat.shadowSide = THREE.BackSide;
   // Side-wall material for small-water basins. Same colour/roughness recipe as
   // terrain (terrain.ts:329-334) so the wall reads as a continuation of the
   // ground material — the slab on top is the only blue surface, the rim looks
@@ -400,6 +417,25 @@ function buildAreaSlabs(
       : area.ring.slice();
     if (ring.length < 3) continue;
     const mesh = buildDrapedPolygon({ kind: "park", ring }, parkMat, waterRings);
+    if (!mesh) continue;
+    mesh.receiveShadow = true;
+    parkMeshes.push(mesh);
+  }
+
+  // Phase B (ADR-036): plaza meshes — clipped + draped just like parks, but
+  // with the warm-stone material and no water-ring subtraction (plazas don't
+  // host fountains/ponds in this dataset's coverage; if a future plaza
+  // overlaps a small water polygon, we'd subtract here too). Pushed into
+  // `parkMeshes` so they share the parks subgroup → same `vis.parks` toggle,
+  // matching the spec's "piggyback on `vis.parks`" decision. Splitting into
+  // a dedicated `vis.plazas` flag is a separate UI change.
+  for (const area of areas) {
+    if (area.kind !== "plaza") continue;
+    const ring = bboxClipper
+      ? sutherlandHodgmanClip(area.ring, bboxClipper)
+      : area.ring.slice();
+    if (ring.length < 3) continue;
+    const mesh = buildDrapedPolygon({ kind: "plaza", ring }, plazaMat, []);
     if (!mesh) continue;
     mesh.receiveShadow = true;
     parkMeshes.push(mesh);

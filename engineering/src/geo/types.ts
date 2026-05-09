@@ -148,15 +148,18 @@ export type RoadPath = {
 };
 
 /**
- * A polygonal landscape feature (park, forest, water body) projected into
- * world XZ. `kind` drives renderer material selection. `subKind` is only
+ * A polygonal landscape feature (park, forest, water body, plaza) projected
+ * into world XZ. `kind` drives renderer material selection. `subKind` is only
  * meaningful for water: "large" water (seas, rivers, large ponds) carves
  * a basin into the terrain mesh; "small" water (pools, fountains) renders
  * as a flat slab at terrain height with no carving. Older scenes that
  * predate the field are treated as "large" by the carving filter.
+ *
+ * Plazas (Phase B, ADR-036) drape onto the terrain mesh as a flat slab with
+ * a distinct stone-warm material. They never carry `subKind`.
  */
 export type LandscapeArea = {
-  kind: "park" | "water";
+  kind: "park" | "water" | "plaza";
   subKind?: "small" | "large";
   /** Open ring (last vertex != first), CCW or CW — Three.Shape handles either. */
   ring: Array<[number, number]>;
@@ -170,6 +173,45 @@ export type TreePoint = {
   radius?: number;
 };
 
+/**
+ * A wall segment projected into world XZ. Phase B (ADR-036) adds these for
+ * the `barrier=wall|city_wall|fence|retaining_wall` toggle. Renderer in
+ * `scene/walls.ts` extrudes one box per consecutive node pair along `path`.
+ *
+ * `height` falls back to 3 m when the OSM `height` tag is missing, mirroring
+ * the OSM default-height convention used elsewhere in the converter chain.
+ * `thickness` defaults to 0.4 m for solid walls and 0.15 m for fences.
+ */
+export type WallSegment = {
+  id: string;
+  /** Open polyline in world XZ (last vertex != first). */
+  path: Array<[number, number]>;
+  /** Wall height in metres. */
+  height: number;
+  /** Wall thickness in metres (cross-section width perpendicular to path). */
+  thickness: number;
+  kind: "wall" | "city_wall" | "fence" | "retaining_wall";
+};
+
+/**
+ * A node-tagged monument projected into world XZ. Phase B (ADR-036) adds
+ * these for the `historic=memorial|monument`, `man_made=obelisk` node tags.
+ * Way-tagged towers (`man_made=tower`) flow through `osmFeaturesToBuildings`
+ * with `Building.kind="tower"` instead — only true point features land here.
+ *
+ * Renderer in `scene/monuments.ts` draws a small obelisk (box plinth + 4-side
+ * cone) at each marker, sampling terrain height for Y.
+ */
+export type MonumentMarker = {
+  id: string;
+  /** Projected world position. */
+  x: number;
+  z: number;
+  kind: "memorial" | "monument" | "obelisk";
+  /** OSM `name` tag if present — kept for future label rendering. */
+  name?: string;
+};
+
 /** Everything fetched and converted for one import operation. */
 export type ImportedScene = {
   buildings: Building[];
@@ -179,10 +221,14 @@ export type ImportedScene = {
   worldWidth: number;
   /** Metric height of the imported area (also the terrain plane height). */
   worldHeight: number;
-  /** Landscape polygons (parks, forests, water). Optional — older scenes lack it. */
+  /** Landscape polygons (parks, forests, water, plazas). Optional — older scenes lack it. */
   landscape?: LandscapeArea[];
   /** Standalone tree positions. Optional — older scenes lack it. */
   trees?: TreePoint[];
+  /** Wall segments (Phase B, ADR-036). Optional — pre-Phase-B scenes lack it. */
+  walls?: WallSegment[];
+  /** Node-tagged monuments (Phase B, ADR-036). Optional — pre-Phase-B scenes lack it. */
+  monuments?: MonumentMarker[];
   /** Source WGS84 bbox the scene was imported from. */
   bbox: BBox;
   /** Render mode chosen in MapPicker before import (ADR-034). */

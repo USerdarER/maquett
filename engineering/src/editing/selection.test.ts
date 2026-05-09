@@ -132,4 +132,21 @@ describe("applySelectionHighlight — material role still flips", () => {
     expect(buildingChild(scene, "b1").userData.materialRole).toBe("selected");
     expect(buildingChild(scene, "b2").userData.materialRole).toBe("default");
   });
+
+  // Phase B (ADR-036) — kind-tagged buildings carry `userData.restRole` so
+  // the deselect path returns to that role instead of hard-coding "default".
+  // Without this, a Hagia Sophia would lose its sandstone tint as soon as
+  // anything else got selected.
+  it("restores landmark restRole on deselect", () => {
+    const scene = fakeScene("b1");
+    const child = buildingChild(scene, "b1");
+    child.userData.restRole = "landmark";
+    child.userData.materialRole = "landmark";
+
+    applySelectionHighlight(scene, "b1");
+    expect(child.userData.materialRole).toBe("selected");
+
+    applySelectionHighlight(scene, null);
+    expect(child.userData.materialRole).toBe("landmark");
+  });
 });

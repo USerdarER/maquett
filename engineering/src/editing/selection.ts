@@ -34,9 +34,16 @@ export function pickBuildingId(
  *
  * The floor-line visibility loop runs BEFORE the material early-return on
  * purpose: when buildings rebuild but `selectedId` is unchanged, every fresh
- * group starts with `materialRole = "default"`, so the early-return would
+ * group starts with `materialRole = restRole`, so the early-return would
  * otherwise skip the visibility update on a previously-selected, now-rebuilt
  * group. Keep this ordering.
+ *
+ * Phase B (ADR-036): the deselect target role is read from
+ * `userData.restRole` rather than hard-coded to `"default"`, so kind-tagged
+ * buildings (`landmark` material) revert to their kind tint instead of
+ * collapsing to the generic white. Buildings authored before the field
+ * existed (Draw tool, seed) fall through to `"default"` via the `?? "default"`
+ * default; that matches their pre-Phase-B behaviour.
  */
 export function applySelectionHighlight(
   buildingsGroup: THREE.Group,
@@ -53,7 +60,8 @@ export function applySelectionHighlight(
       }
     }
 
-    const newRole: MatRole = isSelected ? "selected" : "default";
+    const restRole = (child.userData.restRole as MatRole | undefined) ?? "default";
+    const newRole: MatRole = isSelected ? "selected" : restRole;
     const oldRole = child.userData.materialRole as MatRole | undefined;
     if (oldRole === newRole) continue;
 
