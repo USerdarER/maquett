@@ -7,6 +7,7 @@ import {
   synthesiseSeaPolygons,
 } from "./osmImport";
 import { bboxToProjection } from "./coordinateConvert";
+import { DEFAULT_DETAIL_FLAGS } from "./types";
 import sample from "./__fixtures__/overpass-sample.json" with { type: "json" };
 
 // JSON imports widen the discriminator field (`type: "node"` etc.) to `string`,
@@ -23,9 +24,16 @@ const proj = bboxToProjection({
   east: 0.001,
 });
 
+// Phase B (ADR-036): the converters that take detail flags use the documented
+// defaults here so existing tests don't paint into the new tag-detection
+// branches. `landmarks` and `monuments` ON, the rest OFF — matches user-facing
+// defaults; the fixture has no historic / tower / barrier / plaza tags so this
+// behaves identically to a pre-Phase-B run.
+const detail = DEFAULT_DETAIL_FLAGS;
+
 describe("osmFeaturesToBuildings", () => {
   it("converts a closed `building=yes` way into one Building", () => {
-    const buildings = osmFeaturesToBuildings(data, proj);
+    const buildings = osmFeaturesToBuildings(data, proj, detail);
     expect(buildings).toHaveLength(1);
     const b = buildings[0];
     // Closing duplicate stripped by polygonToBuilding → 4 unique vertices.
@@ -36,6 +44,9 @@ describe("osmFeaturesToBuildings", () => {
     // Both extents are non-zero (square footprint, ~88 × 89 m at the equator).
     expect(b.w).toBeGreaterThan(0);
     expect(b.d).toBeGreaterThan(0);
+    // `building=yes` carries no landmark / religious / tourism tag, so kind
+    // detection returns "generic" and the field stays unset (Phase B).
+    expect(b.kind).toBeUndefined();
   });
 });
 
@@ -50,7 +61,7 @@ describe("osmFeaturesToRoadPaths", () => {
 
 describe("osmFeaturesToLandscape", () => {
   it("converts a `leisure=park` ring into one park LandscapeArea", () => {
-    const landscape = osmFeaturesToLandscape(data, proj);
+    const landscape = osmFeaturesToLandscape(data, proj, detail);
     expect(landscape).toHaveLength(1);
     expect(landscape[0].kind).toBe("park");
     // 4 unique vertices after closing-duplicate strip.

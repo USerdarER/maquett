@@ -5,6 +5,30 @@ import { polygonAreaXZ } from "./geometry";
 
 export type RoofShape = "pyramidal" | "conical" | "dome" | "onion";
 
+/**
+ * Phase B (ADR-036) per-feature detail toggles. Discriminator that tags a
+ * building with the OSM-derived "kind" so the renderer can pick a non-default
+ * material role. Phase B uses the value only to switch between `"default"` and
+ * the shared `"landmark"` material; Phase D may split per-kind tints.
+ *
+ * Set by `osmFeaturesToBuildings` when `detail.landmarks` or `detail.monuments`
+ * is on; absent / `"generic"` for Draw-tool buildings, seed buildings, and any
+ * non-landmark imported building.
+ *
+ *   "historic"   — historic=ruins/castle/church/monastery/archaeological_site
+ *                  + any other historic=* without a more specific match
+ *   "religious"  — building=mosque/church/cathedral/temple/synagogue/chapel/monastery
+ *   "landmark"   — building=palace/castle, tourism=attraction
+ *   "tower"      — way man_made=tower/obelisk/chimney (admitted by the
+ *                  buildings converter only when detail.monuments is on)
+ */
+export type BuildingKind =
+  | "generic"
+  | "historic"
+  | "religious"
+  | "landmark"
+  | "tower";
+
 // `name` added for Phase 3 Step 7 (Selection panel; wired at Step 11 per ADR-019).
 export type Building = {
   id: string;
@@ -53,6 +77,13 @@ export type Building = {
    * (≈ inscribed radius for domes, smaller for pyramids) when absent.
    */
   roofHeight?: number;
+  /**
+   * Phase B (ADR-036): OSM-derived semantic kind. Drives the building's
+   * non-selected material role — `"generic"` (or absent) → `"default"`;
+   * anything else → `"landmark"`. Selection still wins via `applySelection
+   * Highlight`, which restores this kind's material role on deselect.
+   */
+  kind?: BuildingKind;
 };
 
 const FLOOR_HEIGHT = 3.2;
@@ -118,7 +149,13 @@ function resolveCapHeight(
 export function buildBuildingGroup(b: Building): THREE.Group {
   const group = new THREE.Group();
   group.userData.buildingId = b.id;
-  group.userData.materialRole = "default" satisfies MatRole;
+  // Phase B (ADR-036): non-generic kinds tint via the shared "landmark" role.
+  // `restRole` lets `applySelectionHighlight` revert to the kind-correct role
+  // on deselect instead of always snapping to "default".
+  const restRole: MatRole =
+    b.kind && b.kind !== "generic" ? "landmark" : "default";
+  group.userData.materialRole = restRole;
+  group.userData.restRole = restRole;
 
   const totalH = b.height ?? b.floors * FLOOR_HEIGHT;
   const baseOffset = b.baseY ?? 0;
@@ -133,7 +170,7 @@ export function buildBuildingGroup(b: Building): THREE.Group {
   const wallH = Math.max(0.1, totalH - capH);
   const wallTopY = wallBaseY + wallH;
 
-  const mat = acquireMaterial("default");
+  const mat = acquireMaterial(restRole);
   // Edge material is shared via the cache (ADR-008 ref-count model). Acquired
   // unconditionally per group so disposal stays uniform; the cache holds one
   // instance regardless of how many buildings reference it.

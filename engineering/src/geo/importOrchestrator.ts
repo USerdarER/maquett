@@ -7,8 +7,14 @@ import {
   osmFeaturesToRoadPaths,
   osmFeaturesToLandscape,
   osmFeaturesToTrees,
+  osmFeaturesToWalls,
+  osmFeaturesToMonumentMarkers,
 } from "./osmImport";
-import { DEFAULT_GENERATION_MODE, ImportError } from "./types";
+import {
+  DEFAULT_DETAIL_FLAGS,
+  DEFAULT_GENERATION_MODE,
+  ImportError,
+} from "./types";
 import type { BBox, DetailFlags, GenerationMode, ImportedScene } from "./types";
 
 /**
@@ -33,15 +39,16 @@ export type ImportFromBboxOptions = {
   /** Generation mode (3D / Flat). Defaults to `DEFAULT_GENERATION_MODE`. */
   mode?: GenerationMode;
   /**
-   * Per-feature detail toggles chosen in MapPicker. Phase A (current commit):
-   * the field is plumbed through the call chain but the orchestrator does
-   * not read it — every import behaves identically regardless of value.
-   * Phase B will gate Overpass query segments and converters on these flags;
-   * Phase C extends building geometry. See ADR-036.
+   * Per-feature detail toggles chosen in MapPicker. Phase B (this commit):
+   * `landmarks` / `monuments` / `walls` / `plazas` gate extra Overpass query
+   * segments AND drive renderer branching (kind discriminator on buildings,
+   * new `walls` + `monuments` arrays in the returned scene, plaza branch in
+   * landscape). Phase C will read `roofShapes` / `courtyards` / `terrainHugging`.
+   * See ADR-036.
    *
-   * Optional here so existing callers still type-check; App.tsx passes
-   * `DEFAULT_DETAIL_FLAGS` explicitly so the orchestrator never sees
-   * `undefined` once Phase B starts reading the field.
+   * Optional with `DEFAULT_DETAIL_FLAGS` fallback so headless / programmatic
+   * callers (tests, future scripted imports) get the documented defaults
+   * without having to construct a record by hand.
    */
   detail?: DetailFlags;
 };
@@ -70,7 +77,11 @@ export async function importFromBbox(
   bbox: BBox,
   options: ImportFromBboxOptions = {},
 ): Promise<ImportedScene> {
-  const { onProgress, mode = DEFAULT_GENERATION_MODE } = options;
+  const {
+    onProgress,
+    mode = DEFAULT_GENERATION_MODE,
+    detail = DEFAULT_DETAIL_FLAGS,
+  } = options;
   const tTotal = performance.now();
   const proj = bboxToProjection(bbox);
 
@@ -90,7 +101,7 @@ export async function importFromBbox(
     );
   });
   const tOsm = performance.now();
-  const osmPromise = fetchOsmData(bbox).catch((err) => {
+  const osmPromise = fetchOsmData(bbox, detail).catch((err) => {
     throw new ImportError(
       isTimeoutError(err)
         ? "OpenStreetMap request timed out. Try a smaller area or try again later."
@@ -122,7 +133,7 @@ export async function importFromBbox(
 
   const tConvert = performance.now();
   const tBuildings = performance.now();
-  const buildings = osmFeaturesToBuildings(osmData, proj);
+  const buildings = osmFeaturesToBuildings(osmData, proj, detail);
   console.log(`[perf import] osm→buildings: ${(performance.now() - tBuildings).toFixed(0)}ms (${buildings.length} buildings)`);
 
   const tRoads = performance.now();
@@ -130,14 +141,28 @@ export async function importFromBbox(
   console.log(`[perf import] osm→roads: ${(performance.now() - tRoads).toFixed(0)}ms (${roadPaths.length} paths)`);
 
   const tLandscape = performance.now();
-  const landscape = osmFeaturesToLandscape(osmData, proj);
+  const landscape = osmFeaturesToLandscape(osmData, proj, detail);
   console.log(`[perf import] osm→landscape: ${(performance.now() - tLandscape).toFixed(0)}ms (${landscape.length} areas)`);
 
   const tTrees = performance.now();
   const trees = osmFeaturesToTrees(osmData, proj);
   console.log(`[perf import] osm→trees: ${(performance.now() - tTrees).toFixed(0)}ms (${trees.length} trees)`);
 
-  console.log(`[perf import] convert (4 passes serial): ${(performance.now() - tConvert).toFixed(0)}ms`);
+  // Phase B (ADR-036): walls / monument-marker converters are gated on the
+  // matching toggle. OFF imports skip the linear scan entirely — though it's
+  // cheap (single pass over `elements`), the empty array signals to TopoModel
+  // that no group needs to be built.
+  const tWalls = performance.now();
+  const walls = detail.walls ? osmFeaturesToWalls(osmData, proj) : [];
+  console.log(`[perf import] osm→walls: ${(performance.now() - tWalls).toFixed(0)}ms (${walls.length} segments)`);
+
+  const tMonuments = performance.now();
+  const monuments = detail.monuments
+    ? osmFeaturesToMonumentMarkers(osmData, proj)
+    : [];
+  console.log(`[perf import] osm→monuments: ${(performance.now() - tMonuments).toFixed(0)}ms (${monuments.length} markers)`);
+
+  console.log(`[perf import] convert (6 passes serial): ${(performance.now() - tConvert).toFixed(0)}ms`);
   console.log(`[perf import] orchestrator total: ${(performance.now() - tTotal).toFixed(0)}ms`);
 
   return {
@@ -148,6 +173,8 @@ export async function importFromBbox(
     worldHeight: proj.worldHeight,
     landscape,
     trees,
+    walls,
+    monuments,
     bbox,
     mode,
   };

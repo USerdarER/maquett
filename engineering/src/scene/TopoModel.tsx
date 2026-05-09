@@ -22,6 +22,8 @@ import {
   prepareWaterCarvings,
   buildFlatLargeWaterCarvings,
 } from "./landscape";
+import { buildWallGroup, disposeWallGroup } from "./walls";
+import { buildMonumentGroup, disposeMonumentGroup } from "./monuments";
 import { createLights, updateSun, updateShadowFrustum } from "./lighting";
 import { attachCameraControls, type CameraControlsHandle, type CameraRefs } from "./cameraControls";
 import { useEditState } from "../editing/useEditState";
@@ -150,6 +152,14 @@ export function TopoModel({
   const treesGroupRef = useRef<THREE.Group | null>(null);
   const parksGroupRef = useRef<THREE.Group | null>(null);
   const waterGroupRef = useRef<THREE.Group | null>(null);
+  // Phase B (ADR-036): wall + monument groups gated by Walls / Monuments
+  // toggles. They're top-level scene children (not landscape sub-groups)
+  // because they piggyback on `vis.buildings` for visibility, not
+  // `vis.parks`. Refs are null until an import with the corresponding flag
+  // ON populates them; OFF imports leave them null and the visibility
+  // effects no-op.
+  const wallsGroupRef = useRef<THREE.Group | null>(null);
+  const monumentsGroupRef = useRef<THREE.Group | null>(null);
   const terrainMeshRef = useRef<THREE.Mesh | null>(null);
   const previewLineRef = useRef<THREE.Line | null>(null);
   const measureGroupRef = useRef<THREE.Group | null>(null);
@@ -303,6 +313,12 @@ export function TopoModel({
       if (contoursGroupRef.current) disposeSceneObject(contoursGroupRef.current);
       if (roadsGroupRef.current) disposeSceneObject(roadsGroupRef.current);
       if (landscapeGroupRef.current) disposeSceneObject(landscapeGroupRef.current);
+      // Walls + monuments use cache-acquired materials (ADR-008 ref-count),
+      // NOT local ones, so they take their own dispose helpers — calling
+      // `disposeSceneObject` would dispose the cached material outright and
+      // break any other consumer that still references it.
+      if (wallsGroupRef.current) disposeWallGroup(wallsGroupRef.current);
+      if (monumentsGroupRef.current) disposeMonumentGroup(monumentsGroupRef.current);
       // Section-tool cleanup: clear renderer-level clipping so a hot-reload
       // doesn't leave the next mount with a clipped scene; dispose the ghost.
       renderer.clippingPlanes = [];
@@ -331,6 +347,13 @@ export function TopoModel({
 
   useEffect(() => {
     if (buildingsGroupRef.current) buildingsGroupRef.current.visible = showBuildings;
+    // Phase B (ADR-036): walls + monuments piggyback on the Buildings layer
+    // toggle for now. They share that toggle because they're structurally
+    // building-adjacent (city walls, towers, memorials read with buildings),
+    // and adding `vis.walls` / `vis.monuments` to VisState would touch
+    // DefaultPanel + App.tsx + StatusBar — out of scope for Phase B.
+    if (wallsGroupRef.current) wallsGroupRef.current.visible = showBuildings;
+    if (monumentsGroupRef.current) monumentsGroupRef.current.visible = showBuildings;
   }, [showBuildings]);
 
   useEffect(() => {
@@ -549,6 +572,44 @@ export function TopoModel({
       parksGroupRef.current = landscapeGroups.parks;
       waterGroupRef.current = landscapeGroups.water;
       console.log(`[perf mesh] landscape: ${(performance.now() - tLandscape).toFixed(0)}ms`);
+
+      // 6b. Phase B (ADR-036): rebuild walls + monuments groups gated by
+      //     the Walls / Monuments toggles. Both arrays default to `[]` in
+      //     the orchestrator when the toggle is OFF, so the build helpers
+      //     return empty groups — no acquireMaterial, no scene noise.
+      //     Visibility piggybacks on `showBuildings` (see effect above).
+      const tWalls = performance.now();
+      const oldWalls = wallsGroupRef.current;
+      if (oldWalls) {
+        scene.remove(oldWalls);
+        disposeWallGroup(oldWalls);
+        wallsGroupRef.current = null;
+      }
+      const wallsArr = state.importedScene!.walls ?? [];
+      if (wallsArr.length > 0) {
+        const newWalls = buildWallGroup(wallsArr);
+        newWalls.visible = showBuildings;
+        scene.add(newWalls);
+        wallsGroupRef.current = newWalls;
+      }
+      console.log(`[perf mesh] walls: ${(performance.now() - tWalls).toFixed(0)}ms (${wallsArr.length} segments)`);
+
+      const tMonuments = performance.now();
+      const oldMonuments = monumentsGroupRef.current;
+      if (oldMonuments) {
+        scene.remove(oldMonuments);
+        disposeMonumentGroup(oldMonuments);
+        monumentsGroupRef.current = null;
+      }
+      const monumentsArr = state.importedScene!.monuments ?? [];
+      if (monumentsArr.length > 0) {
+        const newMonuments = buildMonumentGroup(monumentsArr);
+        newMonuments.visible = showBuildings;
+        scene.add(newMonuments);
+        monumentsGroupRef.current = newMonuments;
+      }
+      console.log(`[perf mesh] monuments: ${(performance.now() - tMonuments).toFixed(0)}ms (${monumentsArr.length} markers)`);
+
       console.log(`[perf mesh] import effect total: ${(performance.now() - tEffect).toFixed(0)}ms`);
 
       // 7. Recenter the camera at the new world centre, scale zoom limits

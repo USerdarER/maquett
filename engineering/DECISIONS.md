@@ -884,4 +884,7 @@ Plumbing-first (Phase A) is a deliberate choice. The alternative — landing fet
 - Each row carries `role="radio"` + `aria-checked`, wrapped in a `role="radiogroup"` with `aria-label={f.label}`. Keyboard navigation (Tab → arrow keys to swap state) works without further wiring.
 - Phase B / C inherit a stable type contract — adding the eighth flag is one entry in the registry plus one branch in the consumer, exactly like the existing `GENERATION_MODES` pattern.
 
-**Status:** Phase A accepted. 2026-05-09. Branch `feat/detail-flags-phase-a`. Tracks [#164](https://github.com/USerdarER/maquett/issues/164). Spec at [`docs/PHASE_3/detailFlagsSpec.md`](engineering/docs/PHASE_3/detailFlagsSpec.md). Phase B + C remain Draft pending separate PRs.
+**Status:**
+
+- Phase A accepted. 2026-05-09. Branch `feat/detail-flags-phase-a`. Tracks [#164](https://github.com/USerdarER/maquett/issues/164). Spec at [`docs/PHASE_3/detailFlagsSpec.md`](engineering/docs/PHASE_3/detailFlagsSpec.md).
+- Phase B accepted. 2026-05-09. Branch `feat/detail-flags-phase-b`. Wires `landmarks` / `monuments` / `walls` / `plazas` end-to-end: parameterised `buildOverpassQuery` + `fetchOsmData`, `Building.kind` discriminator with `"landmark"` material role + `restRole` deselect-target, new `osmFeaturesToWalls` / `osmFeaturesToMonumentMarkers` converters, new `scene/walls.ts` + `scene/monuments.ts` modules, plaza branch in `landscape.ts buildAreaSlabs`, wall + monument groups wired into `TopoModel.tsx` (visibility piggybacks on `vis.buildings`; plazas piggyback on `vis.parks`). Phase C remains Draft.

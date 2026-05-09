@@ -1,7 +1,16 @@
-import type { Building, RoofShape } from "../scene/buildings";
+import type { Building, BuildingKind, RoofShape } from "../scene/buildings";
 import { polygonToBuilding, lonLatToWorld } from "./coordinateConvert";
 import { fetchWithTimeout, isTimeoutError, MAQUETT_USER_AGENT } from "./httpClient";
-import type { BBox, LandscapeArea, Projection, RoadPath, TreePoint } from "./types";
+import type {
+  BBox,
+  DetailFlags,
+  LandscapeArea,
+  MonumentMarker,
+  Projection,
+  RoadPath,
+  TreePoint,
+  WallSegment,
+} from "./types";
 import { polygonAreaXZ } from "../scene/geometry";
 
 // ---------------------------------------------------------------------------
@@ -67,7 +76,7 @@ const OVERPASS_ENDPOINTS = [
   "https://overpass.kumi.systems/api/interpreter",
 ];
 
-function buildOverpassQuery(bbox: BBox): string {
+function buildOverpassQuery(bbox: BBox, detail: DetailFlags): string {
   const { south, west, north, east } = bbox;
   // [out:json] ensures JSON response; bbox filter applied globally.
   // Phase E adds landscape (parks/forests/grass), water bodies, and standalone
@@ -75,31 +84,68 @@ function buildOverpassQuery(bbox: BBox): string {
   // mosques, cathedrals, palaces, large parks etc. The trailing `>;` recurses
   // into relation members so member ways and their nodes ride back in `out
   // skel qt;` — no `out geom;` needed.
+  //
+  // Phase B (ADR-036): per-feature toggles append optional segments. Each
+  // toggle's segments are gated so OFF imports don't pay any extra Overpass
+  // payload cost. The order of segments is irrelevant for the engine; we
+  // append in the same order as the DETAIL_FLAGS registry so the query string
+  // reads in the same order as the UI rows.
+  const parts: string[] = [
+    `way["building"];`,
+    `relation["building"];`,
+    `way["building:part"];`,
+    `relation["building:part"];`,
+    `way["highway"];`,
+    `way["landuse"~"forest|grass|meadow|recreation_ground|village_green|cemetery"];`,
+    `relation["landuse"~"forest|grass|meadow|recreation_ground|village_green|cemetery"];`,
+    `way["leisure"~"park|garden|pitch|nature_reserve"];`,
+    `relation["leisure"~"park|garden|pitch|nature_reserve"];`,
+    `way["natural"~"wood|scrub|heath|water"];`,
+    `relation["natural"~"wood|scrub|heath|water"];`,
+    `way["water"];`,
+    `relation["water"];`,
+    `way["waterway"~"riverbank|dock"];`,
+    `relation["waterway"~"riverbank|dock"];`,
+    `way["leisure"="swimming_pool"];`,
+    `relation["leisure"="swimming_pool"];`,
+    `way["amenity"="fountain"];`,
+    `relation["amenity"="fountain"];`,
+    `way["man_made"="reflecting_pool"];`,
+    `relation["man_made"="reflecting_pool"];`,
+    `way["natural"="coastline"];`,
+    `node["natural"="tree"];`,
+  ];
+  if (detail.landmarks) {
+    parts.push(
+      `way["historic"];`,
+      `relation["historic"];`,
+      `way["tourism"="attraction"];`,
+      `relation["tourism"="attraction"];`,
+    );
+  }
+  if (detail.monuments) {
+    parts.push(
+      `way["man_made"~"tower|obelisk|chimney"];`,
+      `node["historic"~"memorial|monument"];`,
+      `node["man_made"~"obelisk|tower"];`,
+    );
+  }
+  if (detail.walls) {
+    parts.push(
+      `way["barrier"~"wall|city_wall|fence|retaining_wall"];`,
+      `relation["barrier"~"wall|city_wall"];`,
+    );
+  }
+  if (detail.plazas) {
+    parts.push(
+      `way["place"="square"];`,
+      `way["highway"="pedestrian"]["area"="yes"];`,
+      `way["amenity"="marketplace"];`,
+    );
+  }
   return `[out:json][bbox:${south},${west},${north},${east}];
 (
-  way["building"];
-  relation["building"];
-  way["building:part"];
-  relation["building:part"];
-  way["highway"];
-  way["landuse"~"forest|grass|meadow|recreation_ground|village_green|cemetery"];
-  relation["landuse"~"forest|grass|meadow|recreation_ground|village_green|cemetery"];
-  way["leisure"~"park|garden|pitch|nature_reserve"];
-  relation["leisure"~"park|garden|pitch|nature_reserve"];
-  way["natural"~"wood|scrub|heath|water"];
-  relation["natural"~"wood|scrub|heath|water"];
-  way["water"];
-  relation["water"];
-  way["waterway"~"riverbank|dock"];
-  relation["waterway"~"riverbank|dock"];
-  way["leisure"="swimming_pool"];
-  relation["leisure"="swimming_pool"];
-  way["amenity"="fountain"];
-  relation["amenity"="fountain"];
-  way["man_made"="reflecting_pool"];
-  relation["man_made"="reflecting_pool"];
-  way["natural"="coastline"];
-  node["natural"="tree"];
+  ${parts.join("\n  ")}
 );
 out body;
 >;
@@ -113,9 +159,15 @@ out skel qt;`;
  * with a 3 s delay. On any non-recoverable HTTP error, network rejection, or
  * after the retry is exhausted, fall over to the next mirror. Only throw once
  * every endpoint has been tried.
+ *
+ * Phase B (ADR-036): `detail` gates extra Overpass query segments — landmarks,
+ * monuments, walls, plazas — without changing retry/fallover behaviour.
  */
-export async function fetchOsmData(bbox: BBox): Promise<OsmResponse> {
-  const query = buildOverpassQuery(bbox);
+export async function fetchOsmData(
+  bbox: BBox,
+  detail: DetailFlags,
+): Promise<OsmResponse> {
+  const query = buildOverpassQuery(bbox, detail);
   const body = `data=${encodeURIComponent(query)}`;
   let lastError: unknown = null;
 
@@ -369,6 +421,59 @@ function partRoofShape(tags: Record<string, string>): RoofShape | undefined {
   return ROOF_SHAPE_MAP[raw];
 }
 
+// Phase B (ADR-036): kind detection used by `osmFeaturesToBuildings` to
+// tag landmarks/towers. Returns `"generic"` whenever the feature does not
+// match any landmark/monument tag — that's the catch-all for ordinary
+// buildings whose toggle is OFF or whose tags don't qualify.
+//
+// Order of checks matters: more-specific historic patterns (ruins/castle/etc)
+// resolve before the generic `historic=*` fallback so a `building=castle +
+// historic=castle` resolves to "landmark" via the building tag, not bottom-
+// drop into "historic". Religious buildings deliberately come after castle/
+// palace so a `building=mosque + tourism=attraction` (rare but valid) keeps
+// "religious" — the more specifically architectural label wins.
+const HISTORIC_KIND_VALUES = new Set([
+  "ruins",
+  "castle",
+  "church",
+  "monastery",
+  "archaeological_site",
+]);
+const RELIGIOUS_BUILDING_VALUES = new Set([
+  "mosque",
+  "church",
+  "cathedral",
+  "synagogue",
+  "temple",
+  "chapel",
+  "monastery",
+]);
+const LANDMARK_BUILDING_VALUES = new Set(["palace", "castle"]);
+const TOWER_TAG_VALUES = new Set(["tower", "obelisk", "chimney"]);
+
+function deriveBuildingKind(
+  tags: Record<string, string>,
+  detail: DetailFlags,
+): BuildingKind {
+  if (detail.landmarks) {
+    const historic = tags["historic"]?.toLowerCase();
+    const tourism = tags["tourism"]?.toLowerCase();
+    const buildingTag = tags["building"]?.toLowerCase();
+    if (historic && HISTORIC_KIND_VALUES.has(historic)) {
+      return historic === "castle" ? "landmark" : "historic";
+    }
+    if (buildingTag && LANDMARK_BUILDING_VALUES.has(buildingTag)) return "landmark";
+    if (buildingTag && RELIGIOUS_BUILDING_VALUES.has(buildingTag)) return "religious";
+    if (tourism === "attraction") return "landmark";
+    if (historic) return "historic";
+  }
+  if (detail.monuments) {
+    const manMade = tags["man_made"]?.toLowerCase();
+    if (manMade && TOWER_TAG_VALUES.has(manMade)) return "tower";
+  }
+  return "generic";
+}
+
 /**
  * Standard ray-casting point-in-polygon for world XZ coordinates.
  * Polygon is open (last vertex != first); we close it implicitly.
@@ -404,10 +509,17 @@ type ParentCandidate = { building: Building; bbox: [number, number, number, numb
  *
  * Both passes handle `way` and `type=multipolygon` `relation` elements via
  * the same `relationOuterRings` machinery added in #22.
+ *
+ * Phase B (ADR-036): when `detail.landmarks` is on, `Building.kind` is
+ * stamped from tags so the renderer can tint historic / religious / palace /
+ * castle / tourism=attraction features. When `detail.monuments` is on, ways
+ * tagged `man_made=tower|obelisk|chimney` are admitted as buildings (they
+ * carry no `building` tag normally) with `kind="tower"`.
  */
 export function osmFeaturesToBuildings(
   resp: OsmResponse,
   proj: Projection,
+  detail: DetailFlags,
 ): Building[] {
   const nodeMap = buildNodeMap(resp.elements);
   const wayMap = buildWayMap(resp.elements);
@@ -420,6 +532,7 @@ export function osmFeaturesToBuildings(
     tags: Record<string, string>,
     isPart: boolean,
   ): void => {
+    const kind = deriveBuildingKind(tags, detail);
     if (isPart) {
       // OSM Simple-3D-Buildings: `height` is the top of the part above ground,
       // `min_height` is where it starts. The part's own extrusion is the
@@ -436,11 +549,15 @@ export function osmFeaturesToBuildings(
         roofShape,
         roofHeight,
       });
-      if (b) parts.push(b);
+      if (b) {
+        if (kind !== "generic") b.kind = kind;
+        parts.push(b);
+      }
       return;
     }
     const b = polygonToBuilding(ring, proj, tags, DEFAULT_FLOORS);
     if (!b || !b.footprint) return;
+    if (kind !== "generic") b.kind = kind;
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
@@ -458,7 +575,16 @@ export function osmFeaturesToBuildings(
     const tags = el.tags ?? {};
     const isPart = !!tags["building:part"];
     const isBuilding = !!tags["building"];
-    if (!isPart && !isBuilding) continue;
+    // Phase B: admit ways tagged `man_made=tower|obelisk|chimney` when the
+    // monuments toggle is on. These do not carry a `building` tag, so without
+    // this branch the existing `way["building"]` filter would drop them
+    // even though they came back from Overpass via the new monument segment.
+    const isTowerWay =
+      detail.monuments &&
+      el.type === "way" &&
+      !!tags["man_made"] &&
+      TOWER_TAG_VALUES.has(tags["man_made"].toLowerCase());
+    if (!isPart && !isBuilding && !isTowerWay) continue;
 
     if (el.type === "way") {
       const ring: Array<[number, number]> = [];
@@ -639,7 +765,10 @@ const MIN_LANDSCAPE_AREA = 25; // m² — drop tiny slivers (pixel-noise OSM pol
 // "always small" kinds (pools, fountains, reflecting pools) bypass this check.
 const SMALL_WATER_AREA_M2 = 500;
 
-function detectLandscapeKind(tags: Record<string, string>): LandscapeArea["kind"] | null {
+function detectLandscapeKind(
+  tags: Record<string, string>,
+  detail: DetailFlags,
+): LandscapeArea["kind"] | null {
   if (tags["landuse"] && PARK_LANDUSE.has(tags["landuse"])) return "park";
   if (tags["leisure"] && PARK_LEISURE.has(tags["leisure"])) return "park";
   if (tags["natural"] && PARK_NATURAL.has(tags["natural"])) return "park";
@@ -649,6 +778,16 @@ function detectLandscapeKind(tags: Record<string, string>): LandscapeArea["kind"
   if (tags["leisure"] === "swimming_pool") return "water";
   if (tags["amenity"] === "fountain") return "water";
   if (tags["man_made"] === "reflecting_pool") return "water";
+  // Phase B (ADR-036): plaza recognition. Three OSM tag patterns cover the
+  // vast majority of real-world plazas — `place=square` (Sultanahmet), the
+  // pedestrian-area combo (Time Square / Trafalgar / etc.), and the
+  // marketplace tag. Each one gates on `detail.plazas` so an OFF import
+  // doesn't accidentally tint a footway.
+  if (detail.plazas) {
+    if (tags["place"] === "square") return "plaza";
+    if (tags["highway"] === "pedestrian" && tags["area"] === "yes") return "plaza";
+    if (tags["amenity"] === "marketplace") return "plaza";
+  }
   return null;
 }
 
@@ -701,10 +840,15 @@ function pushLandscapeRing(
  * (water-in-park, park-with-pond) are not subtracted — landscape renders as
  * flat slabs, so a future park slab simply gets overpainted by a water slab
  * if both are tagged.
+ *
+ * Phase B (ADR-036): when `detail.plazas` is on, `place=square` /
+ * `highway=pedestrian + area=yes` / `amenity=marketplace` features emit
+ * `LandscapeArea.kind="plaza"` for the renderer's stone-slab branch.
  */
 export function osmFeaturesToLandscape(
   resp: OsmResponse,
   proj: Projection,
+  detail: DetailFlags,
 ): LandscapeArea[] {
   const nodeMap = buildNodeMap(resp.elements);
   const wayMap = buildWayMap(resp.elements);
@@ -713,7 +857,7 @@ export function osmFeaturesToLandscape(
   for (const el of resp.elements) {
     if (el.type === "way") {
       const tags = el.tags ?? {};
-      const kind = detectLandscapeKind(tags);
+      const kind = detectLandscapeKind(tags, detail);
       if (!kind) continue;
 
       const ringLonLat: Array<[number, number]> = [];
@@ -727,7 +871,7 @@ export function osmFeaturesToLandscape(
 
     if (el.type === "relation") {
       const tags = el.tags ?? {};
-      const kind = detectLandscapeKind(tags);
+      const kind = detectLandscapeKind(tags, detail);
       if (!kind) continue;
       if (tags["type"] !== "multipolygon") continue;
 
@@ -742,11 +886,12 @@ export function osmFeaturesToLandscape(
   for (const sea of seaPolygons) out.push(sea);
 
   const parkCount = out.filter((a) => a.kind === "park").length;
+  const plazaCount = out.filter((a) => a.kind === "plaza").length;
   const waterAreas = out.filter((a) => a.kind === "water");
   const waterLarge = waterAreas.filter((a) => a.subKind !== "small").length;
   const waterSmall = waterAreas.filter((a) => a.subKind === "small").length;
   console.debug(
-    `[osmImport] landscape: ${parkCount} park, ${waterAreas.length} water (large=${waterLarge}, small=${waterSmall}) — ${out.length} total, ${seaPolygons.length} synthesised from coastline`,
+    `[osmImport] landscape: ${parkCount} park, ${plazaCount} plaza, ${waterAreas.length} water (large=${waterLarge}, small=${waterSmall}) — ${out.length} total, ${seaPolygons.length} synthesised from coastline`,
   );
   return out;
 }
@@ -1071,6 +1216,124 @@ export function osmFeaturesToTrees(
     }
     out.push({ x, z, radius });
   }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// OSM → Wall segments  (Phase B, ADR-036)
+// ---------------------------------------------------------------------------
+//
+// Walks `way["barrier"~"wall|city_wall|fence|retaining_wall"]` features into
+// projected polylines. The renderer (`scene/walls.ts`) extrudes one box per
+// consecutive node pair along `path`, so we leave clipping to the renderer
+// and just hand back full projected polylines here. (Walls outside the bbox
+// are extremely rare since the Overpass bbox filter applies to nodes; the
+// occasional clipped poly looks fine as a low extrusion.)
+
+const WALL_BARRIER_VALUES = new Set([
+  "wall",
+  "city_wall",
+  "fence",
+  "retaining_wall",
+]);
+
+function defaultWallHeight(kind: WallSegment["kind"]): number {
+  return kind === "wall" || kind === "city_wall" ? 3.0 : 2.0;
+}
+
+function defaultWallThickness(kind: WallSegment["kind"]): number {
+  if (kind === "wall" || kind === "city_wall") return 0.4;
+  if (kind === "retaining_wall") return 0.4;
+  return 0.15; // fence
+}
+
+export function osmFeaturesToWalls(
+  resp: OsmResponse,
+  proj: Projection,
+): WallSegment[] {
+  const nodeMap = buildNodeMap(resp.elements);
+  const out: WallSegment[] = [];
+
+  for (const el of resp.elements) {
+    if (el.type !== "way") continue;
+    const tags = el.tags ?? {};
+    const barrier = tags["barrier"]?.toLowerCase();
+    if (!barrier || !WALL_BARRIER_VALUES.has(barrier)) continue;
+
+    const path: Array<[number, number]> = [];
+    for (const nodeId of el.nodes) {
+      const node = nodeMap.get(nodeId);
+      if (node) path.push(lonLatToWorld(node.lon, node.lat, proj));
+    }
+    if (path.length < 2) continue;
+
+    // Drop a closing duplicate if present — the renderer walks node pairs and
+    // a duplicate pair produces a zero-length box geometry.
+    const first = path[0];
+    const last = path[path.length - 1];
+    if (first[0] === last[0] && first[1] === last[1]) path.pop();
+    if (path.length < 2) continue;
+
+    const kind = barrier as WallSegment["kind"];
+    const height = parseMetres(tags["height"]) ?? defaultWallHeight(kind);
+    const thickness = parseMetres(tags["thickness"]) ?? defaultWallThickness(kind);
+    out.push({
+      id: crypto.randomUUID(),
+      path,
+      height,
+      thickness,
+      kind,
+    });
+  }
+
+  console.debug(`[osmImport] walls: ${out.length} segments`);
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// OSM → Monument markers  (Phase B, ADR-036)
+// ---------------------------------------------------------------------------
+//
+// Walks `node["historic"~"memorial|monument"]` and `node["man_made"="obelisk"]`
+// features into projected point markers. Way-tagged towers go through the
+// buildings converter with `kind="tower"` instead — those carry a real
+// footprint and get extruded as buildings; this converter is just for true
+// point features. Way `man_made=obelisk` is rare (Cleopatra's Needle in
+// London is one) and currently flows through the buildings path; we don't
+// double-emit a marker for it.
+
+function deriveMonumentKind(
+  tags: Record<string, string>,
+): MonumentMarker["kind"] | null {
+  const historic = tags["historic"]?.toLowerCase();
+  if (historic === "memorial") return "memorial";
+  if (historic === "monument") return "monument";
+  const manMade = tags["man_made"]?.toLowerCase();
+  if (manMade === "obelisk") return "obelisk";
+  return null;
+}
+
+export function osmFeaturesToMonumentMarkers(
+  resp: OsmResponse,
+  proj: Projection,
+): MonumentMarker[] {
+  const out: MonumentMarker[] = [];
+  for (const el of resp.elements) {
+    if (el.type !== "node") continue;
+    const tags = el.tags ?? {};
+    const kind = deriveMonumentKind(tags);
+    if (!kind) continue;
+    const [x, z] = lonLatToWorld(el.lon, el.lat, proj);
+    const marker: MonumentMarker = {
+      id: crypto.randomUUID(),
+      x,
+      z,
+      kind,
+    };
+    if (tags["name"]) marker.name = tags["name"];
+    out.push(marker);
+  }
+  console.debug(`[osmImport] monuments: ${out.length} markers`);
   return out;
 }
 
