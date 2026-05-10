@@ -14,15 +14,17 @@ const CONE_H = 2.0;
 const CONE_SIDES = 4;
 
 /**
- * Build a render group for Phase B (ADR-036) monument markers — node-tagged
- * `historic=memorial|monument` and `man_made=obelisk` features pulled in by
- * the Monuments toggle. Way-tagged towers go through `buildBuildingGroup`
- * with `kind="tower"`; this group is just for true point features.
+ * Build a render group for monument markers — node-tagged
+ * `historic=memorial|monument` and `man_made=obelisk` features always
+ * fetched alongside building data. Way-tagged towers go through
+ * `buildBuildingGroup` as ordinary buildings; this group is just for true
+ * point features.
  *
  * Geometry per marker: a short square plinth (0.6 m wide, 0.5 m tall) with
  * a 4-sided cone (0.5 m radius, 2 m tall) on top. Total height ~2.5 m,
- * footprint 0.6 × 0.6 m. Both meshes share the cached `"landmark"` material
- * so they read in the same warm-sandstone family as landmark buildings.
+ * footprint 0.6 × 0.6 m. Both meshes share the cached `"default"` material
+ * so they read identically to ordinary buildings — ADR-040 dropped the
+ * warm-sandstone tint that landmarks used pre-merge.
  *
  * Y is sampled from `getHeight(x, z)` per marker so the plinth bottom sits
  * on the ground instead of hovering or sinking on sloped terrain.
@@ -32,7 +34,7 @@ export function buildMonumentGroup(monuments: MonumentMarker[]): THREE.Group {
   group.userData.kind = "monuments";
   if (monuments.length === 0) return group;
 
-  const mat = acquireMaterial("landmark");
+  const mat = acquireMaterial("default");
 
   for (const m of monuments) {
     const baseY = getHeight(m.x, m.z);
@@ -68,7 +70,7 @@ export function buildMonumentGroup(monuments: MonumentMarker[]): THREE.Group {
 }
 
 /**
- * Dispose plinth + cone geometries and release the shared `"landmark"`
+ * Dispose plinth + cone geometries and release the shared `"default"`
  * material once. The material is acquired once in `buildMonumentGroup`, so
  * we release it once here. `releaseMaterial` is a no-op when the role isn't
  * in the cache, so this is safe even if `buildMonumentGroup` short-circuited
@@ -80,5 +82,5 @@ export function disposeMonumentGroup(group: THREE.Group): void {
       obj.geometry.dispose();
     }
   });
-  releaseMaterial("landmark");
+  releaseMaterial("default");
 }

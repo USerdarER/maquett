@@ -38,14 +38,11 @@ import {
 } from "../export/meshOptionsState";
 
 const INITIAL_GEOMETRY: GeometryFlags = {
+  // ADR-040: Buildings is one flag again — every former landmark / monument
+  // ships with the building family. Walls defaults ON (ADR-038); Plazas /
+  // Trees default OFF mirroring "designed surface" layers most workflows
+  // skip in an OBJ.
   buildings: true,
-  // ADR-038: Landmarks/Monuments/Walls default ON because they're typically
-  // the part of a city the architect actually wants in their export
-  // (Sultanahmet without Hagia Sophia is a strange object). Plazas default
-  // OFF mirroring trees — they're a "designed surface" layer that not
-  // every workflow wants in an OBJ.
-  landmarks: true,
-  monuments: true,
   walls: true,
   terrain: true,
   roads: true,
@@ -94,8 +91,6 @@ export function WorkspaceExport({ sceneExportHandle }: Props) {
 
   const anyGeometryActive =
     geometry.buildings ||
-    geometry.landmarks ||
-    geometry.monuments ||
     geometry.walls ||
     geometry.terrain ||
     geometry.roads ||

@@ -42,10 +42,7 @@ const PLAZA: LandscapeArea = {
 function emptyRefs(): ExportSceneRefs {
   return {
     buildingsGroup: null,
-    landmarksGroup: null,
-    towerBuildingsGroup: null,
     wallsGroup: null,
-    monumentsGroup: null,
     terrainMesh: null,
     roadsGroup: null,
     landscapeGroup: null,
@@ -56,8 +53,6 @@ function emptyRefs(): ExportSceneRefs {
 function offFlags(): GeometryFlags {
   return {
     buildings: false,
-    landmarks: false,
-    monuments: false,
     walls: false,
     terrain: false,
     roads: false,

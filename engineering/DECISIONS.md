@@ -1047,3 +1047,44 @@ The split is sized to the user's mental model: same checkbox in (import), same c
 
 **Status:** Accepted. 2026-05-10. Closes [#184](https://github.com/USerdarER/maquett/issues/184).
 
+## ADR-040 — Fold Landmarks and Monuments back into the Buildings layer
+
+**Decision:** Reverse the [ADR-038](#adr-038--promote-adr-036-detail-features-to-first-class-layers) split for the Landmarks and Monuments families only. `LayerId` shrinks from eleven entries to nine — `landmarks` and `monuments` are removed; Buildings is again a single layer covering generic / historic / religious / landmark / tower buildings plus the standalone monument-marker meshes (memorials / obelisks / node-tagged towers). The matching MapPicker DETAIL toggles are removed from [`DETAIL_FLAGS`](engineering/src/geo/types.ts) — both segments of the Overpass query and both branches of `osmFeaturesToBuildings` / `osmFeaturesToMonumentMarkers` become unconditional, mirroring the always-on pattern from [ADR-039](#adr-039--always-generate-courtyards-drop-the-import-time-toggle). Walls and Plazas remain first-class layers and keep their import toggles — ADR-038 is only partially reversed.
+
+`Building.kind` and the routing helpers (`buildingKindLayer`, `isLandmarkKind`, `isTowerKind`, `BuildingLayer`) drop out of [`scene/buildings.ts`](engineering/src/scene/buildings.ts) — every building in the data model is generic now. The `"landmark"` material role disappears from [`materialCache.ts`](engineering/src/scene/materialCache.ts) and `theme.landmarkTint` from [`theme.ts`](engineering/src/theme.ts): mosques, palaces, towers, and monument markers all render in the default white `theme.building` material instead of the warm sandstone tint that ADR-036 introduced. `restRole` collapses to a constant `"default"` on every building group; the field is preserved in `userData` so a future feature can reintroduce per-kind rest tints without re-plumbing.
+
+[`TopoModel.tsx`](engineering/src/scene/TopoModel.tsx) collapses three sibling building parents (`buildingsGroupRef` / `landmarksGroupRef` / `towerBuildingsGroupRef`) into one `buildingsGroupRef`, with the monument-marker subgroup re-parented as its child so `vis.buildings` cascades through every building family in a single `useEffect`. `buildingGroupsRef.current` becomes a single-element array — the `pickBuildingId` / `applySelectionHighlight` widening from ADR-038 is preserved at the API level (no breakage), it's just exercised with one parent today. The `rebuildBuildingsGroup` rebuild boundary calls the helper once with the full `state.buildings` array and re-attaches the marker subgroup defensively so a future change to the helper's child-disposal logic doesn't sweep markers away.
+
+The export pipeline mirrors the layer collapse: [`cloneForExport.ts`](engineering/src/export/cloneForExport.ts)'s `ExportSceneRefs` drops `landmarksGroup`, `towerBuildingsGroup`, and `monumentsGroup`; [`types.ts`](engineering/src/export/types.ts)'s `GeometryFlags` drops the `landmarks` / `monuments` flags. The OBJ / DAE writers emit one `grp_buildings` family covering everything — `grp_walls` and `grp_plazas` continue to ship as separate, named, hideable layers for DCC tools (Rhino, AutoCAD, SketchUp).
+
+**Why:** ADR-038 promoted Landmarks and Monuments alongside Walls and Plazas because each family produced a distinguishable scene object that a user might want to toggle independently. The signal that arrived after the split shipped was the opposite for the first two: students authoring topographic massing models in Maquett don't think of Hagia Sophia and a residential block as separate layers — they think of "buildings." Eleven layer rows in the right panel were doing more harm than good for the primary user; the fine-grained control was overhead, not an affordance. Walls and Plazas don't share the same fate (a city wall is meaningfully different from a building, and a public plaza is meaningfully different from a park), so they stay promoted.
+
+The MapPicker DETAIL section follows the layer panel: if a feature can't be hidden separately, it doesn't need a separate import toggle. Removing the `landmarks` and `monuments` toggles also removes the OFF state — there is no mode in which an architect imports Sultanahmet and *doesn't* want the mosques and obelisks. ADR-039 made the same simplification for Courtyards on the same grounds.
+
+**Alternatives considered:**
+
+- *Drop landmark / monument data fetching entirely.* Rejected — historic buildings and standalone monument markers are part of what a topographic city model should show. Removing the layer is correct; removing the data is not.
+
+- *Keep `Building.kind` as a passive metadata field.* Rejected — with no consumer left (no layer routing, no tint), the field would be a hibernating concept guaranteed to drift. Removing it follows the project rule "Don't add features beyond what the task requires." A future per-kind tint feature can re-introduce the field cleanly without inheriting today's plumbing.
+
+- *Keep the warm sandstone tint within the unified Buildings layer.* Considered and rejected during planning. Tint-without-layer is technically coherent, but the tint signalled "this is something the import toggle brought in"; with the import toggle gone, the tint no longer carries the same UX message. Keeping it would also require keeping the `kind` field, which the previous bullet rules out. Future per-kind tints remain reachable via a fresh ADR.
+
+- *Drop monument markers (plinth + cone) entirely along with the layer.* Rejected — the synthetic meshes are how OSM nodes (memorials, obelisks, point-tagged towers) reach the scene at all. Dropping them would silently delete features from the import.
+
+- *Promote a "landmarks count" badge inside the unified Buildings row.* Rejected as scope creep. The single number on the Buildings row already tells the user how many buildings are in the scene; the disaggregation can be added in a follow-up if users ask for it.
+
+**Consequences:**
+
+- Layer panel shrinks from 11 to 9 rows (Buildings, Walls, Roads, Plazas, Terrain, Contours, Trees, Greenery, Water). Sidebar height drops by ~52 px (two 26 px rows). `INITIAL_LOCKED` and `ALL_VISIBLE` narrow accordingly.
+- MapPicker DETAIL section drops from six toggles to four (Walls, Plazas, Roof shapes, Terrain hug). The `"on" | "off"` toggle UI is registry-driven, so no JSX changes were needed beyond the registry shrink.
+- `osmFeaturesToBuildings` always runs on the full set of historic / tourism / man_made-tower tags. Way-tagged towers / obelisks / chimneys (`man_made=tower|obelisk|chimney`) admit as ordinary buildings via the `isTowerWay` branch — same admission path as before, no `kind` stamp.
+- `osmFeaturesToMonumentMarkers` always runs. The marker meshes use the cached `"default"` MeshStandardMaterial, matching the warm-grey building palette.
+- `materialCache.MatRole` narrows from `"default" | "selected" | "edge" | "landmark" | "wall"` to `"default" | "selected" | "edge" | "wall"`. `theme.landmarkTint` is removed; `theme.building` is the only building colour now.
+- `applySelectionHighlight` / `pickBuildingId` keep their `readonly THREE.Group[]` parameter shape. The single-element array used in production today is a degenerate case of the same API; no breaking change for any current or hypothetical caller.
+- Export pipeline: `ExportSceneRefs` and `GeometryFlags` narrow. OBJ / DAE files emit a single `grp_buildings` for every building family plus marker meshes. DCC users who relied on separately-hideable Landmarks / Monuments groups in their imported model lose that affordance; Walls and Plazas remain hideable.
+- `selection.test.ts`'s "landmark restRole" assertions collapse into "default restRole round-trip" assertions; the multi-parent path still exercises the array API. `layerVisibility.test.ts` is rewritten as a `VisState` key contract instead of a kind-routing contract — the kind helpers it tested no longer exist.
+- ADR-038 §Consequences's "Layer panel grows from 7 to 11 rows" line is partially superseded — it still grew, just from 7 to 9 net.
+- Rollback is mechanical: re-add the two `DETAIL_FLAGS` entries, re-add `BuildingKind` / `BuildingLayer` and the routing helpers, re-introduce the three sibling parents and their visibility effects, re-add the `landmarksGroup` / `towerBuildingsGroup` / `monumentsGroup` refs in `ExportSceneRefs` and the corresponding export append calls. The change touches ~15 files; an automated revert-PR would surface every spot via a single `git revert`.
+
+**Status:** Accepted. 2026-05-10. Partially reverses [ADR-038](#adr-038--promote-adr-036-detail-features-to-first-class-layers); follows the [ADR-039](#adr-039--always-generate-courtyards-drop-the-import-time-toggle) "drop the toggle" pattern.
+

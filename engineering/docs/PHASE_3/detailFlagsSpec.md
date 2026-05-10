@@ -1,8 +1,10 @@
 # Per-feature detail toggles in map import
 
-Spec for the `DETAIL` section in MapPicker — six per-feature toggles that gate what the import fetches and how it renders. See [ADR-036](../../DECISIONS.md#adr-036--per-feature-detail-toggles-in-map-import-registry--plumbing-first) for the rationale and [#164](https://github.com/USerdarER/maquett/issues/164) for the tracking issue.
+Spec for the `DETAIL` section in MapPicker — four per-feature toggles that gate what the import fetches and how it renders. See [ADR-036](../../DECISIONS.md#adr-036--per-feature-detail-toggles-in-map-import-registry--plumbing-first) for the rationale and [#164](https://github.com/USerdarER/maquett/issues/164) for the tracking issue.
 
-> **2026-05-10 update:** The `courtyards` flag was promoted out of `DETAIL_FLAGS` and is now unconditional default behaviour — multipolygon inner rings always cut holes through the extruded geometry. See [ADR-039](../../DECISIONS.md#adr-039--always-generate-courtyards-drop-the-import-time-toggle) and [#184](https://github.com/USerdarER/maquett/issues/184). Six toggles remain in the panel.
+> **2026-05-10 updates:**
+> - The `courtyards` flag was promoted out of `DETAIL_FLAGS` and is now unconditional — multipolygon inner rings always cut holes through the extruded geometry. See [ADR-039](../../DECISIONS.md#adr-039--always-generate-courtyards-drop-the-import-time-toggle) and [#184](https://github.com/USerdarER/maquett/issues/184).
+> - The `landmarks` and `monuments` flags were dropped along with their layer rows in the editor — every former historic / religious / landmark / tower building (and standalone monument markers) now folds into the unified Buildings layer and ships unconditionally. See [ADR-040](../../DECISIONS.md#adr-040--fold-landmarks-and-monuments-back-into-the-buildings-layer). Four toggles remain in the panel.
 
 ## Why
 
@@ -12,18 +14,16 @@ Users want to dial each detail dimension up or down per import without committin
 
 ## Scope summary — what each toggle does
 
-Six toggles, grouped into "what to fetch" and "how to render":
+Four toggles, grouped into "what to fetch" and "how to render":
 
 | Toggle | Adds OSM tags fetched | Rendering effect | Phase | Default |
 |---|---|---|---|---|
-| **Landmarks** | `historic=*`, `tourism=attraction`; recognises `building=castle/palace/mosque/church/cathedral/synagogue/temple/chapel`, `historic=ruins/castle/church/monastery` | `Building.kind = "historic" \| "religious" \| "landmark"`; same extrusion today, distinct material tint | B | ON |
-| **Monuments** | `way["man_made"~"tower\|obelisk\|chimney"]`, `node["historic"~"memorial\|monument"]` | Standalone towers → `Building` with `kind="tower"`; node-monuments → small marker mesh | B | ON |
 | **Walls** | `way["barrier"~"wall\|city_wall\|fence\|retaining_wall"]` | NEW `WallSegment[]` rendered as low extruded polyline (default 0.4 m thick × `height` tag or 3 m fallback) | B | OFF |
 | **Plazas** | `way["place"="square"]`, `way["highway"="pedestrian"]["area"="yes"]`, `way["amenity"="marketplace"]` | NEW `LandscapeArea.kind = "plaza"` rendered as flat slab with distinct material | B | OFF |
 | **Roof shapes** | (no new fetch — already in payload as `roof:shape`) | `buildRoofCap` extends to handle `gabled \| hipped \| mansard \| flat \| skillion`; applies to parent buildings, not just `building:part` | C | OFF |
 | **Terrain hug** | (no new fetch — uses existing height function) | Building extruder samples `getHeight(x,z)` per footprint vertex instead of centroid only | C | OFF |
 
-_(Courtyards retired from the registry by [ADR-039](../../DECISIONS.md#adr-039--always-generate-courtyards-drop-the-import-time-toggle) — multipolygon inner rings always cut real holes via `THREE.Shape.holes`, no toggle.)_
+_(Courtyards retired from the registry by [ADR-039](../../DECISIONS.md#adr-039--always-generate-courtyards-drop-the-import-time-toggle) — multipolygon inner rings always cut real holes via `THREE.Shape.holes`, no toggle. Landmarks + monuments retired from the registry by [ADR-040](../../DECISIONS.md#adr-040--fold-landmarks-and-monuments-back-into-the-buildings-layer) — historic / religious / landmark / tower buildings and node-tagged monument markers always import and render under the unified Buildings layer.)_
 
 ## Phased rollout
 
@@ -42,8 +42,6 @@ export type DetailFlagMeta = {
 };
 
 export const DETAIL_FLAGS = [
-  { id: "landmarks",      label: "Landmarks",     description: "...", defaultValue: true  },
-  { id: "monuments",      label: "Monuments",     description: "...", defaultValue: true  },
   { id: "walls",          label: "Walls",         description: "...", defaultValue: false },
   { id: "plazas",         label: "Plazas",        description: "...", defaultValue: false },
   { id: "roofShapes",     label: "Roof shapes",   description: "...", defaultValue: false },
@@ -95,12 +93,12 @@ Each Phase C flag is gated behind its respective registry entry.
 
 | Flag | Default | Rationale |
 |---|---|---|
-| Landmarks | ON | The thing the user explicitly asked for; cost is low (one extra Overpass segment). |
-| Monuments | ON | Same — explicit ask, low cost. |
 | Walls | OFF | New geometry path; opt-in until Phase B's wall renderer has been visually confirmed against several bboxes. |
 | Plazas | OFF | Adds a new `LandscapeArea.kind`; opt-in to avoid surprising existing imports. |
 | Roof shapes | OFF | Phase C work; not yet implemented. |
 | Terrain hug | OFF | Phase C work; most expensive change to validate (replaces `ExtrudeGeometry`). |
+
+_(Landmarks + monuments are no longer toggleable — they're always-on per [ADR-040](../../DECISIONS.md#adr-040--fold-landmarks-and-monuments-back-into-the-buildings-layer). Courtyards is always-on per [ADR-039](../../DECISIONS.md#adr-039--always-generate-courtyards-drop-the-import-time-toggle).)_
 
 Re-import to switch — same contract as `GENERATION_MODE`. No persistence in v1.
 
@@ -137,8 +135,8 @@ No new performance guardrails needed. The existing 2 km × 2 km hard cap and "la
 ## End-to-end verification (after the full Phase A+B+C ship)
 
 1. `npm run type-check && npm run lint && npm run build` clean.
-2. Default-import parity: with all flags at their defaults (Landmarks ON, Monuments ON, rest OFF), import a bbox you've imported before; building count and rendering should be ≥ previous run with landmark-tagged buildings now distinguishable by tint.
-3. Each toggle changes the scene: for each of the 6 toggles, import the same Sultanahmet bbox once with the toggle OFF and once ON; capture before/after screenshots. Each toggle must produce a visible diff. (Courtyards is no longer toggleable as of ADR-039 — verify by importing a multipolygon-with-courtyards bbox and confirming holes appear unconditionally.)
+2. Default-import parity: with all flags at their defaults (all four OFF), import a bbox you've imported before; building count must include former landmark / religious / tower buildings and standalone monument markers (per ADR-040, all unconditional now). Tint is uniform — every building renders in the default white material.
+3. Each toggle changes the scene: for each of the 4 toggles, import the same Sultanahmet bbox once with the toggle OFF and once ON; capture before/after screenshots. Each toggle must produce a visible diff. (Landmarks / monuments / courtyards are no longer toggleable per ADR-039 / ADR-040 — verify by importing a multipolygon-with-courtyards bbox and a landmark-rich bbox and confirming both appear unconditionally.)
 4. No regressions in non-historic areas: import a residential suburb with all flags ON; confirm no errors, no missing buildings, no stuck import banner.
 5. Re-import flow: open editor, click "Import from map", verify toggle state persists across re-opens within the same session and resets on full reload (acceptable v1 behaviour).
 6. Accessibility: keyboard-navigate the new buttons (Tab + Enter); confirm `aria-checked` and `role="radio"` are correct via DevTools.

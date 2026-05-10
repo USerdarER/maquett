@@ -1,5 +1,5 @@
 // Default right panel (3D workspace) — shown when nothing is selected and
-// no tool is active. Three sections inside PanelShell: Layers (7 rows with
+// no tool is active. Three sections inside PanelShell: Layers (9 rows with
 // eye + lock toggles), Sun position (Azimuth + Elevation sliders), and
 // Environment (Ground grid + Shadows row toggles, both stub).
 //
@@ -27,19 +27,15 @@ import { RowToggle } from "../widgets/RowToggle";
 import { PanelShell } from "./PanelShell";
 import { useEditState } from "../../editing/useEditState";
 import { formatBboxCenter } from "../format";
-import { isLandmarkKind, isTowerKind } from "../../scene/buildings";
 
-// ADR-038: the 4 detail-flag features that produce separable scene objects
-// (Landmarks, Monuments, Walls, Plazas) graduate from import-only flags to
-// first-class layer rows so they can be toggled independently of Buildings
-// and Greenery. The remaining modifier flags (Roof shapes / Terrain hug)
-// remain import-only — they bake into building geometry, so they have no
-// separable scene object to attach a visibility toggle to. (Courtyards
-// was promoted out of the flags entirely in ADR-039 — always on now.)
+// ADR-040: Landmarks and Monuments fold back into the Buildings layer; only
+// Walls and Plazas remain promoted to first-class layer rows. The remaining
+// modifier flags (Roof shapes / Terrain hug) stay import-only — they bake
+// into building geometry, so they have no separable scene object to attach
+// a visibility toggle to. (Courtyards was promoted out of the flags entirely
+// in ADR-039 — always on now.)
 export type LayerId =
   | "buildings"
-  | "landmarks"
-  | "monuments"
   | "walls"
   | "roads"
   | "plazas"
@@ -67,8 +63,6 @@ type DefaultPanelProps = {
 // existing top-down "what to see" mental model.
 const LAYER_ORDER: readonly LayerId[] = [
   "buildings",
-  "landmarks",
-  "monuments",
   "walls",
   "roads",
   "plazas",
@@ -81,8 +75,6 @@ const LAYER_ORDER: readonly LayerId[] = [
 
 const LAYER_ICONS: Record<LayerId, ReactNode> = {
   buildings: <Icons.Building size={14} />,
-  landmarks: <Icons.Roof size={14} />,
-  monuments: <Icons.Annotate size={14} />,
   walls: <Icons.Section size={14} />,
   roads: <Icons.Road size={14} />,
   plazas: <Icons.Plan size={14} />,
@@ -95,8 +87,6 @@ const LAYER_ICONS: Record<LayerId, ReactNode> = {
 
 const LAYER_LABELS: Record<LayerId, string> = {
   buildings: "Buildings",
-  landmarks: "Landmarks",
-  monuments: "Monuments",
   walls: "Walls",
   roads: "Roads",
   plazas: "Plazas",
@@ -127,28 +117,14 @@ export function DefaultPanel({
   const bboxLabel = formatBboxCenter(scene.bbox);
   const subtitle = `${bboxLabel} · ${sideW.toFixed(0)}m × ${sideH.toFixed(0)}m · ${area.toLocaleString()} m²`;
 
-  // ADR-038: counts split by Building.kind so the Buildings row reports only
-  // generic buildings, Landmarks groups historic/religious/landmark kinds,
-  // and Monuments combines tower-kind buildings with the standalone monument
-  // markers (memorials, obelisks). Buildings created by the Draw tool have
-  // no `kind` set and route to Buildings (generic) by default. Predicates
-  // are imported from `scene/buildings.ts` so the panel and the TopoModel
-  // partition can never disagree on what counts as a landmark or a tower.
-  const genericBuildingCount = state.buildings.filter(
-    (b) => !isLandmarkKind(b.kind) && !isTowerKind(b.kind),
-  ).length;
-  const landmarkBuildingCount = state.buildings.filter((b) =>
-    isLandmarkKind(b.kind),
-  ).length;
-  const towerBuildingCount = state.buildings.filter((b) =>
-    isTowerKind(b.kind),
-  ).length;
-  const monumentMarkerCount = scene.monuments?.length ?? 0;
+  // ADR-040: every imported building (generic / historic / religious /
+  // landmark / tower) plus standalone monument markers (memorials, obelisks)
+  // contributes to the single Buildings count.
+  const buildingCount =
+    state.buildings.length + (scene.monuments?.length ?? 0);
 
   const counts: Record<LayerId, ReactNode> = {
-    buildings: genericBuildingCount,
-    landmarks: landmarkBuildingCount,
-    monuments: monumentMarkerCount + towerBuildingCount,
+    buildings: buildingCount,
     walls: scene.walls?.length ?? 0,
     roads: scene.roadPaths.length,
     plazas: scene.landscape?.filter((a) => a.kind === "plaza").length ?? 0,

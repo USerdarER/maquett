@@ -2,16 +2,15 @@ import * as THREE from "three";
 import { theme } from "../theme";
 
 // Roles split across material kinds:
-//   default / selected / landmark / wall → MeshStandardMaterial (building shells, walls)
-//   edge                                 → LineBasicMaterial    (per-floor outline lines)
+//   default / selected / wall → MeshStandardMaterial (building shells, walls)
+//   edge                      → LineBasicMaterial    (per-floor outline lines)
 // Overloads on acquireMaterial preserve the precise return type at the call
 // site, so consumers don't need to cast.
 //
-// `landmark` / `wall` were added in Phase B (ADR-036) for the per-feature
-// detail toggles. `landmark` is shared across every non-generic
-// `Building.kind` (historic / religious / landmark / tower) plus the
-// monuments group — one warm sandstone tint to read as "the user asked for
-// these." Per-kind tints are deferred to Phase D.
+// `wall` was added in Phase B (ADR-036) for the per-feature walls toggle.
+// ADR-040 dropped the `landmark` role: every former historic / religious /
+// landmark / tower building (and the monument-marker meshes) now shares the
+// `default` role with ordinary buildings.
 //
 // Plazas don't take a cache role: they live inside `landscape.ts`'s local
 // material set so they can carry a polygonOffset bias that wins against
@@ -21,7 +20,6 @@ export type MatRole =
   | "default"
   | "selected"
   | "edge"
-  | "landmark"
   | "wall";
 
 type Entry = { material: THREE.Material; count: number };
@@ -65,16 +63,6 @@ function create(role: MatRole): THREE.Material {
     }
     case "edge":
       return new THREE.LineBasicMaterial({ color: theme.edge });
-    case "landmark": {
-      const m = new THREE.MeshStandardMaterial({
-        color: theme.landmarkTint,
-        roughness: 0.55,
-        metalness: 0.0,
-      });
-      m.side = THREE.DoubleSide;
-      m.shadowSide = THREE.BackSide;
-      return m;
-    }
     case "wall": {
       const m = new THREE.MeshStandardMaterial({
         color: theme.wallBase,
@@ -89,7 +77,7 @@ function create(role: MatRole): THREE.Material {
 }
 
 export function acquireMaterial(
-  role: "default" | "selected" | "landmark" | "wall",
+  role: "default" | "selected" | "wall",
 ): THREE.MeshStandardMaterial;
 export function acquireMaterial(role: "edge"): THREE.LineBasicMaterial;
 export function acquireMaterial(role: MatRole): THREE.Material;

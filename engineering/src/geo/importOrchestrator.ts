@@ -39,13 +39,11 @@ export type ImportFromBboxOptions = {
   /** Generation mode (3D / Flat). Defaults to `DEFAULT_GENERATION_MODE`. */
   mode?: GenerationMode;
   /**
-   * Per-feature detail toggles chosen in MapPicker. Phase B (this commit):
-   * `landmarks` / `monuments` / `walls` / `plazas` gate extra Overpass query
-   * segments AND drive renderer branching (kind discriminator on buildings,
-   * new `walls` + `monuments` arrays in the returned scene, plaza branch in
-   * landscape). Phase C reads `roofShapes` / `terrainHugging`. (Courtyards
-   * was promoted out of the flags in ADR-039 — always on now.)
-   * See ADR-036.
+   * Per-feature detail toggles chosen in MapPicker. The remaining toggles
+   * (`walls` / `plazas` / `roofShapes` / `terrainHugging`) gate extra
+   * Overpass query segments and renderer branches. Landmarks + monuments
+   * were dropped in ADR-040 — both are now always-on, mirroring the
+   * always-on courtyards pattern from ADR-039.
    *
    * Optional with `DEFAULT_DETAIL_FLAGS` fallback so headless / programmatic
    * callers (tests, future scripted imports) get the documented defaults
@@ -149,18 +147,16 @@ export async function importFromBbox(
   const trees = osmFeaturesToTrees(osmData, proj);
   console.log(`[perf import] osm→trees: ${(performance.now() - tTrees).toFixed(0)}ms (${trees.length} trees)`);
 
-  // Phase B (ADR-036): walls / monument-marker converters are gated on the
-  // matching toggle. OFF imports skip the linear scan entirely — though it's
-  // cheap (single pass over `elements`), the empty array signals to TopoModel
-  // that no group needs to be built.
+  // ADR-038: walls keep their import-time toggle. ADR-040: monument markers
+  // are now unconditional — node-tagged memorials / obelisks / towers always
+  // ride along with the buildings stream and re-parent under the unified
+  // Buildings layer in the scene graph.
   const tWalls = performance.now();
   const walls = detail.walls ? osmFeaturesToWalls(osmData, proj) : [];
   console.log(`[perf import] osm→walls: ${(performance.now() - tWalls).toFixed(0)}ms (${walls.length} segments)`);
 
   const tMonuments = performance.now();
-  const monuments = detail.monuments
-    ? osmFeaturesToMonumentMarkers(osmData, proj)
-    : [];
+  const monuments = osmFeaturesToMonumentMarkers(osmData, proj);
   console.log(`[perf import] osm→monuments: ${(performance.now() - tMonuments).toFixed(0)}ms (${monuments.length} markers)`);
 
   console.log(`[perf import] convert (6 passes serial): ${(performance.now() - tConvert).toFixed(0)}ms`);

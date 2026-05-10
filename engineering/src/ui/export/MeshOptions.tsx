@@ -49,21 +49,10 @@ export function MeshOptions({
           active={geometry.buildings}
           onClick={() => toggleGeometry("buildings")}
         />
-        {/* ADR-038: detail-flag features now reach the export pipeline.
-            Landmarks/Monuments/Walls default ON (typical city exports want
-            them); Plazas defaults OFF mirroring Trees. */}
-        <RowToggle
-          icon={<Icons.Roof size={13} />}
-          label="Landmarks"
-          active={geometry.landmarks}
-          onClick={() => toggleGeometry("landmarks")}
-        />
-        <RowToggle
-          icon={<Icons.Annotate size={13} />}
-          label="Monuments"
-          active={geometry.monuments}
-          onClick={() => toggleGeometry("monuments")}
-        />
+        {/* ADR-040: Buildings is one toggle again — every imported building
+            (historic / religious / landmark / tower) plus standalone monument
+            markers ride along inside `geometry.buildings`. Walls and Plazas
+            keep their own export toggles (ADR-038). */}
         <RowToggle
           icon={<Icons.Section size={13} />}
           label="Walls"
