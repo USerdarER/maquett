@@ -8,7 +8,13 @@
 // Landmarks, defeating the whole point of the split.
 
 import { describe, it, expect } from "vitest";
-import { isLandmarkKind, isTowerKind, type BuildingKind } from "./buildings";
+import {
+  buildingKindLayer,
+  isLandmarkKind,
+  isTowerKind,
+  type BuildingKind,
+  type BuildingLayer,
+} from "./buildings";
 
 describe("isLandmarkKind / isTowerKind — layer routing predicates", () => {
   // Exhaustive over BuildingKind: every literal must route to exactly one of
@@ -76,5 +82,42 @@ describe("isLandmarkKind / isTowerKind — layer routing predicates", () => {
       landmark: "landmark",
       tower: "tower",
     });
+  });
+});
+
+// `buildingKindLayer` is the compile-time-checked source of truth that
+// `isLandmarkKind` / `isTowerKind` delegate to. The runtime tests below
+// pin the kind → layer mapping; the compile-time guarantee comes from
+// the `_exhaustive: never` line in the switch — adding a new BuildingKind
+// without extending the switch fails type-check, so future kinds cannot
+// silently route to "buildings" the way a hand-edited test array might.
+describe("buildingKindLayer — exhaustive routing", () => {
+  it("maps every BuildingKind (and undefined) to the expected layer", () => {
+    const cases: Array<[BuildingKind | undefined, BuildingLayer]> = [
+      [undefined, "buildings"],
+      ["generic", "buildings"],
+      ["historic", "landmarks"],
+      ["religious", "landmarks"],
+      ["landmark", "landmarks"],
+      ["tower", "monuments"],
+    ];
+    for (const [kind, expected] of cases) {
+      expect(buildingKindLayer(kind), `kind=${String(kind)}`).toBe(expected);
+    }
+  });
+
+  it("agrees with isLandmarkKind / isTowerKind for every kind", () => {
+    const ALL: Array<BuildingKind | undefined> = [
+      undefined,
+      "generic",
+      "historic",
+      "religious",
+      "landmark",
+      "tower",
+    ];
+    for (const k of ALL) {
+      expect(isLandmarkKind(k)).toBe(buildingKindLayer(k) === "landmarks");
+      expect(isTowerKind(k)).toBe(buildingKindLayer(k) === "monuments");
+    }
   });
 });
