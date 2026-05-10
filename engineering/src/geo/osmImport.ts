@@ -674,7 +674,20 @@ export function osmFeaturesToBuildings(
 
   for (const el of resp.elements) {
     const tags = el.tags ?? {};
-    const isPart = !!tags["building:part"];
+    // OSM convention: `building:part=no` is the explicit opt-out used on
+    // Simple-3D-Buildings parent envelopes ("this is NOT a part"). Any
+    // other value — `yes`, `roof` (skillion sections of complex parts,
+    // 8 of these on the Tour Eiffel alone), or future variants — is a
+    // part. A naive `!!tags["building:part"]` was truthy for the literal
+    // "no" and routed envelopes (Tour Eiffel way 5013364: `=no`,
+    // `height=330`, `tourism=attraction`) into the part branch, where
+    // they bypassed the cover test and overlapped their real parts. A
+    // strict `=== "yes"` swung too far the other way and dropped `=roof`
+    // entirely (no `building` tag → skipped by the gate below), removing
+    // the Tour Eiffel's 4–115 m skirts and leaving its upper hourglass
+    // visibly floating.
+    const partTag = tags["building:part"];
+    const isPart = partTag !== undefined && partTag !== "no";
     const isBuilding = !!tags["building"];
     // Phase B: admit ways tagged `man_made=tower|obelisk|chimney` when the
     // monuments toggle is on. These do not carry a `building` tag, so without

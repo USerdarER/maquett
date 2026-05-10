@@ -48,6 +48,160 @@ describe("osmFeaturesToBuildings", () => {
     // detection returns "generic" and the field stays unset (Phase B).
     expect(b.kind).toBeUndefined();
   });
+
+  // Regression: `!!tags["building:part"]` was truthy for the literal string
+  // "no", so a Simple-3D-Buildings parent envelope tagged `building:part=no`
+  // (the OSM convention for "this is the outer building, not a part") was
+  // misclassified as a part. The part branch reads height/min_height
+  // directly and bypasses the cover test, so the envelope emitted alongside
+  // its real `building:part=yes` features instead of being dropped. Visible
+  // on the Eiffel Tower (way 5013364, `min_height=0`, `height=330`,
+  // `tourism=attraction`): rendered as a 330 m landmark-tinted extrusion
+  // overlapping the actual étage parts in the Buildings layer.
+  it("treats `building:part=no` as a parent (cover test drops it when parts cover it)", () => {
+    const fixture = {
+      elements: [
+        // Outer envelope — a 4-corner square spanning most of the bbox.
+        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
+        { type: "node", id: 2, lat: 0.0001, lon: 0.0009 },
+        { type: "node", id: 3, lat: 0.0009, lon: 0.0009 },
+        { type: "node", id: 4, lat: 0.0009, lon: 0.0001 },
+        // Inner part — a smaller square fully inside the envelope. Its
+        // centroid lands inside the envelope's footprint so the cover test
+        // would drop the envelope when it's correctly classified as a parent.
+        { type: "node", id: 11, lat: 0.0003, lon: 0.0003 },
+        { type: "node", id: 12, lat: 0.0003, lon: 0.0007 },
+        { type: "node", id: 13, lat: 0.0007, lon: 0.0007 },
+        { type: "node", id: 14, lat: 0.0007, lon: 0.0003 },
+        {
+          type: "way",
+          id: 100,
+          nodes: [1, 2, 3, 4, 1],
+          // Mirrors way 5013364 (Tour Eiffel) — parent envelope explicitly
+          // marked NOT a part. `tourism=attraction` is what makes the
+          // pre-fix bug visually distinct: the misrouted part lands in the
+          // Landmarks layer with a giant pyramidal cap.
+          tags: {
+            building: "yes",
+            "building:part": "no",
+            tourism: "attraction",
+            min_height: "0",
+            height: "300",
+          },
+        },
+        {
+          type: "way",
+          id: 200,
+          nodes: [11, 12, 13, 14, 11],
+          tags: { "building:part": "yes", height: "5" },
+        },
+      ],
+    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
+
+    const buildings = osmFeaturesToBuildings(fixture, proj, detail);
+
+    // Only the actual part survives: envelope routed to `parents`, cover
+    // test drops it because the part centroid is inside its footprint.
+    expect(buildings).toHaveLength(1);
+    expect(buildings[0].height).toBe(5);
+  });
+
+  // Companion: when a `building:part=no` envelope has no parts, it must
+  // still emit (it's a normal building outline, just one with the optional
+  // disambiguation tag set). Pre-fix the envelope emitted as a part with
+  // baseY=min_height/height=height; post-fix it emits as a parent that
+  // derives height from `building:levels` (or DEFAULT_FLOORS) and obeys the
+  // detail-flag-gated parent options. We assert the parent path by checking
+  // the emitted building isn't a part (i.e. `b.height` is unset — only the
+  // part path stamps that field).
+  it("emits a `building:part=no` envelope as a parent when it has no parts", () => {
+    const fixture = {
+      elements: [
+        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
+        { type: "node", id: 2, lat: 0.0001, lon: 0.0009 },
+        { type: "node", id: 3, lat: 0.0009, lon: 0.0009 },
+        { type: "node", id: 4, lat: 0.0009, lon: 0.0001 },
+        {
+          type: "way",
+          id: 100,
+          nodes: [1, 2, 3, 4, 1],
+          tags: { building: "yes", "building:part": "no" },
+        },
+      ],
+    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
+
+    const buildings = osmFeaturesToBuildings(fixture, proj, detail);
+    expect(buildings).toHaveLength(1);
+    // Parent path leaves `height` unset (height comes from floors at render
+    // time); the part path would have stamped it from the height tag. No
+    // height tag here, so this also asserts the part fallback didn't fire.
+    expect(buildings[0].height).toBeUndefined();
+    expect(buildings[0].floors).toBe(3);
+  });
+
+  // Regression: tightening the part gate to `=== "yes"` correctly excluded
+  // the `=no` envelope but also excluded `building:part=roof`, which OSM
+  // mappers use for sloped (skillion) sections of complex parts. Those
+  // features carry no `building` tag, so the `!isPart && !isBuilding` check
+  // at the top of the loop dropped them entirely. On the Tour Eiffel that
+  // removed all 8 skirt features (4 leg-skirts 4–57.6 m, 4 lower-body
+  // skirts 57.6–115.7 m), leaving the upper hourglass + spire visibly
+  // floating in the air. The fix admits any non-`no` non-empty value as a
+  // part — this test pins that contract using `=roof` specifically.
+  it("treats `building:part=roof` as a part (admits non-`yes` non-`no` part values)", () => {
+    const fixture = {
+      elements: [
+        // Outer envelope — large square, mirrors the Tour Eiffel parent
+        // (`building:part=no`, 0–300 m). With the inner `=roof` admitted as
+        // a part the cover test must drop this envelope.
+        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
+        { type: "node", id: 2, lat: 0.0001, lon: 0.0009 },
+        { type: "node", id: 3, lat: 0.0009, lon: 0.0009 },
+        { type: "node", id: 4, lat: 0.0009, lon: 0.0001 },
+        // Inner skirt — smaller square fully inside the envelope, mirrors a
+        // Tour Eiffel leg-skirt (`building:part=roof`, min_height=4,
+        // height=57). Its centroid lands inside the envelope's footprint
+        // so the cover test fires once it's correctly classified as a part.
+        { type: "node", id: 11, lat: 0.0003, lon: 0.0003 },
+        { type: "node", id: 12, lat: 0.0003, lon: 0.0007 },
+        { type: "node", id: 13, lat: 0.0007, lon: 0.0007 },
+        { type: "node", id: 14, lat: 0.0007, lon: 0.0003 },
+        {
+          type: "way",
+          id: 100,
+          nodes: [1, 2, 3, 4, 1],
+          tags: {
+            building: "yes",
+            "building:part": "no",
+            min_height: "0",
+            height: "300",
+          },
+        },
+        {
+          type: "way",
+          id: 200,
+          nodes: [11, 12, 13, 14, 11],
+          tags: {
+            "building:part": "roof",
+            min_height: "4",
+            height: "57",
+          },
+        },
+      ],
+    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
+
+    const buildings = osmFeaturesToBuildings(fixture, proj, detail);
+
+    // Only the inner part survives: cover test drops the envelope because
+    // the part's centroid lands inside its footprint. The part path stamps
+    // baseY from `min_height` and height as the extrusion (top -
+    // min_height = 57 - 4 = 53), so checking those discriminates the
+    // part-branch outcome from the parent-branch outcome (where height
+    // stays undefined).
+    expect(buildings).toHaveLength(1);
+    expect(buildings[0].baseY).toBe(4);
+    expect(buildings[0].height).toBe(53);
+  });
 });
 
 describe("osmFeaturesToRoadPaths", () => {
