@@ -63,6 +63,22 @@ async function fetchBatch(points: LatLon[]): Promise<number[]> {
 }
 
 /**
+ * Synthesize a trivial all-zeros elevation grid for Flat generation mode.
+ * Two cells per axis is the minimum the bilinear sampler in
+ * `makeGetHeightFromGrid` accepts — enough to make `getHeight(x, z)` return
+ * 0 everywhere without dragging an Open-Meteo round-trip into a path the
+ * renderer would throw away anyway.
+ */
+export function flatElevationGrid(bbox: BBox): ElevationGrid {
+  return {
+    width: 2,
+    height: 2,
+    data: new Float32Array(4),
+    bbox,
+  };
+}
+
+/**
  * Fetch a cols × rows elevation grid for the given bbox.
  * Uses Open-Meteo backed by Copernicus DEM GLO-30 (~2 m vertical accuracy).
  * Default 10 × 10 = 100 points → 4 GET requests at 25 points each (~980 chars/URL).
