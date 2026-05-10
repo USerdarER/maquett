@@ -137,21 +137,21 @@ describe("applySelectionHighlight — material role still flips", () => {
     expect(buildingChild(scene, "b2").userData.materialRole).toBe("default");
   });
 
-  // Phase B (ADR-036) — kind-tagged buildings carry `userData.restRole` so
-  // the deselect path returns to that role instead of hard-coding "default".
-  // Without this, a Hagia Sophia would lose its sandstone tint as soon as
-  // anything else got selected.
-  it("restores landmark restRole on deselect", () => {
+  // ADR-040 retired the landmark / wall material distinction on building
+  // groups — every building now carries restRole = "default". Pin the
+  // round-trip on the documented restRole field so a future feature that
+  // re-introduces a non-default rest role still uses the same plumbing.
+  it("restores restRole on deselect", () => {
     const scene = fakeScene("b1");
     const child = buildingChild(scene, "b1");
-    child.userData.restRole = "landmark";
-    child.userData.materialRole = "landmark";
+    child.userData.restRole = "default";
+    child.userData.materialRole = "default";
 
-    applySelectionHighlight([scene],"b1");
+    applySelectionHighlight([scene], "b1");
     expect(child.userData.materialRole).toBe("selected");
 
-    applySelectionHighlight([scene],null);
-    expect(child.userData.materialRole).toBe("landmark");
+    applySelectionHighlight([scene], null);
+    expect(child.userData.materialRole).toBe("default");
   });
 });
 
@@ -220,65 +220,45 @@ describe("applySelectionHighlight — restRole tightening (ADR-037 §3)", () => 
     }
   });
 
-  it("does not warn when restRole is set to landmark (kind-tagged path)", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const scene = fakeScene("b1");
-      const child = buildingChild(scene, "b1");
-      child.userData.restRole = "landmark";
-      child.userData.materialRole = "landmark";
-
-      applySelectionHighlight([scene],"b1");
-      applySelectionHighlight([scene],null);
-      expect(warn).not.toHaveBeenCalled();
-    } finally {
-      warn.mockRestore();
-    }
-  });
 });
 
 // ---------------------------------------------------------------------------
-// ADR-038 — multi-parent scenes. Buildings split across `buildingsGroup`,
-// `landmarksGroup`, and `towerBuildingsGroup` so each layer can flip
-// visibility independently. Selection must traverse all parents and the
-// landmark-restRole round-trip must survive a parent that's not the first
-// in the array.
+// ADR-038 / ADR-040 — multi-parent API. Production today (post-ADR-040) uses
+// a single building parent, but the selection helpers still take an array of
+// groups. Pin the multi-parent path so a future feature that re-introduces
+// per-family parents still gets covered selection / floor-line behaviour.
 // ---------------------------------------------------------------------------
 
-describe("applySelectionHighlight — multi-parent (ADR-038)", () => {
+describe("applySelectionHighlight — multi-parent", () => {
   it("flips selection on a building that lives in the second parent", () => {
-    const generic = fakeScene("g1");
-    const landmarks = fakeScene("l1");
-    const child = buildingChild(landmarks, "l1");
-    child.userData.restRole = "landmark";
-    child.userData.materialRole = "landmark";
+    const a = fakeScene("g1");
+    const b = fakeScene("g2");
+    const child = buildingChild(b, "g2");
 
-    applySelectionHighlight([generic, landmarks], "l1");
+    applySelectionHighlight([a, b], "g2");
     expect(child.userData.materialRole).toBe("selected");
-    expect(buildingChild(generic, "g1").userData.materialRole).toBe("default");
+    expect(buildingChild(a, "g1").userData.materialRole).toBe("default");
   });
 
-  it("restores landmark restRole on deselect when parent is non-first", () => {
-    const generic = fakeScene("g1");
-    const landmarks = fakeScene("l1");
-    const child = buildingChild(landmarks, "l1");
-    child.userData.restRole = "landmark";
-    child.userData.materialRole = "landmark";
+  it("restores restRole on deselect when parent is non-first", () => {
+    const a = fakeScene("g1");
+    const b = fakeScene("g2");
+    const child = buildingChild(b, "g2");
 
-    applySelectionHighlight([generic, landmarks], "l1");
-    applySelectionHighlight([generic, landmarks], null);
-    expect(child.userData.materialRole).toBe("landmark");
+    applySelectionHighlight([a, b], "g2");
+    applySelectionHighlight([a, b], null);
+    expect(child.userData.materialRole).toBe("default");
   });
 
   it("toggles floor lines only on the selected building across parents", () => {
-    const generic = fakeScene("g1", "g2");
-    const landmarks = fakeScene("l1");
-    applySelectionHighlight([generic, landmarks], "l1");
-    for (const line of floorLines(buildingChild(landmarks, "l1"))) {
+    const a = fakeScene("g1", "g2");
+    const b = fakeScene("g3");
+    applySelectionHighlight([a, b], "g3");
+    for (const line of floorLines(buildingChild(b, "g3"))) {
       expect(line.visible).toBe(true);
     }
     for (const id of ["g1", "g2"]) {
-      for (const line of floorLines(buildingChild(generic, id))) {
+      for (const line of floorLines(buildingChild(a, id))) {
         expect(line.visible).toBe(false);
       }
     }

@@ -66,8 +66,6 @@ export type DetailFlagMeta = {
  * union to keep in sync.
  */
 export const DETAIL_FLAGS = [
-  { id: "landmarks",      label: "Landmarks",     description: "Historic buildings, mosques, churches, palaces, castles.",                  defaultValue: true  },
-  { id: "monuments",      label: "Monuments",     description: "Standalone towers, obelisks, memorials.",                                   defaultValue: true  },
   { id: "walls",          label: "Walls",         description: "City walls, fortifications, fences, retaining walls.",                      defaultValue: false },
   { id: "plazas",         label: "Plazas",        description: "Public squares, pedestrian areas, marketplaces.",                           defaultValue: false },
   { id: "roofShapes",     label: "Roof shapes",   description: "Gabled, hipped, mansard, flat — applied to parent buildings.",              defaultValue: false },

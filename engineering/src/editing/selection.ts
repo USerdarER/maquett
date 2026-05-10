@@ -41,16 +41,14 @@ export function pickBuildingId(
  * otherwise skip the visibility update on a previously-selected, now-rebuilt
  * group. Keep this ordering.
  *
- * Phase B (ADR-036): the deselect target role is read from
- * `userData.restRole` rather than hard-coded to `"default"`, so kind-tagged
- * buildings (`landmark` material) revert to their kind tint instead of
- * collapsing to the generic white. Every building group is constructed via
- * `buildBuildingGroup` ([`scene/buildings.ts`](../scene/buildings.ts)),
- * which stamps `restRole` unconditionally — `"default"` for generic
- * buildings, `"landmark"` for kind-tagged ones. The `?? "default"` fallback
- * here is defensive: if a future scene module creates a building group
- * without going through that helper, the editor stays usable, but a
- * `console.warn` fires once per group at the deselect call site (see
+ * The deselect target role is read from `userData.restRole`. After ADR-040
+ * every building stamps `restRole = "default"` (the kind discriminator and
+ * the warm-sandstone `"landmark"` tint were retired), so the field is
+ * effectively a constant in production today. The indirection is preserved
+ * because it costs nothing and keeps the door open for future per-kind
+ * tints; the `?? "default"` fallback is defensive in case a future scene
+ * module creates a building group without going through `buildBuildingGroup`.
+ * A `console.warn` fires once per group at the deselect call site (see
  * ADR-037 §3) so the silent regression surfaces in dev / test.
  */
 export function applySelectionHighlight(

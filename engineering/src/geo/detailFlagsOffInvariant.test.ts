@@ -16,9 +16,11 @@ import type { Building, RoofShape } from "../scene/buildings";
  * `building:part` extrusions even with `detail.roofShapes=false` because the
  * resolver map was widened in place and the part path called it
  * unconditionally. The fix patched that one symptom; this file pins the
- * invariant for ALL six flags (ADR-039 promoted `courtyards` out of the
- * registry — multipolygon inner rings now always cut holes, no flag) so
- * the next #168-shaped regression fails CI before merge.
+ * invariant for the remaining flags (`walls`, `plazas`, `roofShapes`,
+ * `terrainHugging`) so the next #168-shaped regression fails CI before
+ * merge. ADR-039 retired `courtyards`; ADR-040 retired `landmarks` and
+ * `monuments` — those features are unconditional now and have no OFF state
+ * to invariant against.
  *
  * Approach: one synthetic Overpass response that exercises every flag, run
  * through the orchestrator's converter sequence (sans network fetches) with
@@ -51,7 +53,7 @@ const FIXTURE = {
       tags: { building: "yes" },
     },
 
-    // ----- historic ruins (landmarks → kind="historic") -----
+    // ----- historic ruins (ADR-040: just another building, unconditional) -----
     { type: "node", id: 5, lat: 0.0001, lon: 0.0003 },
     { type: "node", id: 6, lat: 0.0001, lon: 0.0004 },
     { type: "node", id: 7, lat: 0.0002, lon: 0.0004 },
@@ -63,7 +65,7 @@ const FIXTURE = {
       tags: { building: "yes", historic: "ruins" },
     },
 
-    // ----- way-tagged tower (monuments → admitted as kind="tower") -----
+    // ----- way-tagged tower (ADR-040: admitted unconditionally as a building) -----
     { type: "node", id: 9, lat: 0.0001, lon: 0.0005 },
     { type: "node", id: 10, lat: 0.0001, lon: 0.000515 },
     { type: "node", id: 11, lat: 0.000115, lon: 0.000515 },
@@ -155,7 +157,7 @@ const FIXTURE = {
       tags: { place: "square" },
     },
 
-    // ----- memorial node (monuments — point marker) -----
+    // ----- memorial node (ADR-040: marker is unconditional) -----
     {
       type: "node",
       id: 32,
@@ -200,8 +202,6 @@ const FIXTURE = {
 } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
 
 const ALL_ON: DetailFlags = {
-  landmarks: true,
-  monuments: true,
   walls: true,
   plazas: true,
   roofShapes: true,
@@ -221,24 +221,16 @@ const PHASE_C_ROOF_SHAPES: ReadonlySet<RoofShape> = new Set<RoofShape>([
 
 /**
  * Mirrors `importFromBbox`'s converter sequence (sans `fetchOsmData` /
- * `fetchElevationGrid`). Both inside-converter gating (buildings, landscape)
- * and orchestrator-level gating (walls, monuments) are exercised the same
- * way the production import path does.
+ * `fetchElevationGrid`). Buildings + landscape gate inside the converter on
+ * the remaining flags; walls keep their orchestrator-level gate; monument
+ * markers run unconditionally per ADR-040.
  */
 function runPipeline(detail: DetailFlags) {
   const buildings = osmFeaturesToBuildings(FIXTURE, proj, detail);
   const landscape = osmFeaturesToLandscape(FIXTURE, proj, detail);
   const walls = detail.walls ? osmFeaturesToWalls(FIXTURE, proj) : [];
-  const monuments = detail.monuments
-    ? osmFeaturesToMonumentMarkers(FIXTURE, proj)
-    : [];
+  const monuments = osmFeaturesToMonumentMarkers(FIXTURE, proj);
   return { buildings, landscape, walls, monuments };
-}
-
-function hasLandmarkKind(b: Building): boolean {
-  return (
-    b.kind === "historic" || b.kind === "religious" || b.kind === "landmark"
-  );
 }
 
 // Parts always carry an explicit metric `height`; parents derive height from
@@ -252,17 +244,10 @@ function isPart(b: Building): boolean {
 // ---------------------------------------------------------------------------
 
 describe("ADR-036 fixture exercises every detail flag", () => {
-  it("ALL_ON produces flagged content for every flag", () => {
+  it("ALL_ON produces flagged content for every flag (including the always-on landmarks/monuments after ADR-040)", () => {
     const out = runPipeline(ALL_ON);
 
-    // landmarks
-    expect(out.buildings.some(hasLandmarkKind)).toBe(true);
-
-    // monuments (way-tagged tower → kind="tower"; node-tagged memorial → marker)
-    expect(out.buildings.some((b) => b.kind === "tower")).toBe(true);
-    expect(out.monuments.length).toBeGreaterThan(0);
-
-    // walls
+    // walls (still gated by detail.walls)
     expect(out.walls.length).toBeGreaterThan(0);
 
     // plazas (alongside the always-on park)
@@ -280,6 +265,11 @@ describe("ADR-036 fixture exercises every detail flag", () => {
 
     // terrain hug — flag stamps `terrainHug=true` on parents (parts opt out)
     expect(out.buildings.some((b) => b.terrainHug === true)).toBe(true);
+
+    // ADR-040 — landmarks + monuments are unconditional. The way-tagged
+    // tower (id 102) admits as a building, and the node-tagged memorial
+    // (id 32) emits a marker. Both pin "no toggle, always-on."
+    expect(out.monuments.length).toBeGreaterThan(0);
   });
 });
 
@@ -288,19 +278,6 @@ describe("ADR-036 fixture exercises every detail flag", () => {
 // ---------------------------------------------------------------------------
 
 describe("ADR-036 OFF invariant", () => {
-  it("landmarks=false: no Building carries a landmark-family kind", () => {
-    const detail = { ...ALL_ON, landmarks: false };
-    const { buildings } = runPipeline(detail);
-    expect(buildings.some(hasLandmarkKind)).toBe(false);
-  });
-
-  it("monuments=false: no kind=tower buildings AND no MonumentMarkers", () => {
-    const detail = { ...ALL_ON, monuments: false };
-    const { buildings, monuments } = runPipeline(detail);
-    expect(buildings.some((b) => b.kind === "tower")).toBe(false);
-    expect(monuments).toEqual([]);
-  });
-
   it("walls=false: walls array is empty", () => {
     const detail = { ...ALL_ON, walls: false };
     expect(runPipeline(detail).walls).toEqual([]);

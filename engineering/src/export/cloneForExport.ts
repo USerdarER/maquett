@@ -4,18 +4,13 @@ import type { GeometryFlags } from "./types";
 
 // References to the live scene's top-level groups, supplied by TopoModel via
 // the SceneExportHandle. Any may be null if the scene hasn't built it yet.
-// ADR-038: walls, monuments, landmark-kind buildings, tower-kind buildings,
-// and plazas all flow through here now. Pre-ADR-038, walls/monuments never
-// reached export; landmark and tower buildings rode along inside
-// buildingsGroup; plazas were inside the parks subgroup of landscapeGroup.
-// Each is now its own ref so the export panel's per-family toggles can flip
-// them independently.
+// ADR-040: every imported / drawn building (any former landmark / religious /
+// tower kind included) and standalone monument-marker meshes nest under
+// `buildingsGroup`, so this single ref carries them all into export. Walls
+// and Plazas keep their own refs and named export groups (ADR-038).
 export type ExportSceneRefs = {
   buildingsGroup: THREE.Group | null;
-  landmarksGroup: THREE.Group | null;
-  towerBuildingsGroup: THREE.Group | null;
   wallsGroup: THREE.Group | null;
-  monumentsGroup: THREE.Group | null;
   terrainMesh: THREE.Mesh | null;
   roadsGroup: THREE.Group | null;
   landscapeGroup: THREE.Group | null;
@@ -83,17 +78,11 @@ export function prepareExportRoot(
   // `visible: false`, so visibility-toggling would still bake the geometry
   // into the export. Only-add-when-active is the only correct strategy.
   // Keep a parallel `groups` list so consumers (the DAE writer) can name
-  // each top-level family without re-reading object.name. ADR-038: each
-  // newly-promoted family appends as its own top-level group so a DCC tool
-  // imports Landmarks / Monuments / Walls / Plazas as named, hideable
-  // layers (Rhino, AutoCAD, SketchUp all preserve top-level node names).
+  // each top-level family without re-reading object.name. ADR-040: a single
+  // `grp_buildings` carries every building plus monument markers; Walls and
+  // Plazas (ADR-038) still ship as their own named, hideable layers so DCC
+  // tools (Rhino, AutoCAD, SketchUp) can toggle them independently.
   appendIfActive(root, groups, geometry.buildings, refs.buildingsGroup,        "grp_buildings", "buildings");
-  appendIfActive(root, groups, geometry.landmarks, refs.landmarksGroup,        "grp_landmarks", "landmarks");
-  // Tower-kind buildings ride with the Monuments family because they came
-  // in under the Monuments import flag (man_made=tower). One toggle, one
-  // export node.
-  appendIfActive(root, groups, geometry.monuments, refs.monumentsGroup,        "grp_monuments", "monuments");
-  appendIfActive(root, groups, geometry.monuments, refs.towerBuildingsGroup,   "grp_monument_towers", "monument_towers");
   appendIfActive(root, groups, geometry.walls,     refs.wallsGroup,            "grp_walls",     "walls");
   appendIfActive(root, groups, geometry.terrain,   refs.terrainMesh,           "grp_terrain",   "terrain");
   appendIfActive(root, groups, geometry.roads,     refs.roadsGroup,            "grp_roads",     "roads");

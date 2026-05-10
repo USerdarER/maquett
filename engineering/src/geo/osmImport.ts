@@ -1,4 +1,4 @@
-import type { Building, BuildingKind, RoofShape } from "../scene/buildings";
+import type { Building, RoofShape } from "../scene/buildings";
 import {
   polygonToBuilding,
   lonLatToWorld,
@@ -118,22 +118,18 @@ function buildOverpassQuery(bbox: BBox, detail: DetailFlags): string {
     `relation["man_made"="reflecting_pool"];`,
     `way["natural"="coastline"];`,
     `node["natural"="tree"];`,
+    // ADR-040: landmark + monument segments are unconditional. Historic /
+    // tourism ways arrive as buildings; way-tagged towers / obelisks /
+    // chimneys arrive as buildings; node-tagged memorials / obelisks /
+    // towers arrive as monument markers.
+    `way["historic"];`,
+    `relation["historic"];`,
+    `way["tourism"="attraction"];`,
+    `relation["tourism"="attraction"];`,
+    `way["man_made"~"tower|obelisk|chimney"];`,
+    `node["historic"~"memorial|monument"];`,
+    `node["man_made"~"obelisk|tower"];`,
   ];
-  if (detail.landmarks) {
-    parts.push(
-      `way["historic"];`,
-      `relation["historic"];`,
-      `way["tourism"="attraction"];`,
-      `relation["tourism"="attraction"];`,
-    );
-  }
-  if (detail.monuments) {
-    parts.push(
-      `way["man_made"~"tower|obelisk|chimney"];`,
-      `node["historic"~"memorial|monument"];`,
-      `node["man_made"~"obelisk|tower"];`,
-    );
-  }
   if (detail.walls) {
     parts.push(
       `way["barrier"~"wall|city_wall|fence|retaining_wall"];`,
@@ -498,58 +494,12 @@ function roofDirectionFromTags(tags: Record<string, string>): number | undefined
   return undefined;
 }
 
-// Phase B (ADR-036): kind detection used by `osmFeaturesToBuildings` to
-// tag landmarks/towers. Returns `"generic"` whenever the feature does not
-// match any landmark/monument tag — that's the catch-all for ordinary
-// buildings whose toggle is OFF or whose tags don't qualify.
-//
-// Order of checks matters: more-specific historic patterns (ruins/castle/etc)
-// resolve before the generic `historic=*` fallback so a `building=castle +
-// historic=castle` resolves to "landmark" via the building tag, not bottom-
-// drop into "historic". Religious buildings deliberately come after castle/
-// palace so a `building=mosque + tourism=attraction` (rare but valid) keeps
-// "religious" — the more specifically architectural label wins.
-const HISTORIC_KIND_VALUES = new Set([
-  "ruins",
-  "castle",
-  "church",
-  "monastery",
-  "archaeological_site",
-]);
-const RELIGIOUS_BUILDING_VALUES = new Set([
-  "mosque",
-  "church",
-  "cathedral",
-  "synagogue",
-  "temple",
-  "chapel",
-  "monastery",
-]);
-const LANDMARK_BUILDING_VALUES = new Set(["palace", "castle"]);
+// ADR-040: way-tagged towers / obelisks / chimneys are admitted into the
+// buildings stream alongside any `building=*` feature so the unified
+// Buildings layer carries them. The set drives the `man_made` admission
+// fallback in `osmFeaturesToBuildings` — historic / tourism ways already
+// admit through the `building=*` / multipolygon paths.
 const TOWER_TAG_VALUES = new Set(["tower", "obelisk", "chimney"]);
-
-function deriveBuildingKind(
-  tags: Record<string, string>,
-  detail: DetailFlags,
-): BuildingKind {
-  if (detail.landmarks) {
-    const historic = tags["historic"]?.toLowerCase();
-    const tourism = tags["tourism"]?.toLowerCase();
-    const buildingTag = tags["building"]?.toLowerCase();
-    if (historic && HISTORIC_KIND_VALUES.has(historic)) {
-      return historic === "castle" ? "landmark" : "historic";
-    }
-    if (buildingTag && LANDMARK_BUILDING_VALUES.has(buildingTag)) return "landmark";
-    if (buildingTag && RELIGIOUS_BUILDING_VALUES.has(buildingTag)) return "religious";
-    if (tourism === "attraction") return "landmark";
-    if (historic) return "historic";
-  }
-  if (detail.monuments) {
-    const manMade = tags["man_made"]?.toLowerCase();
-    if (manMade && TOWER_TAG_VALUES.has(manMade)) return "tower";
-  }
-  return "generic";
-}
 
 /**
  * Standard ray-casting point-in-polygon for world XZ coordinates.
@@ -587,11 +537,11 @@ type ParentCandidate = { building: Building; bbox: [number, number, number, numb
  * Both passes handle `way` and `type=multipolygon` `relation` elements via
  * the same `relationOuterRings` machinery added in #22.
  *
- * Phase B (ADR-036): when `detail.landmarks` is on, `Building.kind` is
- * stamped from tags so the renderer can tint historic / religious / palace /
- * castle / tourism=attraction features. When `detail.monuments` is on, ways
- * tagged `man_made=tower|obelisk|chimney` are admitted as buildings (they
- * carry no `building` tag normally) with `kind="tower"`.
+ * ADR-040: every imported building is generic — historic / religious /
+ * landmark / tower kinds were dropped from the data model along with the
+ * warm-sandstone tint. Way-tagged towers / obelisks / chimneys are still
+ * admitted as buildings (they carry no `building` tag normally) so the
+ * unified Buildings layer covers them.
  */
 export function osmFeaturesToBuildings(
   resp: OsmResponse,
@@ -610,14 +560,6 @@ export function osmFeaturesToBuildings(
     isPart: boolean,
     relationInners: Array<Array<[number, number]>>,
   ): void => {
-    // ADR-038 follow-up: kind-derivation is for top-level features only.
-    // `building:part` sub-features inherit `kind=generic` so the layer
-    // router parents them under "buildings" — they're sub-components of
-    // a larger feature, not landmarks/monuments in their own right at
-    // the import level. Pavillon Eiffel and Pavillon Ferrié (parts on
-    // the Tour Eiffel's 1st-floor platform tagged `tourism=attraction`)
-    // were the surfaced case.
-    const kind = isPart ? "generic" : deriveBuildingKind(tags, detail);
     if (isPart) {
       // OSM Simple-3D-Buildings: `height` is the top of the part above ground,
       // `min_height` is where it starts. The part's own extrusion is the
@@ -641,7 +583,6 @@ export function osmFeaturesToBuildings(
         roofHeight,
       });
       if (b) {
-        if (kind !== "generic") b.kind = kind;
         parts.push(b);
       }
       return;
@@ -669,7 +610,6 @@ export function osmFeaturesToBuildings(
     }
     const b = polygonToBuilding(ring, proj, tags, DEFAULT_FLOORS, opts);
     if (!b || !b.footprint) return;
-    if (kind !== "generic") b.kind = kind;
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
@@ -700,12 +640,10 @@ export function osmFeaturesToBuildings(
     const partTag = tags["building:part"];
     const isPart = partTag !== undefined && partTag !== "no";
     const isBuilding = !!tags["building"];
-    // Phase B: admit ways tagged `man_made=tower|obelisk|chimney` when the
-    // monuments toggle is on. These do not carry a `building` tag, so without
-    // this branch the existing `way["building"]` filter would drop them
-    // even though they came back from Overpass via the new monument segment.
+    // ADR-040: way-tagged towers / obelisks / chimneys carry no `building`
+    // tag normally, so admit them here as ordinary buildings — the unified
+    // Buildings layer covers them and there's no longer a kind distinction.
     const isTowerWay =
-      detail.monuments &&
       el.type === "way" &&
       !!tags["man_made"] &&
       TOWER_TAG_VALUES.has(tags["man_made"].toLowerCase());

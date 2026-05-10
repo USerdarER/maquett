@@ -27,73 +27,6 @@ export type RoofShape =
   | "flat"
   | "skillion";
 
-/**
- * Phase B (ADR-036) per-feature detail toggles. Discriminator that tags a
- * building with the OSM-derived "kind" so the renderer can pick a non-default
- * material role. Phase B uses the value only to switch between `"default"` and
- * the shared `"landmark"` material; Phase D may split per-kind tints.
- *
- * Set by `osmFeaturesToBuildings` when `detail.landmarks` or `detail.monuments`
- * is on; absent / `"generic"` for Draw-tool buildings, seed buildings, and any
- * non-landmark imported building.
- *
- *   "historic"   — historic=ruins/castle/church/monastery/archaeological_site
- *                  + any other historic=* without a more specific match
- *   "religious"  — building=mosque/church/cathedral/temple/synagogue/chapel/monastery
- *   "landmark"   — building=palace/castle, tourism=attraction
- *   "tower"      — way man_made=tower/obelisk/chimney (admitted by the
- *                  buildings converter only when detail.monuments is on)
- */
-export type BuildingKind =
-  | "generic"
-  | "historic"
-  | "religious"
-  | "landmark"
-  | "tower";
-
-// ADR-038 layer routing. The "landmarks" layer covers historic, religious,
-// and palace/castle/tourism kinds (those that arrive under the Landmarks
-// import flag); "monuments" covers man_made=tower (those that arrive under
-// the Monuments flag). Generic and Draw-tool-created buildings (`kind`
-// undefined) fall through to the Buildings layer.
-export type BuildingLayer = "buildings" | "landmarks" | "monuments";
-
-// Single source of truth for the partition. `isLandmarkKind` and
-// `isTowerKind` (kept for call-site ergonomics — both are read-only
-// predicates the rebuild loop and the panel use) delegate to this. The
-// `_exhaustive: never` line is the load-bearing part: adding a new
-// `BuildingKind` literal without extending this switch fails
-// `npm run type-check` at compile time, so a new kind cannot silently
-// route to the generic bucket the way layerVisibility.test.ts's hand-
-// maintained `ALL_KINDS` array would otherwise let it.
-export function buildingKindLayer(
-  kind: BuildingKind | undefined,
-): BuildingLayer {
-  if (kind === undefined) return "buildings";
-  switch (kind) {
-    case "generic":
-      return "buildings";
-    case "historic":
-    case "religious":
-    case "landmark":
-      return "landmarks";
-    case "tower":
-      return "monuments";
-    default: {
-      const _exhaustive: never = kind;
-      void _exhaustive;
-      return "buildings";
-    }
-  }
-}
-
-export function isLandmarkKind(kind: BuildingKind | undefined): boolean {
-  return buildingKindLayer(kind) === "landmarks";
-}
-export function isTowerKind(kind: BuildingKind | undefined): boolean {
-  return buildingKindLayer(kind) === "monuments";
-}
-
 // `name` added for Phase 3 Step 7 (Selection panel; wired at Step 11 per ADR-019).
 export type Building = {
   id: string;
@@ -142,13 +75,6 @@ export type Building = {
    * (≈ inscribed radius for domes, smaller for pyramids) when absent.
    */
   roofHeight?: number;
-  /**
-   * Phase B (ADR-036): OSM-derived semantic kind. Drives the building's
-   * non-selected material role — `"generic"` (or absent) → `"default"`;
-   * anything else → `"landmark"`. Selection still wins via `applySelection
-   * Highlight`, which restores this kind's material role on deselect.
-   */
-  kind?: BuildingKind;
   /**
    * Courtyards (ADR-036, made unconditional in ADR-039): inner ring
    * footprints in world XZ (absolute, not relative to centroid). Each
@@ -456,11 +382,7 @@ function resolveCapHeight(
 export function buildBuildingGroup(b: Building): THREE.Group {
   const group = new THREE.Group();
   group.userData.buildingId = b.id;
-  // Phase B (ADR-036): non-generic kinds tint via the shared "landmark" role.
-  // `restRole` lets `applySelectionHighlight` revert to the kind-correct role
-  // on deselect instead of always snapping to "default".
-  const restRole: MatRole =
-    b.kind && b.kind !== "generic" ? "landmark" : "default";
+  const restRole: MatRole = "default";
   group.userData.materialRole = restRole;
   group.userData.restRole = restRole;
 

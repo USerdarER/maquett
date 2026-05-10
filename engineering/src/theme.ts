@@ -12,15 +12,11 @@ export const theme = {
   treeTrunk: 0x8a6b4a,  // trunk
   park: 0xc8e4b2,       // grass / park / forest fill
   water: 0xb8d8e8,      // ponds, rivers, sea
-  // Phase B per-feature detail toggles (ADR-036). All landmarks (historic /
-  // religious / palace-or-castle / tower / tourism=attraction) share one warm
-  // sandstone tint; per-kind splits are deferred to Phase D so the contrast
-  // story is "white = generic, sandstone = something the user wanted to see"
-  // without us having to invent four close-but-different building colours up
-  // front. Wall + plaza tints sit in the warm-stone family for the same
-  // reason — distinct from park-green and water-blue without competing with
-  // building tints.
-  landmarkTint: 0xe8d4a0,  // warm sandstone — Hagia Sophia, Topkapı, Galata Tower
+  // ADR-038 walls + plazas — warm-stone tints distinct from park-green and
+  // water-blue without competing with building tints. ADR-040 retired the
+  // landmark tint: every former historic / religious / landmark / tower
+  // building (and monument markers) now uses the default white building
+  // colour above.
   wallBase: 0xb5a890,      // stone grey-brown — fortifications and fences
   plazaSurface: 0xd5c8a8,  // warm cobble/stone — plazas, marketplaces
 } as const;

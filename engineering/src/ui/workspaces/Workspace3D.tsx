@@ -67,11 +67,6 @@ type Props = {
 
 const INITIAL_LOCKED: LockState = {
   buildings: false,
-  // ADR-038: lock state grows alongside VisState. Locks remain stubs in this
-  // phase (DefaultPanel.tsx note "All N lock toggles remain stubs"), so the
-  // new entries are visual-only.
-  landmarks: false,
-  monuments: false,
   walls: false,
   roads: false,
   plazas: false,
@@ -160,8 +155,6 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, onSceneRead
       <div className="relative flex-1">
         <TopoModel
           showBuildings={vis.buildings}
-          showLandmarks={vis.landmarks}
-          showMonuments={vis.monuments}
           showWalls={vis.walls}
           showRoads={vis.roads}
           showPlazas={vis.plazas}

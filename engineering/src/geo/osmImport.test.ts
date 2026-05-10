@@ -24,11 +24,10 @@ const proj = bboxToProjection({
   east: 0.001,
 });
 
-// Phase B (ADR-036): the converters that take detail flags use the documented
-// defaults here so existing tests don't paint into the new tag-detection
-// branches. `landmarks` and `monuments` ON, the rest OFF — matches user-facing
-// defaults; the fixture has no historic / tower / barrier / plaza tags so this
-// behaves identically to a pre-Phase-B run.
+// ADR-040: landmarks + monuments dropped from DETAIL_FLAGS — the converters
+// always include their tag-derived features. The remaining defaults
+// (walls / plazas / roofShapes / terrainHugging) are all OFF, matching the
+// user-facing defaults.
 const detail = DEFAULT_DETAIL_FLAGS;
 
 describe("osmFeaturesToBuildings", () => {
@@ -44,9 +43,6 @@ describe("osmFeaturesToBuildings", () => {
     // Both extents are non-zero (square footprint, ~88 × 89 m at the equator).
     expect(b.w).toBeGreaterThan(0);
     expect(b.d).toBeGreaterThan(0);
-    // `building=yes` carries no landmark / religious / tourism tag, so kind
-    // detection returns "generic" and the field stays unset (Phase B).
-    expect(b.kind).toBeUndefined();
   });
 
   // Regression: `!!tags["building:part"]` was truthy for the literal string
@@ -203,16 +199,13 @@ describe("osmFeaturesToBuildings", () => {
     expect(buildings[0].height).toBe(53);
   });
 
-  // ADR-038 follow-up: kind-derivation runs only on top-level features.
-  // `building:part` sub-features always inherit `kind=generic` so they
-  // ride the parent's layer routing rather than getting their own.
-  // Surfaced on the Tour Eiffel: Pavillon Eiffel and Pavillon Ferrié
-  // (ways 308145258 / 308145259) are tagged `tourism=attraction` AND
-  // `building:part=yes`, so pre-fix they routed to the Landmarks layer
-  // even though they're tiny structures sitting on the tower's 1st-floor
-  // platform — a sub-feature of the larger landmark, not a landmark in
-  // its own right at the import level.
-  it("inherits kind=generic on building:part features (no kind-derivation on parts)", () => {
+  // ADR-040: every imported building is generic — there is no `kind` to
+  // assert against. The test still pins the part-admission path: a
+  // `building:part=yes` feature with `tourism=attraction` should emit one
+  // building, just like any other part. Pre-ADR-040 this test asserted on
+  // `kind === undefined` to prove parts inherited `generic`; the assertion
+  // simplifies to the existence check now that the field is gone.
+  it("admits a building:part feature even when it carries landmark-style tags", () => {
     const fixture = {
       elements: [
         { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
@@ -237,10 +230,9 @@ describe("osmFeaturesToBuildings", () => {
 
     const buildings = osmFeaturesToBuildings(fixture, proj, detail);
     expect(buildings).toHaveLength(1);
-    // Pre-fix: kind === "landmark" (deriveBuildingKind matched
-    // tourism=attraction). Post-fix: kind stays undefined — parts always
-    // inherit generic so the layer router parents them under "buildings".
-    expect(buildings[0].kind).toBeUndefined();
+    // Part path stamps `height` from the OSM tag — this is the discriminator
+    // that proves the part branch ran rather than the parent branch.
+    expect(buildings[0].height).toBeDefined();
   });
 });
 
