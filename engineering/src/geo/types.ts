@@ -71,7 +71,6 @@ export const DETAIL_FLAGS = [
   { id: "walls",          label: "Walls",         description: "City walls, fortifications, fences, retaining walls.",                      defaultValue: false },
   { id: "plazas",         label: "Plazas",        description: "Public squares, pedestrian areas, marketplaces.",                           defaultValue: false },
   { id: "roofShapes",     label: "Roof shapes",   description: "Gabled, hipped, mansard, flat — applied to parent buildings.",              defaultValue: false },
-  { id: "courtyards",     label: "Courtyards",    description: "Preserve inner rings of multipolygon buildings as real holes.",             defaultValue: false },
   { id: "terrainHugging", label: "Terrain hug",   description: "Building bases slope to follow ground instead of snapping to centroid.",  defaultValue: false },
 ] as const satisfies readonly DetailFlagMeta[];
 

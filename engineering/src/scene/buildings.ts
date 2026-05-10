@@ -150,12 +150,12 @@ export type Building = {
    */
   kind?: BuildingKind;
   /**
-   * Phase C (ADR-036) courtyards: inner ring footprints in world XZ
-   * (absolute, not relative to centroid). Each entry is an open ring
-   * (last vertex != first), CCW or CW — `THREE.Shape.holes` accepts
-   * either. Empty / missing for buildings without courtyards. Set by
-   * `osmFeaturesToBuildings` from multipolygon `inner` members when
-   * `detail.courtyards` is on.
+   * Courtyards (ADR-036, made unconditional in ADR-039): inner ring
+   * footprints in world XZ (absolute, not relative to centroid). Each
+   * entry is an open ring (last vertex != first), CCW or CW —
+   * `THREE.Shape.holes` accepts either. Empty / missing for buildings
+   * without courtyards. Set by `osmFeaturesToBuildings` from
+   * multipolygon `inner` members.
    */
   holes?: Array<Array<[number, number]>>;
   /**
@@ -493,7 +493,7 @@ export function buildBuildingGroup(b: Building): THREE.Group {
     for (let i = 1; i < b.footprint.length; i++) {
       shape.lineTo(b.footprint[i][0], -b.footprint[i][1]);
     }
-    // Phase C (ADR-036) courtyards: feed inner rings to `Shape.holes` so
+    // Courtyards (ADR-036 / ADR-039): feed inner rings to `Shape.holes` so
     // ExtrudeGeometry's earcut triangulation punches them through. Holes use
     // the same `(worldX, -worldZ)` mapping as the outer ring so the inverse
     // rotateX bakes them at the same world-space positions.
@@ -608,7 +608,7 @@ export function buildBuildingGroup(b: Building): THREE.Group {
         line.userData.role = "floorLine";
         line.visible = false;
         group.add(line);
-        // Phase C courtyards: hole rings carry their own floor outlines so
+        // Courtyards: hole rings carry their own floor outlines so
         // selection highlights look right on a donut footprint.
         if (b.holes) {
           for (const hole of b.holes) {

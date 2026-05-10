@@ -43,7 +43,8 @@ export type ImportFromBboxOptions = {
    * `landmarks` / `monuments` / `walls` / `plazas` gate extra Overpass query
    * segments AND drive renderer branching (kind discriminator on buildings,
    * new `walls` + `monuments` arrays in the returned scene, plaza branch in
-   * landscape). Phase C will read `roofShapes` / `courtyards` / `terrainHugging`.
+   * landscape). Phase C reads `roofShapes` / `terrainHugging`. (Courtyards
+   * was promoted out of the flags in ADR-039 — always on now.)
    * See ADR-036.
    *
    * Optional with `DEFAULT_DETAIL_FLAGS` fallback so headless / programmatic

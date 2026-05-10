@@ -410,8 +410,8 @@ describe("Phase C — roof shapes", () => {
   });
 });
 
-describe("Phase C — courtyards", () => {
-  it("stashes inners as `Building.holes` when `detail.courtyards` is on and a multipolygon has inner members", () => {
+describe("Courtyards (multipolygon inner rings)", () => {
+  it("stashes inners as `Building.holes` when a multipolygon has inner members (ADR-039: unconditional)", () => {
     const fixture = {
       elements: [
         // Outer ring (square, 100 m side).
@@ -438,18 +438,12 @@ describe("Phase C — courtyards", () => {
       ],
     } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
 
-    const onBuildings = osmFeaturesToBuildings(fixture, proj, { ...detail, courtyards: true });
-    expect(onBuildings).toHaveLength(1);
-    expect(onBuildings[0].holes).toBeDefined();
-    expect(onBuildings[0].holes!).toHaveLength(1);
+    const buildings = osmFeaturesToBuildings(fixture, proj, detail);
+    expect(buildings).toHaveLength(1);
+    expect(buildings[0].holes).toBeDefined();
+    expect(buildings[0].holes!).toHaveLength(1);
     // Closing duplicate stripped → 4 unique vertices for the courtyard.
-    expect(onBuildings[0].holes![0]).toHaveLength(4);
-
-    // OFF: gate hands `[]` to handleRing so the parent has no holes — donut
-    // collapses to a filled extrusion (matches pre-Phase-C behaviour).
-    const offBuildings = osmFeaturesToBuildings(fixture, proj, { ...detail, courtyards: false });
-    expect(offBuildings).toHaveLength(1);
-    expect(offBuildings[0].holes).toBeUndefined();
+    expect(buildings[0].holes![0]).toHaveLength(4);
   });
 });
 

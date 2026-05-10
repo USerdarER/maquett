@@ -16,8 +16,9 @@ import type { Building, RoofShape } from "../scene/buildings";
  * `building:part` extrusions even with `detail.roofShapes=false` because the
  * resolver map was widened in place and the part path called it
  * unconditionally. The fix patched that one symptom; this file pins the
- * invariant for ALL seven flags so the next #168-shaped regression fails CI
- * before merge.
+ * invariant for ALL six flags (ADR-039 promoted `courtyards` out of the
+ * registry — multipolygon inner rings now always cut holes, no flag) so
+ * the next #168-shaped regression fails CI before merge.
  *
  * Approach: one synthetic Overpass response that exercises every flag, run
  * through the orchestrator's converter sequence (sans network fetches) with
@@ -204,7 +205,6 @@ const ALL_ON: DetailFlags = {
   walls: true,
   plazas: true,
   roofShapes: true,
-  courtyards: true,
   terrainHugging: true,
 };
 
@@ -274,7 +274,8 @@ describe("ADR-036 fixture exercises every detail flag", () => {
       out.buildings.some((b) => isPart(b) && b.roofShape === "flat"),
     ).toBe(true);
 
-    // courtyards — multipolygon yields a parent with a non-empty hole list
+    // courtyards (always on, ADR-039) — multipolygon yields a parent with
+    // a non-empty hole list regardless of detail-flag state.
     expect(out.buildings.some((b) => (b.holes?.length ?? 0) > 0)).toBe(true);
 
     // terrain hug — flag stamps `terrainHug=true` on parents (parts opt out)
@@ -340,11 +341,9 @@ describe("ADR-036 OFF invariant", () => {
     },
   );
 
-  it("courtyards=false: no Building has holes", () => {
-    const detail = { ...ALL_ON, courtyards: false };
-    const { buildings } = runPipeline(detail);
-    expect(buildings.every((b) => (b.holes?.length ?? 0) === 0)).toBe(true);
-  });
+  // ADR-039 retired the `courtyards` flag — multipolygon inner rings always
+  // cut holes now. The matching ALL_ON sanity test above pins the always-on
+  // behaviour; there is no OFF state left to invariant against.
 
   it("terrainHugging=false: no Building has terrainHug=true", () => {
     const detail = { ...ALL_ON, terrainHugging: false };
@@ -358,18 +357,17 @@ describe("ADR-036 OFF invariant", () => {
 // ---------------------------------------------------------------------------
 
 describe("ADR-036 DEFAULT_DETAIL_FLAGS parity", () => {
-  it("produces no walls / plazas / holes / terrainHug / Phase-C roof shapes", () => {
+  it("produces no walls / plazas / terrainHug / Phase-C roof shapes (ADR-039: courtyards always on)", () => {
     const out = runPipeline(DEFAULT_DETAIL_FLAGS);
     expect(out.walls).toEqual([]);
     expect(out.landscape.some((a) => a.kind === "plaza")).toBe(false);
-    expect(out.buildings.every((b) => (b.holes?.length ?? 0) === 0)).toBe(
-      true,
-    );
     expect(out.buildings.every((b) => b.terrainHug !== true)).toBe(true);
     for (const b of out.buildings) {
       if (b.roofShape) {
         expect(PHASE_C_ROOF_SHAPES.has(b.roofShape)).toBe(false);
       }
     }
+    // Courtyards: defaults now produce holes (ADR-039 made it unconditional).
+    expect(out.buildings.some((b) => (b.holes?.length ?? 0) > 0)).toBe(true);
   });
 });

@@ -11,10 +11,11 @@ export type BuildingOptions = {
   /** Cap height in metres. */
   roofHeight?: number;
   /**
-   * Phase C (ADR-036) courtyards: inner ring lon/lat footprints. Projected
-   * to world XZ inside `polygonToBuilding` and stashed on `Building.holes`.
-   * Sanitised the same way as the outer ring (closing-duplicate strip,
-   * <3-vertex drop). Caller passes `[]` or omits to skip.
+   * Courtyards (ADR-036, made unconditional in ADR-039): inner ring
+   * lon/lat footprints. Projected to world XZ inside `polygonToBuilding`
+   * and stashed on `Building.holes`. Sanitised the same way as the
+   * outer ring (closing-duplicate strip, <3-vertex drop). Caller passes
+   * `[]` or omits to skip.
    */
   holes?: Array<Array<[number, number]>>;
   /**
