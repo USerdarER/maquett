@@ -4,11 +4,22 @@ import type { GeometryFlags } from "./types";
 
 // References to the live scene's top-level groups, supplied by TopoModel via
 // the SceneExportHandle. Any may be null if the scene hasn't built it yet.
+// ADR-038: walls, monuments, landmark-kind buildings, tower-kind buildings,
+// and plazas all flow through here now. Pre-ADR-038, walls/monuments never
+// reached export; landmark and tower buildings rode along inside
+// buildingsGroup; plazas were inside the parks subgroup of landscapeGroup.
+// Each is now its own ref so the export panel's per-family toggles can flip
+// them independently.
 export type ExportSceneRefs = {
   buildingsGroup: THREE.Group | null;
+  landmarksGroup: THREE.Group | null;
+  towerBuildingsGroup: THREE.Group | null;
+  wallsGroup: THREE.Group | null;
+  monumentsGroup: THREE.Group | null;
   terrainMesh: THREE.Mesh | null;
   roadsGroup: THREE.Group | null;
   landscapeGroup: THREE.Group | null;
+  plazasGroup: THREE.Group | null;
 };
 
 // Map theme color → canonical material name. Selected (warm orange) maps back
@@ -72,11 +83,31 @@ export function prepareExportRoot(
   // `visible: false`, so visibility-toggling would still bake the geometry
   // into the export. Only-add-when-active is the only correct strategy.
   // Keep a parallel `groups` list so consumers (the DAE writer) can name
-  // each top-level family without re-reading object.name.
-  appendIfActive(root, groups, geometry.buildings, refs.buildingsGroup, "grp_buildings", "buildings");
-  appendIfActive(root, groups, geometry.terrain,   refs.terrainMesh,   "grp_terrain",   "terrain");
-  appendIfActive(root, groups, geometry.roads,     refs.roadsGroup,    "grp_roads",     "roads");
-  appendIfActive(root, groups, geometry.trees,     refs.landscapeGroup, "grp_landscape", "landscape");
+  // each top-level family without re-reading object.name. ADR-038: each
+  // newly-promoted family appends as its own top-level group so a DCC tool
+  // imports Landmarks / Monuments / Walls / Plazas as named, hideable
+  // layers (Rhino, AutoCAD, SketchUp all preserve top-level node names).
+  appendIfActive(root, groups, geometry.buildings, refs.buildingsGroup,        "grp_buildings", "buildings");
+  appendIfActive(root, groups, geometry.landmarks, refs.landmarksGroup,        "grp_landmarks", "landmarks");
+  // Tower-kind buildings ride with the Monuments family because they came
+  // in under the Monuments import flag (man_made=tower). One toggle, one
+  // export node.
+  appendIfActive(root, groups, geometry.monuments, refs.monumentsGroup,        "grp_monuments", "monuments");
+  appendIfActive(root, groups, geometry.monuments, refs.towerBuildingsGroup,   "grp_monument_towers", "monument_towers");
+  appendIfActive(root, groups, geometry.walls,     refs.wallsGroup,            "grp_walls",     "walls");
+  appendIfActive(root, groups, geometry.terrain,   refs.terrainMesh,           "grp_terrain",   "terrain");
+  appendIfActive(root, groups, geometry.roads,     refs.roadsGroup,            "grp_roads",     "roads");
+  appendIfActive(root, groups, geometry.plazas,    refs.plazasGroup,           "grp_plazas",    "plazas");
+  // The "trees" toggle clones the whole landscape root, but plazas is a
+  // subgroup of that root (so disposal traverses it) AND now exports
+  // separately via geometry.plazas. Strip the plazas subgroup from the
+  // landscape clone so a Trees-and-Plazas export doesn't ship plazas
+  // twice — and a Trees-without-Plazas export doesn't smuggle plazas in.
+  appendIfActiveFiltered(
+    root, groups, geometry.trees, refs.landscapeGroup,
+    "grp_landscape", "landscape",
+    (child) => (child as { userData?: { kind?: string } }).userData?.kind === "plazas",
+  );
 
   // OBJExporter walks Mesh/Line/Points but ignores InstancedMesh's per-
   // instance matrix — all N instances would collapse to one. The same
@@ -128,6 +159,28 @@ function appendIfActive(
   // later would free the live scene's GPU buffers; we just drop the
   // reference and let GC reap the wrappers.
   const clone = src.clone(true);
+  root.add(clone);
+  groups.push({ id, name, object: clone });
+}
+
+// Variant that drops direct children of the cloned subtree matching a
+// predicate. Used by the landscape clone to evict the plazas subgroup,
+// which exports separately under its own toggle (ADR-038).
+function appendIfActiveFiltered(
+  root: THREE.Group,
+  groups: PreparedGroup[],
+  active: boolean,
+  src: THREE.Object3D | null,
+  id: string,
+  name: string,
+  shouldDrop: (child: THREE.Object3D) => boolean,
+): void {
+  if (!active || !src) return;
+  const clone = src.clone(true);
+  // Iterate backwards because remove() splices the children array.
+  for (let i = clone.children.length - 1; i >= 0; i--) {
+    if (shouldDrop(clone.children[i])) clone.remove(clone.children[i]);
+  }
   root.add(clone);
   groups.push({ id, name, object: clone });
 }

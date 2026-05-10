@@ -971,3 +971,52 @@ Each sub-decision is small in isolation, so the format here is shortened (Decisi
 
 **Status:** Accepted. 2026-05-09. Backfills design choices already shipped in [#166](https://github.com/USerdarER/maquett/pull/166), [#167](https://github.com/USerdarER/maquett/pull/167), [#168](https://github.com/USerdarER/maquett/pull/168). Closes [#170](https://github.com/USerdarER/maquett/issues/170). No code changes — pure documentation.
 
+---
+
+## ADR-038 — Promote ADR-036 detail features to first-class layers
+
+**Decision:** The four [ADR-036](#adr-036--per-feature-detail-toggles-in-map-import-registry--plumbing-first) detail-flag features that produce separable scene objects — Landmarks, Monuments, Walls, Plazas — graduate from import-only flags to first-class entries in `LayerId`, `VisState`, `LockState`, and the right-panel layer rows ([`DefaultPanel.tsx`](engineering/src/ui/panels/DefaultPanel.tsx)). Each owns a dedicated visibility effect in [`TopoModel.tsx`](engineering/src/scene/TopoModel.tsx) so it can hide independently of Buildings (for landmarks/monuments/walls) and Greenery (for plazas). The three modifier flags (`roofShapes`, `courtyards`, `terrainHugging`) stay import-only — they bake into building geometry and have no separable scene object to attach a visibility toggle to. The new layer order is `buildings, landmarks, monuments, walls, roads, plazas, terrain, contours, trees, parks, water` — structural cluster, transport, surfaces on terrain, ground systems, planted/natural, water last.
+
+Buildings split across three sibling parent groups in the scene tree:
+
+- `buildingsGroupRef` — `Building.kind === "generic"` (and Draw-tool buildings, which omit `kind`)
+- `landmarksGroupRef` — `Building.kind ∈ {"historic", "religious", "landmark"}`
+- `towerBuildingsGroupRef` — `Building.kind === "tower"`, joined to the Monuments layer alongside `monumentsGroupRef` markers
+
+Routing predicates (`isLandmarkKind`, `isTowerKind`) are exported from [`buildings.ts`](engineering/src/scene/buildings.ts) and shared by `DefaultPanel.tsx`'s count computation and the `TopoModel.tsx` rebuild partition so a regression in either consumer would surface against a single source of truth. The per-building builder `buildBuildingGroup(b)` is unchanged — partitioning happens at the rebuild orchestration boundary, so each parent's children look identical to the pre-ADR-038 single-parent case.
+
+Plazas split out of `parksGroup` into a new sibling `plazasGroup` inside [`buildLandscapeGroup`](engineering/src/scene/landscape.ts). Plaza meshes carry the same warm-stone material as before; only the parent changes.
+
+Selection / measure raycasting widens to accept the array of building parents. [`pickBuildingId`](engineering/src/editing/selection.ts) and [`applySelectionHighlight`](engineering/src/editing/selection.ts) now take `buildingGroups: readonly THREE.Group[]`, and `useSceneInteraction.SceneInteractionRefs.buildingGroups` is a ref to that array. Without this widening, every landmark-kind and tower-kind building would silently become unselectable as soon as its parent moved off `buildingsGroupRef`.
+
+The export pipeline ([`cloneForExport.ts`](engineering/src/export/cloneForExport.ts), `ExportSceneRefs`, `GeometryFlags`) gains the four newly-promoted families as top-level export groups (`grp_landmarks`, `grp_monuments` + `grp_monument_towers`, `grp_walls`, `grp_plazas`). Walls and monuments never reached export at all pre-ADR-038 — that gap closes here as a bonus. The "trees" flag still drives the landscape clone, but a filtered-clone helper drops the plazas subgroup so a Trees+Plazas export doesn't ship plazas twice (and a Trees-only export doesn't smuggle plazas in).
+
+**Why:** [ADR-037 §2](#adr-037--phase-bc-implementation-decisions-for-adr-036-detail-flags) explicitly deferred this work: *"A user cannot toggle walls / monuments separately from buildings, or plazas separately from parks. Acceptable for v1; should be revisited when an issue surfaces ('read the city walls without the buildings')."* The user signal arrived — the editor imports rich data via the DETAIL toggles but the layer panel rendered seven rows, missing the very content that the import flags promise to bring in. Toggling Buildings off hid Theodosian walls; toggling Greenery off hid Sultanahmet Square. ADR-038 closes that deferred decision.
+
+The split is sized to the user's mental model: same checkbox in (import), same checkbox out (layer panel). Tower-kind buildings ride with the Monuments layer because the Monuments import flag is what brings them in (`man_made=tower` is gated on `detail.monuments`). Bundling them with Landmarks would leave a "why does turning off Monuments hide the obelisk markers but not the OSM towers" debugging trap.
+
+**Alternatives considered:**
+
+- *Keep the single buildingsGroup; flip per-mesh visibility by `userData.kind` on toggle.* Rejected: every visibility flip would walk all `state.buildings.length` mesh groups (potentially 700 +) instead of one parent's `.visible`, and the selection / raycast traversal would still need to filter by kind. Splitting the parents costs three refs and a partition loop at rebuild time; the runtime cost of every visibility flip and raycast goes down, not up.
+
+- *Promote roofShapes / courtyards / terrainHugging too.* Rejected: those flags don't produce separable scene objects. A "Roof shapes" visibility toggle would either need to rebuild every building geometry on flip (heavy) or do nothing visible (misleading UI). Better to leave them as import-time-only options and document the trade-off.
+
+- *Replace `LayerId` with a registry / array of metadata.* Tempting but premature. The eleven-entry literal union still type-checks every consumer and a future expansion to a registry is mechanical (mirror the [ADR-034](#adr-034--generation-modes-for-imported-scenes-3d--flat-registry-extensible) `GENERATION_MODES` pattern). Doing it now bundles two unrelated changes in one PR.
+
+- *Pull plazasGroup out of landscapeGroup so it's a top-level scene child.* Cleanest from an export standpoint (no need for the filtered clone), but moves disposal complexity to TopoModel. The landscape root is the disposal anchor for parks / trees / water already; orphaning plazas to top-level would require a parallel disposal call. The filtered-clone helper is small and confined to the export pipeline.
+
+- *Tower-kind on the Landmarks layer.* Coherent with the `BuildingKind` data-model bucket (every non-generic kind shares the `"landmark"` material role). Rejected on UX grounds — see "Why" above.
+
+**Consequences:**
+
+- Layer panel grows from 7 to 11 rows. With 26 px per row, sidebar height grows by ≈ 105 px. The existing `overflow-y-auto` handles narrow viewports.
+- `INITIAL_LOCKED` and `ALL_VISIBLE` widen to 11 entries each. Locks remain stubs in this phase (no consumer reads `LockState`).
+- `buildBuildingGroup` and the per-building selection / measure code paths are untouched — all the ADR-038 work happens at the orchestration boundary.
+- Building rebuild now calls `rebuildBuildingsGroup` three times instead of once. Rebuild cost scales with `state.buildings.length` either way (the per-building work is unchanged); the three calls add three array filters and a small constant overhead. Sultanahmet's 766 buildings rebuild in < 50 ms today; the partition adds three array passes and is well under the rebuild budget.
+- `selection.ts` API change is breaking for any other module that called `pickBuildingId(...,group)` or `applySelectionHighlight(group, id)`. Both are internal to the editing module; `useSceneInteraction.ts` is the only call site and is updated atomically.
+- Export pipeline ships walls + monuments + landmarks + plazas as named top-level Collada `<node>`s / OBJ groups, so DCC tools (SketchUp, Rhino, AutoCAD, Blender) import them as separately-hideable layers. Pre-ADR-038 the `vis.parks`-merged plazas exported alongside trees; that's still the case when the user keeps Plazas off but Trees on, but is gated by an explicit toggle now.
+- ADR-037 §2's `Consequences:` line ("A user cannot toggle walls / monuments separately from buildings...") is closed by this ADR. The deferred-decision note in TopoModel.tsx's old piggyback effect is removed; the new effect comments reference ADR-038 instead.
+- Roof shapes / Courtyards / Terrain hug remain import-time options. If a future user signal demands toggling them post-import, a separate ADR can add them — but that would require a building-geometry rebuild path on each toggle, not a visibility flip.
+
+**Status:** Accepted. 2026-05-10. Closes the deferred decision in ADR-037 §2. The four newly-promoted layers default ON in `ALL_VISIBLE`; export defaults are Landmarks/Monuments/Walls ON, Plazas OFF (mirrors Trees & greenery's existing default).
+

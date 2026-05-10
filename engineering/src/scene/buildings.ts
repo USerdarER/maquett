@@ -51,6 +51,18 @@ export type BuildingKind =
   | "landmark"
   | "tower";
 
+// ADR-038 layer routing helpers. The "landmarks" layer covers historic,
+// religious, and palace/castle/tourism kinds (those that arrive under the
+// Landmarks import flag); "monuments" covers man_made=tower (those that
+// arrive under the Monuments flag). Generic and Draw-tool-created
+// buildings (`kind` undefined) fall through to the Buildings layer.
+export function isLandmarkKind(kind: BuildingKind | undefined): boolean {
+  return kind === "historic" || kind === "religious" || kind === "landmark";
+}
+export function isTowerKind(kind: BuildingKind | undefined): boolean {
+  return kind === "tower";
+}
+
 // `name` added for Phase 3 Step 7 (Selection panel; wired at Step 11 per ADR-019).
 export type Building = {
   id: string;

@@ -69,7 +69,7 @@ function floorLines(group: THREE.Group): THREE.Line[] {
 describe("applySelectionHighlight — floor line visibility", () => {
   it("keeps all floor lines hidden when no building is selected", () => {
     const scene = fakeScene("b1", "b2");
-    applySelectionHighlight(scene, null);
+    applySelectionHighlight([scene],null);
     for (const id of ["b1", "b2"]) {
       for (const line of floorLines(buildingChild(scene, id))) {
         expect(line.visible).toBe(false);
@@ -79,7 +79,7 @@ describe("applySelectionHighlight — floor line visibility", () => {
 
   it("shows floor lines on the selected building only", () => {
     const scene = fakeScene("b1", "b2");
-    applySelectionHighlight(scene, "b1");
+    applySelectionHighlight([scene],"b1");
     for (const line of floorLines(buildingChild(scene, "b1"))) {
       expect(line.visible).toBe(true);
     }
@@ -90,8 +90,8 @@ describe("applySelectionHighlight — floor line visibility", () => {
 
   it("hides floor lines again when selection is cleared", () => {
     const scene = fakeScene("b1", "b2");
-    applySelectionHighlight(scene, "b1");
-    applySelectionHighlight(scene, null);
+    applySelectionHighlight([scene],"b1");
+    applySelectionHighlight([scene],null);
     for (const id of ["b1", "b2"]) {
       for (const line of floorLines(buildingChild(scene, id))) {
         expect(line.visible).toBe(false);
@@ -101,8 +101,8 @@ describe("applySelectionHighlight — floor line visibility", () => {
 
   it("moves visibility when selection changes from one building to another", () => {
     const scene = fakeScene("b1", "b2");
-    applySelectionHighlight(scene, "b1");
-    applySelectionHighlight(scene, "b2");
+    applySelectionHighlight([scene],"b1");
+    applySelectionHighlight([scene],"b2");
     for (const line of floorLines(buildingChild(scene, "b1"))) {
       expect(line.visible).toBe(false);
     }
@@ -117,11 +117,11 @@ describe("applySelectionHighlight — floor line visibility", () => {
     // update. We mutate visibility under the function's feet to verify the
     // next call corrects it.
     const scene = fakeScene("b1");
-    applySelectionHighlight(scene, "b1");
+    applySelectionHighlight([scene],"b1");
     for (const line of floorLines(buildingChild(scene, "b1"))) {
       line.visible = false; // simulate fresh-after-rebuild state
     }
-    applySelectionHighlight(scene, "b1");
+    applySelectionHighlight([scene],"b1");
     for (const line of floorLines(buildingChild(scene, "b1"))) {
       expect(line.visible).toBe(true);
     }
@@ -132,7 +132,7 @@ describe("applySelectionHighlight — material role still flips", () => {
   // Smoke test that the pre-existing responsibility is unaffected.
   it("flips materialRole on selected building", () => {
     const scene = fakeScene("b1", "b2");
-    applySelectionHighlight(scene, "b1");
+    applySelectionHighlight([scene],"b1");
     expect(buildingChild(scene, "b1").userData.materialRole).toBe("selected");
     expect(buildingChild(scene, "b2").userData.materialRole).toBe("default");
   });
@@ -147,10 +147,10 @@ describe("applySelectionHighlight — material role still flips", () => {
     child.userData.restRole = "landmark";
     child.userData.materialRole = "landmark";
 
-    applySelectionHighlight(scene, "b1");
+    applySelectionHighlight([scene],"b1");
     expect(child.userData.materialRole).toBe("selected");
 
-    applySelectionHighlight(scene, null);
+    applySelectionHighlight([scene],null);
     expect(child.userData.materialRole).toBe("landmark");
   });
 });
@@ -186,11 +186,11 @@ describe("applySelectionHighlight — restRole tightening (ADR-037 §3)", () => 
       parent.add(child);
 
       // Select first — does not warn (selection path doesn't read restRole).
-      applySelectionHighlight(parent, "b1");
+      applySelectionHighlight([parent], "b1");
       expect(warn).not.toHaveBeenCalled();
 
       // Deselect — warn fires once because restRole is undefined.
-      applySelectionHighlight(parent, null);
+      applySelectionHighlight([parent], null);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn.mock.calls[0][0]).toContain("missing userData.restRole");
       expect(warn.mock.calls[0][0]).toContain("b1");
@@ -198,8 +198,8 @@ describe("applySelectionHighlight — restRole tightening (ADR-037 §3)", () => 
       // Re-select then deselect again — flag-stamped on the group, no
       // second warn (one warning is enough; we don't want to flood the
       // console for a single misbehaving module).
-      applySelectionHighlight(parent, "b1");
-      applySelectionHighlight(parent, null);
+      applySelectionHighlight([parent], "b1");
+      applySelectionHighlight([parent], null);
       expect(warn).toHaveBeenCalledTimes(1);
     } finally {
       warn.mockRestore();
@@ -212,8 +212,8 @@ describe("applySelectionHighlight — restRole tightening (ADR-037 §3)", () => 
       const scene = fakeScene("b1");
       // Round-trip select → deselect; the factory now stamps restRole so
       // the warn condition is never met.
-      applySelectionHighlight(scene, "b1");
-      applySelectionHighlight(scene, null);
+      applySelectionHighlight([scene],"b1");
+      applySelectionHighlight([scene],null);
       expect(warn).not.toHaveBeenCalled();
     } finally {
       warn.mockRestore();
@@ -228,11 +228,64 @@ describe("applySelectionHighlight — restRole tightening (ADR-037 §3)", () => 
       child.userData.restRole = "landmark";
       child.userData.materialRole = "landmark";
 
-      applySelectionHighlight(scene, "b1");
-      applySelectionHighlight(scene, null);
+      applySelectionHighlight([scene],"b1");
+      applySelectionHighlight([scene],null);
       expect(warn).not.toHaveBeenCalled();
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ADR-038 — multi-parent scenes. Buildings split across `buildingsGroup`,
+// `landmarksGroup`, and `towerBuildingsGroup` so each layer can flip
+// visibility independently. Selection must traverse all parents and the
+// landmark-restRole round-trip must survive a parent that's not the first
+// in the array.
+// ---------------------------------------------------------------------------
+
+describe("applySelectionHighlight — multi-parent (ADR-038)", () => {
+  it("flips selection on a building that lives in the second parent", () => {
+    const generic = fakeScene("g1");
+    const landmarks = fakeScene("l1");
+    const child = buildingChild(landmarks, "l1");
+    child.userData.restRole = "landmark";
+    child.userData.materialRole = "landmark";
+
+    applySelectionHighlight([generic, landmarks], "l1");
+    expect(child.userData.materialRole).toBe("selected");
+    expect(buildingChild(generic, "g1").userData.materialRole).toBe("default");
+  });
+
+  it("restores landmark restRole on deselect when parent is non-first", () => {
+    const generic = fakeScene("g1");
+    const landmarks = fakeScene("l1");
+    const child = buildingChild(landmarks, "l1");
+    child.userData.restRole = "landmark";
+    child.userData.materialRole = "landmark";
+
+    applySelectionHighlight([generic, landmarks], "l1");
+    applySelectionHighlight([generic, landmarks], null);
+    expect(child.userData.materialRole).toBe("landmark");
+  });
+
+  it("toggles floor lines only on the selected building across parents", () => {
+    const generic = fakeScene("g1", "g2");
+    const landmarks = fakeScene("l1");
+    applySelectionHighlight([generic, landmarks], "l1");
+    for (const line of floorLines(buildingChild(landmarks, "l1"))) {
+      expect(line.visible).toBe(true);
+    }
+    for (const id of ["g1", "g2"]) {
+      for (const line of floorLines(buildingChild(generic, id))) {
+        expect(line.visible).toBe(false);
+      }
+    }
+  });
+
+  it("handles an empty parents array as a no-op", () => {
+    expect(() => applySelectionHighlight([], "anything")).not.toThrow();
+    expect(() => applySelectionHighlight([], null)).not.toThrow();
   });
 });

@@ -16,7 +16,7 @@ import {
 import type { TerrainBuildPhase } from "./terrainMesh";
 import type { SerializableHeightSource } from "./terrainCdt.workerProtocol";
 import { buildRoadGroup } from "./roads";
-import { rebuildBuildingsGroup } from "./buildings";
+import { rebuildBuildingsGroup, isLandmarkKind, isTowerKind } from "./buildings";
 import {
   buildLandscapeGroup,
   prepareWaterCarvings,
@@ -79,6 +79,14 @@ export type WorkspaceCameraHandle = {
 
 type Props = {
   showBuildings: boolean;
+  // ADR-038: per-layer visibility for the four detail-flag features that
+  // produce separable scene objects. Walls + monuments + tower-kind
+  // buildings + landmark-kind buildings + plazas no longer piggyback on
+  // showBuildings / showParks; each owns a dedicated flag.
+  showLandmarks: boolean;
+  showMonuments: boolean;
+  showWalls: boolean;
+  showPlazas: boolean;
   showRoads: boolean;
   showContours: boolean;
   showTerrain: boolean;
@@ -122,6 +130,10 @@ type Props = {
 
 export function TopoModel({
   showBuildings,
+  showLandmarks,
+  showMonuments,
+  showWalls,
+  showPlazas,
   showRoads,
   showContours,
   showTerrain,
@@ -142,22 +154,37 @@ export function TopoModel({
   const cameraRef = useRef<THREE.PerspectiveCamera | THREE.OrthographicCamera | null>(null);
   const dirLightRef = useRef<THREE.DirectionalLight | null>(null);
   const buildingsGroupRef = useRef<THREE.Group | null>(null);
+  // ADR-038: buildings split across three sibling parent groups so each can
+  // be hidden independently. `buildingsGroupRef` holds generic-kind groups,
+  // `landmarksGroupRef` holds historic/religious/landmark, and
+  // `towerBuildingsGroupRef` holds man_made=tower extrusions. Selection
+  // (selection.ts: pickBuildingId / applySelectionHighlight) iterates all
+  // three via `buildingGroupsRef` so a click on Hagia Sophia still selects.
+  const landmarksGroupRef = useRef<THREE.Group | null>(null);
+  const towerBuildingsGroupRef = useRef<THREE.Group | null>(null);
+  // Snapshot of the three building-parent refs as a single array so
+  // useSceneInteraction can pass it through to selection / measure
+  // raycasts in one read. Populated once at scene init (the parents
+  // themselves are stable across rebuilds — only their children change).
+  const buildingGroupsRef = useRef<readonly THREE.Group[]>([]);
   const roadsGroupRef = useRef<THREE.Group | null>(null);
   const contoursGroupRef = useRef<THREE.Group | null>(null);
   const landscapeGroupRef = useRef<THREE.Group | null>(null);
-  // Three subgroups inside landscapeGroupRef — see landscape.ts
+  // Four subgroups inside landscapeGroupRef — see landscape.ts
   // buildLandscapeGroup. The parent ref still owns disposal + export; these
   // refs exist so the per-layer visibility effects below can flip each
-  // independently.
+  // independently. Plazas split off their own group per ADR-038 so they can
+  // hide separately from Greenery (parks).
   const treesGroupRef = useRef<THREE.Group | null>(null);
   const parksGroupRef = useRef<THREE.Group | null>(null);
+  const plazasGroupRef = useRef<THREE.Group | null>(null);
   const waterGroupRef = useRef<THREE.Group | null>(null);
   // Phase B (ADR-036): wall + monument groups gated by Walls / Monuments
-  // toggles. They're top-level scene children (not landscape sub-groups)
-  // because they piggyback on `vis.buildings` for visibility, not
-  // `vis.parks`. Refs are null until an import with the corresponding flag
-  // ON populates them; OFF imports leave them null and the visibility
-  // effects no-op.
+  // toggles. They're top-level scene children (not landscape sub-groups).
+  // Refs are null until an import with the corresponding flag ON populates
+  // them; OFF imports leave them null and the visibility effects no-op.
+  // ADR-038 promotes them to first-class layers — they no longer piggyback
+  // on `showBuildings`.
   const wallsGroupRef = useRef<THREE.Group | null>(null);
   const monumentsGroupRef = useRef<THREE.Group | null>(null);
   const terrainMeshRef = useRef<THREE.Mesh | null>(null);
@@ -184,7 +211,10 @@ export function TopoModel({
       domElement: canvasRef,
       camera: cameraRef,
       scene: sceneRef,
-      buildingsGroup: buildingsGroupRef,
+      // ADR-038: hand the array of building-parent groups to selection /
+      // measure so a click on a landmark or tower-kind building still
+      // resolves through the multi-parent raycast.
+      buildingGroups: buildingGroupsRef,
       terrainMesh: terrainMeshRef,
       previewLine: previewLineRef,
       measureGroup: measureGroupRef,
@@ -233,11 +263,25 @@ export function TopoModel({
     // Phase 5 (ADR-025): TopoModel only mounts after `state.importedScene` is
     // non-null, so terrain / contours / roads / landscape are no longer
     // pre-built procedurally on mount. The imported-scene effect below builds
-    // them from the bbox payload on first commit. The buildings group still
-    // gets created empty here so the buildings effect has a parent to populate.
+    // them from the bbox payload on first commit. The three building parent
+    // groups (ADR-038) are created empty here so the buildings effect has
+    // stable parents to populate by kind.
     const buildings = new THREE.Group();
+    buildings.userData.kind = "buildings";
     scene.add(buildings);
     buildingsGroupRef.current = buildings;
+    const landmarks = new THREE.Group();
+    landmarks.userData.kind = "landmarks";
+    scene.add(landmarks);
+    landmarksGroupRef.current = landmarks;
+    const towerBuildings = new THREE.Group();
+    towerBuildings.userData.kind = "towerBuildings";
+    scene.add(towerBuildings);
+    towerBuildingsGroupRef.current = towerBuildings;
+    // Snapshot the three parents into the array used by selection / measure
+    // raycasts. Stable for the scene lifetime — children rebuild but the
+    // parents stay the same.
+    buildingGroupsRef.current = [buildings, landmarks, towerBuildings];
 
     // Section ghost — a translucent unit plane scaled and oriented per-update
     // when "Hide back half" is off. Hidden by default; the section effect
@@ -303,8 +347,17 @@ export function TopoModel({
       window.removeEventListener("resize", onResize);
       clearPreview(scene, previewLineRef);
       clearMeasureGroup(scene, measureGroupRef);
+      // ADR-038: dispose all three building parents — generic, landmarks,
+      // and tower-kind. Same `rebuildBuildingsGroup(parent, [])` recipe
+      // releases each child group's geometry + materials uniformly.
       if (buildingsGroupRef.current) {
         rebuildBuildingsGroup(buildingsGroupRef.current, []);
+      }
+      if (landmarksGroupRef.current) {
+        rebuildBuildingsGroup(landmarksGroupRef.current, []);
+      }
+      if (towerBuildingsGroupRef.current) {
+        rebuildBuildingsGroup(towerBuildingsGroupRef.current, []);
       }
       // Dispose terrain / contours / roads geometries + materials. The
       // [importedScene] effect's cleanup only resets the height function; the
@@ -345,16 +398,34 @@ export function TopoModel({
     };
   }, []);
 
+  // ADR-038: visibility for each detail-flag-derived feature owns its own
+  // effect now. Pre-ADR-038 walls + monuments + landmark/tower-kind buildings
+  // piggybacked on `showBuildings`, plazas piggybacked on `showParks` — see
+  // ADR-037 §2 for the deferred-decision context this closes.
   useEffect(() => {
     if (buildingsGroupRef.current) buildingsGroupRef.current.visible = showBuildings;
-    // Phase B (ADR-036): walls + monuments piggyback on the Buildings layer
-    // toggle for now. They share that toggle because they're structurally
-    // building-adjacent (city walls, towers, memorials read with buildings),
-    // and adding `vis.walls` / `vis.monuments` to VisState would touch
-    // DefaultPanel + App.tsx + StatusBar — out of scope for Phase B.
-    if (wallsGroupRef.current) wallsGroupRef.current.visible = showBuildings;
-    if (monumentsGroupRef.current) monumentsGroupRef.current.visible = showBuildings;
   }, [showBuildings]);
+
+  useEffect(() => {
+    if (landmarksGroupRef.current) landmarksGroupRef.current.visible = showLandmarks;
+  }, [showLandmarks]);
+
+  // Monuments layer covers two scene branches: standalone marker meshes
+  // (memorials, obelisks) and tower-kind buildings (man_made=tower). Both
+  // arrive under the Monuments import toggle, so their layer toggle hides
+  // both in lockstep — the user-mental-model rule from the planning fork.
+  useEffect(() => {
+    if (monumentsGroupRef.current) monumentsGroupRef.current.visible = showMonuments;
+    if (towerBuildingsGroupRef.current) towerBuildingsGroupRef.current.visible = showMonuments;
+  }, [showMonuments]);
+
+  useEffect(() => {
+    if (wallsGroupRef.current) wallsGroupRef.current.visible = showWalls;
+  }, [showWalls]);
+
+  useEffect(() => {
+    if (plazasGroupRef.current) plazasGroupRef.current.visible = showPlazas;
+  }, [showPlazas]);
 
   useEffect(() => {
     if (roadsGroupRef.current) roadsGroupRef.current.visible = showRoads;
@@ -565,19 +636,22 @@ export function TopoModel({
       );
       landscapeGroups.trees.visible = showTrees;
       landscapeGroups.parks.visible = showParks;
+      landscapeGroups.plazas.visible = showPlazas;
       landscapeGroups.water.visible = showWater;
       scene.add(landscapeGroups.root);
       landscapeGroupRef.current = landscapeGroups.root;
       treesGroupRef.current = landscapeGroups.trees;
       parksGroupRef.current = landscapeGroups.parks;
+      plazasGroupRef.current = landscapeGroups.plazas;
       waterGroupRef.current = landscapeGroups.water;
       console.log(`[perf mesh] landscape: ${(performance.now() - tLandscape).toFixed(0)}ms`);
 
-      // 6b. Phase B (ADR-036): rebuild walls + monuments groups gated by
-      //     the Walls / Monuments toggles. Both arrays default to `[]` in
-      //     the orchestrator when the toggle is OFF, so the build helpers
-      //     return empty groups — no acquireMaterial, no scene noise.
-      //     Visibility piggybacks on `showBuildings` (see effect above).
+      // 6b. Rebuild walls + monuments groups gated by the Walls / Monuments
+      //     toggles. Both arrays default to `[]` in the orchestrator when
+      //     the toggle is OFF, so the build helpers return empty groups —
+      //     no acquireMaterial, no scene noise. ADR-038: walls and monuments
+      //     own their visibility flags; pre-ADR-038 they piggybacked on
+      //     `showBuildings`.
       const tWalls = performance.now();
       const oldWalls = wallsGroupRef.current;
       if (oldWalls) {
@@ -588,7 +662,7 @@ export function TopoModel({
       const wallsArr = state.importedScene!.walls ?? [];
       if (wallsArr.length > 0) {
         const newWalls = buildWallGroup(wallsArr);
-        newWalls.visible = showBuildings;
+        newWalls.visible = showWalls;
         scene.add(newWalls);
         wallsGroupRef.current = newWalls;
       }
@@ -604,7 +678,7 @@ export function TopoModel({
       const monumentsArr = state.importedScene!.monuments ?? [];
       if (monumentsArr.length > 0) {
         const newMonuments = buildMonumentGroup(monumentsArr);
-        newMonuments.visible = showBuildings;
+        newMonuments.visible = showMonuments;
         scene.add(newMonuments);
         monumentsGroupRef.current = newMonuments;
       }
@@ -665,19 +739,51 @@ export function TopoModel({
   }, [state.importedScene]);
 
   useEffect(() => {
-    if (!buildingsGroupRef.current) return;
+    const generic = buildingsGroupRef.current;
+    const landmarks = landmarksGroupRef.current;
+    const towers = towerBuildingsGroupRef.current;
+    if (!generic || !landmarks || !towers) return;
     const tRebuild = performance.now();
-    rebuildBuildingsGroup(buildingsGroupRef.current, state.buildings);
-    console.log(
-      `[perf buildings] rebuild ${state.buildings.length} buildings: ${(performance.now() - tRebuild).toFixed(0)}ms`,
+    // ADR-038: partition by Building.kind into the three sibling parents.
+    // Buildings without a `kind` (Draw-tool-created) route to the generic
+    // bucket. The split happens at this orchestration boundary so
+    // buildBuildingGroup itself stays unchanged.
+    const genericBuildings = state.buildings.filter(
+      (b) => !isLandmarkKind(b.kind) && !isTowerKind(b.kind),
     );
-    buildingsGroupRef.current.visible = showBuildings;
-    applySelectionHighlight(buildingsGroupRef.current, state.selectedId);
-  }, [state.buildings, showBuildings, state.selectedId]);
+    const landmarkBuildings = state.buildings.filter((b) =>
+      isLandmarkKind(b.kind),
+    );
+    const towerBuildings = state.buildings.filter((b) =>
+      isTowerKind(b.kind),
+    );
+    rebuildBuildingsGroup(generic, genericBuildings);
+    rebuildBuildingsGroup(landmarks, landmarkBuildings);
+    rebuildBuildingsGroup(towers, towerBuildings);
+    console.log(
+      `[perf buildings] rebuild ${state.buildings.length} buildings (${genericBuildings.length} generic / ${landmarkBuildings.length} landmark / ${towerBuildings.length} tower): ${(performance.now() - tRebuild).toFixed(0)}ms`,
+    );
+    // Re-assert each parent's visibility — children rebuild but `.visible`
+    // sticks across rebuilds; this is defensive against future flows that
+    // might reset it.
+    generic.visible = showBuildings;
+    landmarks.visible = showLandmarks;
+    towers.visible = showMonuments;
+    applySelectionHighlight([generic, landmarks, towers], state.selectedId);
+  }, [
+    state.buildings,
+    showBuildings,
+    showLandmarks,
+    showMonuments,
+    state.selectedId,
+  ]);
 
   useEffect(() => {
-    if (!buildingsGroupRef.current) return;
-    applySelectionHighlight(buildingsGroupRef.current, state.selectedId);
+    const generic = buildingsGroupRef.current;
+    const landmarks = landmarksGroupRef.current;
+    const towers = towerBuildingsGroupRef.current;
+    if (!generic || !landmarks || !towers) return;
+    applySelectionHighlight([generic, landmarks, towers], state.selectedId);
   }, [state.selectedId]);
 
   // Section cut — wires `section` prop to the renderer's global clipping
@@ -763,11 +869,19 @@ export function TopoModel({
   useEffect(() => {
     if (!ready) return;
     if (!onSceneReady) return;
+    // ADR-038: walls + monuments + landmarks + plazas now go through the
+    // export pipeline as first-class groups, closing a pre-existing gap
+    // where wall + monument geometry never reached OBJ/DAE output.
     const sceneRefs = () => ({
       buildingsGroup: buildingsGroupRef.current,
+      landmarksGroup: landmarksGroupRef.current,
+      towerBuildingsGroup: towerBuildingsGroupRef.current,
+      wallsGroup: wallsGroupRef.current,
+      monumentsGroup: monumentsGroupRef.current,
       terrainMesh: terrainMeshRef.current,
       roadsGroup: roadsGroupRef.current,
       landscapeGroup: landscapeGroupRef.current,
+      plazasGroup: plazasGroupRef.current,
     });
     const handle: SceneExportHandle = {
       exportToObj: (opts) => exportSceneToObj(sceneRefs(), opts),

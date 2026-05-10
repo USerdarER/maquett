@@ -198,6 +198,65 @@ describe("buildLandscapeGroup — park vs water clipping", () => {
     }
   });
 
+  // ADR-038 — plazas are routed into their own subgroup separate from parks
+  // so the layer panel can toggle them independently. Pre-ADR-038 these
+  // meshes were merged into parksGroup; the regression target is the legacy
+  // mixed-bag behaviour.
+  it("emits plazas into a dedicated plazasGroup separate from parks", () => {
+    const park: LandscapeArea = {
+      kind: "park",
+      ring: [
+        [10, 10],
+        [40, 10],
+        [40, 40],
+        [10, 40],
+      ],
+    };
+    const plaza: LandscapeArea = {
+      kind: "plaza",
+      ring: [
+        [60, 60],
+        [90, 60],
+        [90, 90],
+        [60, 90],
+      ],
+    };
+    const groups = buildLandscapeGroup(
+      [park, plaza],
+      [],
+      { width: 100, height: 100 },
+    );
+    const parkMeshes: THREE.Mesh[] = [];
+    groups.parks.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) parkMeshes.push(obj);
+    });
+    const plazaMeshes: THREE.Mesh[] = [];
+    groups.plazas.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) plazaMeshes.push(obj);
+    });
+    expect(parkMeshes.length).toBeGreaterThan(0);
+    expect(plazaMeshes.length).toBeGreaterThan(0);
+    expect(groups.plazas.userData.kind).toBe("plazas");
+  });
+
+  it("plazasGroup is empty when no plaza areas are present", () => {
+    const park: LandscapeArea = {
+      kind: "park",
+      ring: [
+        [10, 10],
+        [90, 10],
+        [90, 90],
+        [10, 90],
+      ],
+    };
+    const groups = buildLandscapeGroup([park], [], { width: 100, height: 100 });
+    const plazaMeshes: THREE.Mesh[] = [];
+    groups.plazas.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) plazaMeshes.push(obj);
+    });
+    expect(plazaMeshes.length).toBe(0);
+  });
+
   // ADR-034 flat-mode regression: an earlier fix dropped small water entirely
   // in flat mode (`if (isFlat) break;` at the top of the small-water loop).
   // The spec table says small water should still render — pinned to Y=0 with

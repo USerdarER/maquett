@@ -49,6 +49,27 @@ export function MeshOptions({
           active={geometry.buildings}
           onClick={() => toggleGeometry("buildings")}
         />
+        {/* ADR-038: detail-flag features now reach the export pipeline.
+            Landmarks/Monuments/Walls default ON (typical city exports want
+            them); Plazas defaults OFF mirroring Trees. */}
+        <RowToggle
+          icon={<Icons.Roof size={13} />}
+          label="Landmarks"
+          active={geometry.landmarks}
+          onClick={() => toggleGeometry("landmarks")}
+        />
+        <RowToggle
+          icon={<Icons.Annotate size={13} />}
+          label="Monuments"
+          active={geometry.monuments}
+          onClick={() => toggleGeometry("monuments")}
+        />
+        <RowToggle
+          icon={<Icons.Section size={13} />}
+          label="Walls"
+          active={geometry.walls}
+          onClick={() => toggleGeometry("walls")}
+        />
         <RowToggle
           icon={<Icons.Terrain size={13} />}
           label="Terrain mesh"
@@ -60,6 +81,12 @@ export function MeshOptions({
           label="Roads"
           active={geometry.roads}
           onClick={() => toggleGeometry("roads")}
+        />
+        <RowToggle
+          icon={<Icons.Plan size={13} />}
+          label="Plazas"
+          active={geometry.plazas}
+          onClick={() => toggleGeometry("plazas")}
         />
         <RowToggle
           icon={<Icons.Tree size={13} />}

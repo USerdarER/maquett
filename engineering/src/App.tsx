@@ -39,7 +39,13 @@ import { ImportLanding } from "./ui/import/ImportLanding";
 
 const ALL_VISIBLE: VisState = {
   buildings: true,
+  // ADR-038: each detail-flag-derived family gets its own visibility entry so
+  // the layer panel can hide e.g. landmarks without dimming generic buildings.
+  landmarks: true,
+  monuments: true,
+  walls: true,
   roads: true,
+  plazas: true,
   terrain: true,
   contours: true,
   trees: true,
