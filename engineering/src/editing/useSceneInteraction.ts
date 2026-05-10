@@ -13,7 +13,10 @@ export type SceneInteractionRefs = {
   domElement: RefObject<HTMLElement | null>;
   camera: RefObject<THREE.PerspectiveCamera | THREE.OrthographicCamera | null>;
   scene: RefObject<THREE.Scene | null>;
-  buildingsGroup: RefObject<THREE.Group | null>;
+  // Buildings are split across several parent groups (generic, landmarks,
+  // tower-kind) so each can be hidden independently per ADR-038. Selection
+  // and measure raycasts iterate the whole array.
+  buildingGroups: RefObject<readonly THREE.Group[] | null>;
   terrainMesh: RefObject<THREE.Mesh | null>;
   previewLine: MutableRefObject<THREE.Line | null>;
   measureGroup: MutableRefObject<THREE.Group | null>;
@@ -41,22 +44,22 @@ export function useSceneInteraction(
     const domElement = refs.domElement.current;
     const camera = refs.camera.current;
     const scene = refs.scene.current;
-    const buildingsGroup = refs.buildingsGroup.current;
+    const buildingGroups = refs.buildingGroups.current;
     const terrainMesh = refs.terrainMesh.current;
-    if (!domElement || !camera || !scene || !buildingsGroup || !terrainMesh) return;
+    if (!domElement || !camera || !scene || !buildingGroups || !terrainMesh) return;
 
     const onClick = (ev: MouseEvent) => {
       if (ev.button !== 0) return;
       const s = latestStateRef.current;
       if (s.mode === "idle") {
-        const id = pickBuildingId(ev, domElement, camera, buildingsGroup);
+        const id = pickBuildingId(ev, domElement, camera, buildingGroups);
         if (id) dispatch({ type: "select", id });
         else if (s.selectedId !== null) dispatch({ type: "deselect" });
       } else if (s.mode === "draw") {
         const point = pickGroundPoint(ev, domElement, camera, terrainMesh);
         if (point) dispatch({ type: "addDrawPoint", point });
       } else if (s.mode === "measure") {
-        const point = pickPoint3D(ev, domElement, camera, [terrainMesh, buildingsGroup]);
+        const point = pickPoint3D(ev, domElement, camera, [terrainMesh, ...buildingGroups]);
         if (point) dispatch({ type: "addMeasurePoint", point });
       }
     };
@@ -73,7 +76,7 @@ export function useSceneInteraction(
         return;
       }
       if (s.mode === "measure" && s.measurePoints.length === 1) {
-        const point = pickPoint3D(ev, domElement, camera, [terrainMesh, buildingsGroup]);
+        const point = pickPoint3D(ev, domElement, camera, [terrainMesh, ...buildingGroups]);
         if (!point) return;
         clearMeasureGroup(scene, refs.measureGroup);
         const group = buildMeasureGroup(s.measurePoints[0], point);

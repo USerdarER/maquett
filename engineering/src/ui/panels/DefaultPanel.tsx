@@ -27,10 +27,21 @@ import { RowToggle } from "../widgets/RowToggle";
 import { PanelShell } from "./PanelShell";
 import { useEditState } from "../../editing/useEditState";
 import { formatBboxCenter } from "../format";
+import { isLandmarkKind, isTowerKind } from "../../scene/buildings";
 
+// ADR-038: the 4 detail-flag features that produce separable scene objects
+// (Landmarks, Monuments, Walls, Plazas) graduate from import-only flags to
+// first-class layer rows so they can be toggled independently of Buildings
+// and Greenery. The 3 modifier flags (Roof shapes / Courtyards / Terrain
+// hug) remain import-only — they bake into building geometry, so they have
+// no separable scene object to attach a visibility toggle to.
 export type LayerId =
   | "buildings"
+  | "landmarks"
+  | "monuments"
+  | "walls"
   | "roads"
+  | "plazas"
   | "terrain"
   | "contours"
   | "trees"
@@ -49,9 +60,17 @@ type DefaultPanelProps = {
   setSun: (next: SunState) => void;
 };
 
+// Order: structural cluster first (buildings → walls), then transport
+// (roads), surfaces sitting on terrain (plazas), ground systems (terrain →
+// contours), planted/natural (trees → parks), and water last. Mirrors the
+// existing top-down "what to see" mental model.
 const LAYER_ORDER: readonly LayerId[] = [
   "buildings",
+  "landmarks",
+  "monuments",
+  "walls",
   "roads",
+  "plazas",
   "terrain",
   "contours",
   "trees",
@@ -61,7 +80,11 @@ const LAYER_ORDER: readonly LayerId[] = [
 
 const LAYER_ICONS: Record<LayerId, ReactNode> = {
   buildings: <Icons.Building size={14} />,
+  landmarks: <Icons.Roof size={14} />,
+  monuments: <Icons.Annotate size={14} />,
+  walls: <Icons.Section size={14} />,
   roads: <Icons.Road size={14} />,
+  plazas: <Icons.Plan size={14} />,
   terrain: <Icons.Terrain size={14} />,
   contours: <Icons.Layers size={14} />,
   trees: <Icons.Tree size={14} />,
@@ -71,7 +94,11 @@ const LAYER_ICONS: Record<LayerId, ReactNode> = {
 
 const LAYER_LABELS: Record<LayerId, string> = {
   buildings: "Buildings",
+  landmarks: "Landmarks",
+  monuments: "Monuments",
+  walls: "Walls",
   roads: "Roads",
+  plazas: "Plazas",
   terrain: "Terrain",
   contours: "Contour Lines",
   trees: "Trees",
@@ -99,9 +126,31 @@ export function DefaultPanel({
   const bboxLabel = formatBboxCenter(scene.bbox);
   const subtitle = `${bboxLabel} · ${sideW.toFixed(0)}m × ${sideH.toFixed(0)}m · ${area.toLocaleString()} m²`;
 
+  // ADR-038: counts split by Building.kind so the Buildings row reports only
+  // generic buildings, Landmarks groups historic/religious/landmark kinds,
+  // and Monuments combines tower-kind buildings with the standalone monument
+  // markers (memorials, obelisks). Buildings created by the Draw tool have
+  // no `kind` set and route to Buildings (generic) by default. Predicates
+  // are imported from `scene/buildings.ts` so the panel and the TopoModel
+  // partition can never disagree on what counts as a landmark or a tower.
+  const genericBuildingCount = state.buildings.filter(
+    (b) => !isLandmarkKind(b.kind) && !isTowerKind(b.kind),
+  ).length;
+  const landmarkBuildingCount = state.buildings.filter((b) =>
+    isLandmarkKind(b.kind),
+  ).length;
+  const towerBuildingCount = state.buildings.filter((b) =>
+    isTowerKind(b.kind),
+  ).length;
+  const monumentMarkerCount = scene.monuments?.length ?? 0;
+
   const counts: Record<LayerId, ReactNode> = {
-    buildings: state.buildings.length,
+    buildings: genericBuildingCount,
+    landmarks: landmarkBuildingCount,
+    monuments: monumentMarkerCount + towerBuildingCount,
+    walls: scene.walls?.length ?? 0,
     roads: scene.roadPaths.length,
+    plazas: scene.landscape?.filter((a) => a.kind === "plaza").length ?? 0,
     terrain: 1,
     contours: "1m",
     trees: scene.trees?.length ?? 0,

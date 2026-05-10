@@ -14,11 +14,11 @@ import {
 import type { LandscapeArea, TreePoint } from "../geo/types";
 
 /**
- * Handles to the parent landscape group plus its three named subgroups —
+ * Handles to the parent landscape group plus its four named subgroups —
  * one per layer-panel toggle. The parent (`root`) is what gets added to the
  * scene and what disposal/export traverse. Each child subgroup carries
- * `userData.kind = "trees" | "parks" | "water"` and exists so callers can
- * flip `.visible` independently per layer.
+ * `userData.kind = "trees" | "parks" | "plazas" | "water"` and exists so
+ * callers can flip `.visible` independently per layer (ADR-038).
  */
 export type LandscapeGroups = {
   /** Parent group — add this to the scene; dispose this on unmount. */
@@ -27,6 +27,8 @@ export type LandscapeGroups = {
   trees: THREE.Group;
   /** Subgroup containing park draped polygons. */
   parks: THREE.Group;
+  /** Subgroup containing plaza draped polygons (paved squares, marketplaces). */
+  plazas: THREE.Group;
   /** Subgroup containing flat water slab meshes. */
   water: THREE.Group;
 };
@@ -91,32 +93,40 @@ export function buildLandscapeGroup(
 
   const parksGroup = new THREE.Group();
   parksGroup.userData.kind = "parks";
+  const plazasGroup = new THREE.Group();
+  plazasGroup.userData.kind = "plazas";
   const waterGroup = new THREE.Group();
   waterGroup.userData.kind = "water";
   const treesGroup = new THREE.Group();
   treesGroup.userData.kind = "trees";
 
-  // Park slabs and water slabs are built together inside buildAreaSlabs so
+  // Park, plaza, and water slabs are built together inside buildAreaSlabs so
   // that park triangles whose vertices fall inside any water polygon can be
   // dropped (the water rings are the carving inputs). buildAreaSlabs returns
-  // the two sets separately so we can route them into different subgroups.
+  // the three sets separately so we can route them into different subgroups
+  // — plazas split off their own group per ADR-038 so the layer panel can
+  // toggle them independently of parks.
   if (areas.length > 0 || (carvings && carvings.length > 0)) {
-    const { parks: parkChildren, water: waterChildren } = buildAreaSlabs(
-      areas,
-      bounds,
-      carvings ?? [],
-      isFlat ?? false,
-    );
+    const { parks: parkChildren, plazas: plazaChildren, water: waterChildren } =
+      buildAreaSlabs(areas, bounds, carvings ?? [], isFlat ?? false);
     for (const m of parkChildren) parksGroup.add(m);
+    for (const m of plazaChildren) plazasGroup.add(m);
     for (const m of waterChildren) waterGroup.add(m);
   }
   if (trees.length > 0) treesGroup.add(buildTreeInstances(trees));
 
   root.add(parksGroup);
+  root.add(plazasGroup);
   root.add(waterGroup);
   root.add(treesGroup);
 
-  return { root, trees: treesGroup, parks: parksGroup, water: waterGroup };
+  return {
+    root,
+    trees: treesGroup,
+    parks: parksGroup,
+    plazas: plazasGroup,
+    water: waterGroup,
+  };
 }
 
 /**
@@ -271,7 +281,7 @@ function buildAreaSlabs(
   // flows through `carvings` at surfaceY=0. Park-hole subtraction runs
   // unconditionally, so small water shows through park holes correctly.
   isFlat: boolean,
-): { parks: THREE.Mesh[]; water: THREE.Mesh[] } {
+): { parks: THREE.Mesh[]; plazas: THREE.Mesh[]; water: THREE.Mesh[] } {
   const parkMat = new THREE.MeshStandardMaterial({
     color: theme.park,
     roughness: 0.95,
@@ -422,13 +432,15 @@ function buildAreaSlabs(
     parkMeshes.push(mesh);
   }
 
-  // Phase B (ADR-036): plaza meshes — clipped + draped just like parks, but
-  // with the warm-stone material and no water-ring subtraction (plazas don't
-  // host fountains/ponds in this dataset's coverage; if a future plaza
-  // overlaps a small water polygon, we'd subtract here too). Pushed into
-  // `parkMeshes` so they share the parks subgroup → same `vis.parks` toggle,
-  // matching the spec's "piggyback on `vis.parks`" decision. Splitting into
-  // a dedicated `vis.plazas` flag is a separate UI change.
+  // ADR-038: plaza meshes — clipped + draped just like parks, but with the
+  // warm-stone material and no water-ring subtraction (plazas don't host
+  // fountains/ponds in this dataset's coverage; if a future plaza overlaps a
+  // small water polygon, we'd subtract here too). Routed into a dedicated
+  // `plazaMeshes` array so the parent groups separate them from parks; the
+  // Plazas layer toggle then flips visibility independently of Greenery.
+  // (Pre-ADR-038 these were appended to `parkMeshes` and rode the parks
+  // visibility toggle — see ADR-037 §2's deferred decision, now closed.)
+  const plazaMeshes: THREE.Mesh[] = [];
   for (const area of areas) {
     if (area.kind !== "plaza") continue;
     const ring = bboxClipper
@@ -438,10 +450,10 @@ function buildAreaSlabs(
     const mesh = buildDrapedPolygon({ kind: "plaza", ring }, plazaMat, []);
     if (!mesh) continue;
     mesh.receiveShadow = true;
-    parkMeshes.push(mesh);
+    plazaMeshes.push(mesh);
   }
 
-  return { parks: parkMeshes, water: waterMeshes };
+  return { parks: parkMeshes, plazas: plazaMeshes, water: waterMeshes };
 }
 
 /**

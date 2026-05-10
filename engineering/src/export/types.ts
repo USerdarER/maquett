@@ -39,12 +39,20 @@ export type ExportFormatGroup = {
   formats: ExportFormat[];
 };
 
-// Which of the four scene families the user wants in the export. Mirrors the
-// design's Geometry section: Buildings / Terrain mesh / Roads / Trees & greenery.
+// Which scene families the user wants in the export. ADR-038 adds dedicated
+// flags for the four detail-flag features that were promoted to first-class
+// scene groups (Landmarks, Monuments, Walls, Plazas) — pre-ADR-038 walls
+// and monuments never reached the export pipeline at all because they
+// weren't in `ExportSceneRefs`. The Plazas flag controls plaza slabs
+// independently of Trees & greenery (parks).
 export type GeometryFlags = {
   buildings: boolean;
+  landmarks: boolean;
+  monuments: boolean;
+  walls: boolean;
   terrain: boolean;
   roads: boolean;
+  plazas: boolean;
   trees: boolean;
 };
 

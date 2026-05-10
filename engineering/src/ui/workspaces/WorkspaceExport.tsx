@@ -39,8 +39,17 @@ import {
 
 const INITIAL_GEOMETRY: GeometryFlags = {
   buildings: true,
+  // ADR-038: Landmarks/Monuments/Walls default ON because they're typically
+  // the part of a city the architect actually wants in their export
+  // (Sultanahmet without Hagia Sophia is a strange object). Plazas default
+  // OFF mirroring trees — they're a "designed surface" layer that not
+  // every workflow wants in an OBJ.
+  landmarks: true,
+  monuments: true,
+  walls: true,
   terrain: true,
   roads: true,
+  plazas: false,
   trees: false,
 };
 
@@ -84,7 +93,14 @@ export function WorkspaceExport({ sceneExportHandle }: Props) {
   }
 
   const anyGeometryActive =
-    geometry.buildings || geometry.terrain || geometry.roads || geometry.trees;
+    geometry.buildings ||
+    geometry.landmarks ||
+    geometry.monuments ||
+    geometry.walls ||
+    geometry.terrain ||
+    geometry.roads ||
+    geometry.plazas ||
+    geometry.trees;
   const canExport = sceneExportHandle !== null && anyGeometryActive;
 
   const handleExport = () => {
