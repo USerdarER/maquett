@@ -609,7 +609,14 @@ export function osmFeaturesToBuildings(
     isPart: boolean,
     relationInners: Array<Array<[number, number]>>,
   ): void => {
-    const kind = deriveBuildingKind(tags, detail);
+    // ADR-038 follow-up: kind-derivation is for top-level features only.
+    // `building:part` sub-features inherit `kind=generic` so the layer
+    // router parents them under "buildings" — they're sub-components of
+    // a larger feature, not landmarks/monuments in their own right at
+    // the import level. Pavillon Eiffel and Pavillon Ferrié (parts on
+    // the Tour Eiffel's 1st-floor platform tagged `tourism=attraction`)
+    // were the surfaced case.
+    const kind = isPart ? "generic" : deriveBuildingKind(tags, detail);
     if (isPart) {
       // OSM Simple-3D-Buildings: `height` is the top of the part above ground,
       // `min_height` is where it starts. The part's own extrusion is the

@@ -202,6 +202,46 @@ describe("osmFeaturesToBuildings", () => {
     expect(buildings[0].baseY).toBe(4);
     expect(buildings[0].height).toBe(53);
   });
+
+  // ADR-038 follow-up: kind-derivation runs only on top-level features.
+  // `building:part` sub-features always inherit `kind=generic` so they
+  // ride the parent's layer routing rather than getting their own.
+  // Surfaced on the Tour Eiffel: Pavillon Eiffel and Pavillon Ferrié
+  // (ways 308145258 / 308145259) are tagged `tourism=attraction` AND
+  // `building:part=yes`, so pre-fix they routed to the Landmarks layer
+  // even though they're tiny structures sitting on the tower's 1st-floor
+  // platform — a sub-feature of the larger landmark, not a landmark in
+  // its own right at the import level.
+  it("inherits kind=generic on building:part features (no kind-derivation on parts)", () => {
+    const fixture = {
+      elements: [
+        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
+        { type: "node", id: 2, lat: 0.0001, lon: 0.0009 },
+        { type: "node", id: 3, lat: 0.0009, lon: 0.0009 },
+        { type: "node", id: 4, lat: 0.0009, lon: 0.0001 },
+        {
+          type: "way",
+          id: 100,
+          nodes: [1, 2, 3, 4, 1],
+          // Mirrors Pavillon Eiffel (way 308145258): a part on the 1st-floor
+          // platform tagged `tourism=attraction`.
+          tags: {
+            "building:part": "yes",
+            tourism: "attraction",
+            min_height: "57.63",
+            height: "64",
+          },
+        },
+      ],
+    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
+
+    const buildings = osmFeaturesToBuildings(fixture, proj, detail);
+    expect(buildings).toHaveLength(1);
+    // Pre-fix: kind === "landmark" (deriveBuildingKind matched
+    // tourism=attraction). Post-fix: kind stays undefined — parts always
+    // inherit generic so the layer router parents them under "buildings".
+    expect(buildings[0].kind).toBeUndefined();
+  });
 });
 
 describe("osmFeaturesToRoadPaths", () => {
