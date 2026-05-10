@@ -609,7 +609,14 @@ export function osmFeaturesToBuildings(
     isPart: boolean,
     relationInners: Array<Array<[number, number]>>,
   ): void => {
-    const kind = deriveBuildingKind(tags, detail);
+    // ADR-038 follow-up: kind-derivation is for top-level features only.
+    // `building:part` sub-features inherit `kind=generic` so the layer
+    // router parents them under "buildings" — they're sub-components of
+    // a larger feature, not landmarks/monuments in their own right at
+    // the import level. Pavillon Eiffel and Pavillon Ferrié (parts on
+    // the Tour Eiffel's 1st-floor platform tagged `tourism=attraction`)
+    // were the surfaced case.
+    const kind = isPart ? "generic" : deriveBuildingKind(tags, detail);
     if (isPart) {
       // OSM Simple-3D-Buildings: `height` is the top of the part above ground,
       // `min_height` is where it starts. The part's own extrusion is the
@@ -674,7 +681,20 @@ export function osmFeaturesToBuildings(
 
   for (const el of resp.elements) {
     const tags = el.tags ?? {};
-    const isPart = !!tags["building:part"];
+    // OSM convention: `building:part=no` is the explicit opt-out used on
+    // Simple-3D-Buildings parent envelopes ("this is NOT a part"). Any
+    // other value — `yes`, `roof` (skillion sections of complex parts,
+    // 8 of these on the Tour Eiffel alone), or future variants — is a
+    // part. A naive `!!tags["building:part"]` was truthy for the literal
+    // "no" and routed envelopes (Tour Eiffel way 5013364: `=no`,
+    // `height=330`, `tourism=attraction`) into the part branch, where
+    // they bypassed the cover test and overlapped their real parts. A
+    // strict `=== "yes"` swung too far the other way and dropped `=roof`
+    // entirely (no `building` tag → skipped by the gate below), removing
+    // the Tour Eiffel's 4–115 m skirts and leaving its upper hourglass
+    // visibly floating.
+    const partTag = tags["building:part"];
+    const isPart = partTag !== undefined && partTag !== "no";
     const isBuilding = !!tags["building"];
     // Phase B: admit ways tagged `man_made=tower|obelisk|chimney` when the
     // monuments toggle is on. These do not carry a `building` tag, so without
