@@ -51,16 +51,47 @@ export type BuildingKind =
   | "landmark"
   | "tower";
 
-// ADR-038 layer routing helpers. The "landmarks" layer covers historic,
-// religious, and palace/castle/tourism kinds (those that arrive under the
-// Landmarks import flag); "monuments" covers man_made=tower (those that
-// arrive under the Monuments flag). Generic and Draw-tool-created
-// buildings (`kind` undefined) fall through to the Buildings layer.
+// ADR-038 layer routing. The "landmarks" layer covers historic, religious,
+// and palace/castle/tourism kinds (those that arrive under the Landmarks
+// import flag); "monuments" covers man_made=tower (those that arrive under
+// the Monuments flag). Generic and Draw-tool-created buildings (`kind`
+// undefined) fall through to the Buildings layer.
+export type BuildingLayer = "buildings" | "landmarks" | "monuments";
+
+// Single source of truth for the partition. `isLandmarkKind` and
+// `isTowerKind` (kept for call-site ergonomics — both are read-only
+// predicates the rebuild loop and the panel use) delegate to this. The
+// `_exhaustive: never` line is the load-bearing part: adding a new
+// `BuildingKind` literal without extending this switch fails
+// `npm run type-check` at compile time, so a new kind cannot silently
+// route to the generic bucket the way layerVisibility.test.ts's hand-
+// maintained `ALL_KINDS` array would otherwise let it.
+export function buildingKindLayer(
+  kind: BuildingKind | undefined,
+): BuildingLayer {
+  if (kind === undefined) return "buildings";
+  switch (kind) {
+    case "generic":
+      return "buildings";
+    case "historic":
+    case "religious":
+    case "landmark":
+      return "landmarks";
+    case "tower":
+      return "monuments";
+    default: {
+      const _exhaustive: never = kind;
+      void _exhaustive;
+      return "buildings";
+    }
+  }
+}
+
 export function isLandmarkKind(kind: BuildingKind | undefined): boolean {
-  return kind === "historic" || kind === "religious" || kind === "landmark";
+  return buildingKindLayer(kind) === "landmarks";
 }
 export function isTowerKind(kind: BuildingKind | undefined): boolean {
-  return kind === "tower";
+  return buildingKindLayer(kind) === "monuments";
 }
 
 // `name` added for Phase 3 Step 7 (Selection panel; wired at Step 11 per ADR-019).
