@@ -1,5 +1,5 @@
 import { bboxToProjection } from "./coordinateConvert";
-import { fetchElevationGrid } from "./elevationImport";
+import { fetchElevationGrid, flatElevationGrid } from "./elevationImport";
 import { isTimeoutError } from "./httpClient";
 import {
   fetchOsmData,
@@ -15,7 +15,7 @@ import {
   DEFAULT_GENERATION_MODE,
   ImportError,
 } from "./types";
-import type { BBox, DetailFlags, GenerationMode, ImportedScene } from "./types";
+import type { BBox, DetailFlags, ElevationGrid, GenerationMode, ImportedScene } from "./types";
 
 /**
  * Coarse progress phase reported back to the UI while an import is running.
@@ -90,15 +90,23 @@ export async function importFromBbox(
   // promise loses the Promise.all race surfaces a user-readable message.
   // Attaching .catch up-front also means a late rejection on the loser
   // never bubbles up as an unhandled promise rejection.
+  //
+  // Flat mode skips the elevation fetch entirely — the renderer ignores
+  // `elevationGrid` on flat scenes, so the 4 Open-Meteo GETs would be
+  // discarded work *and* a single point of failure (a 429 / outage would
+  // block a Flat import that doesn't need elevation data at all).
   const tElevation = performance.now();
-  const elevationPromise = fetchElevationGrid(bbox).catch((err) => {
-    throw new ImportError(
-      isTimeoutError(err)
-        ? "Elevation request timed out. Try a smaller area or try again later."
-        : "Could not fetch elevation data. Check your connection and try again.",
-      err,
-    );
-  });
+  const elevationPromise: Promise<ElevationGrid> =
+    mode === "flat"
+      ? Promise.resolve(flatElevationGrid(bbox))
+      : fetchElevationGrid(bbox).catch((err) => {
+          throw new ImportError(
+            isTimeoutError(err)
+              ? "Elevation request timed out. Try a smaller area or try again later."
+              : "Could not fetch elevation data. Check your connection and try again.",
+            err,
+          );
+        });
   const tOsm = performance.now();
   const osmPromise = fetchOsmData(bbox, detail).catch((err) => {
     throw new ImportError(
