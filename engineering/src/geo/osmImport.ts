@@ -345,8 +345,9 @@ function assembleRings(segments: number[][], context?: string): number[][] {
  *
  * Phase C (ADR-036) added the inner pass — pre-Phase-C this returned
  * outers only and the function was named `relationOuterRings`. Inners
- * feed `Building.holes` under `detail.courtyards`; landscape consumers
- * still ignore inners (separate ADR if we want park-with-pond holes).
+ * feed `Building.holes` (ADR-039 made this unconditional); landscape
+ * consumers still ignore inners (separate ADR if we want park-with-pond
+ * holes).
  *
  * Members with role !== "outer" / "inner" / "" are skipped. Empty role
  * on multipolygons is rare but legal — treated as outer (the existing
@@ -657,7 +658,10 @@ export function osmFeaturesToBuildings(
       const rd = roofDirectionFromTags(tags);
       if (rd !== undefined) opts.roofDirection = rd;
     }
-    if (detail.courtyards && relationInners.length > 0) {
+    if (relationInners.length > 0) {
+      // ADR-039: courtyards are unconditional default behaviour. Multipolygon
+      // inner rings always cut holes through the extruded geometry — no
+      // import-time flag.
       opts.holes = relationInners;
     }
     if (detail.terrainHugging) {
@@ -722,9 +726,10 @@ export function osmFeaturesToBuildings(
     if (el.type === "relation") {
       if (tags["type"] !== "multipolygon") continue;
       const { outers, inners } = relationRings(el, wayMap, nodeMap);
-      // Phase C (ADR-036): inners apply only to parent buildings — parts
-      // are stand-alone volumes, not multipolygons. The courtyard gate
-      // lives inside `handleRing` (it reads `detail.courtyards`).
+      // Phase C (ADR-036) / ADR-039: inners apply only to parent buildings
+      // — parts are stand-alone volumes, not multipolygons. Inner rings
+      // flow through `handleRing` directly to `Building.holes` (no flag
+      // gate after ADR-039).
       for (const ring of outers) {
         handleRing(ring, tags, isPart, isPart ? [] : inners);
       }

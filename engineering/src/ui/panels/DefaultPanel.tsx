@@ -32,9 +32,10 @@ import { isLandmarkKind, isTowerKind } from "../../scene/buildings";
 // ADR-038: the 4 detail-flag features that produce separable scene objects
 // (Landmarks, Monuments, Walls, Plazas) graduate from import-only flags to
 // first-class layer rows so they can be toggled independently of Buildings
-// and Greenery. The 3 modifier flags (Roof shapes / Courtyards / Terrain
-// hug) remain import-only — they bake into building geometry, so they have
-// no separable scene object to attach a visibility toggle to.
+// and Greenery. The remaining modifier flags (Roof shapes / Terrain hug)
+// remain import-only — they bake into building geometry, so they have no
+// separable scene object to attach a visibility toggle to. (Courtyards
+// was promoted out of the flags entirely in ADR-039 — always on now.)
 export type LayerId =
   | "buildings"
   | "landmarks"

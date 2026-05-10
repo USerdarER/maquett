@@ -1,6 +1,8 @@
 # Per-feature detail toggles in map import
 
-Spec for the `DETAIL` section in MapPicker — seven per-feature toggles that gate what the import fetches and how it renders. See [ADR-036](../../DECISIONS.md#adr-036--per-feature-detail-toggles-in-map-import-registry--plumbing-first) for the rationale and [#164](https://github.com/USerdarER/maquett/issues/164) for the tracking issue.
+Spec for the `DETAIL` section in MapPicker — six per-feature toggles that gate what the import fetches and how it renders. See [ADR-036](../../DECISIONS.md#adr-036--per-feature-detail-toggles-in-map-import-registry--plumbing-first) for the rationale and [#164](https://github.com/USerdarER/maquett/issues/164) for the tracking issue.
+
+> **2026-05-10 update:** The `courtyards` flag was promoted out of `DETAIL_FLAGS` and is now unconditional default behaviour — multipolygon inner rings always cut holes through the extruded geometry. See [ADR-039](../../DECISIONS.md#adr-039--always-generate-courtyards-drop-the-import-time-toggle) and [#184](https://github.com/USerdarER/maquett/issues/184). Six toggles remain in the panel.
 
 ## Why
 
@@ -10,7 +12,7 @@ Users want to dial each detail dimension up or down per import without committin
 
 ## Scope summary — what each toggle does
 
-Seven toggles, grouped into "what to fetch" and "how to render":
+Six toggles, grouped into "what to fetch" and "how to render":
 
 | Toggle | Adds OSM tags fetched | Rendering effect | Phase | Default |
 |---|---|---|---|---|
@@ -19,8 +21,9 @@ Seven toggles, grouped into "what to fetch" and "how to render":
 | **Walls** | `way["barrier"~"wall\|city_wall\|fence\|retaining_wall"]` | NEW `WallSegment[]` rendered as low extruded polyline (default 0.4 m thick × `height` tag or 3 m fallback) | B | OFF |
 | **Plazas** | `way["place"="square"]`, `way["highway"="pedestrian"]["area"="yes"]`, `way["amenity"="marketplace"]` | NEW `LandscapeArea.kind = "plaza"` rendered as flat slab with distinct material | B | OFF |
 | **Roof shapes** | (no new fetch — already in payload as `roof:shape`) | `buildRoofCap` extends to handle `gabled \| hipped \| mansard \| flat \| skillion`; applies to parent buildings, not just `building:part` | C | OFF |
-| **Courtyards** | (no new fetch — multipolygon inners already in payload) | `relationOuterRings` collects inners; passed to `THREE.Shape.holes` so courtyards become real holes | C | OFF |
 | **Terrain hug** | (no new fetch — uses existing height function) | Building extruder samples `getHeight(x,z)` per footprint vertex instead of centroid only | C | OFF |
+
+_(Courtyards retired from the registry by [ADR-039](../../DECISIONS.md#adr-039--always-generate-courtyards-drop-the-import-time-toggle) — multipolygon inner rings always cut real holes via `THREE.Shape.holes`, no toggle.)_
 
 ## Phased rollout
 
@@ -44,7 +47,6 @@ export const DETAIL_FLAGS = [
   { id: "walls",          label: "Walls",         description: "...", defaultValue: false },
   { id: "plazas",         label: "Plazas",        description: "...", defaultValue: false },
   { id: "roofShapes",     label: "Roof shapes",   description: "...", defaultValue: false },
-  { id: "courtyards",     label: "Courtyards",    description: "...", defaultValue: false },
   { id: "terrainHugging", label: "Terrain hug",   description: "...", defaultValue: false },
 ] as const satisfies readonly DetailFlagMeta[];
 
@@ -98,7 +100,6 @@ Each Phase C flag is gated behind its respective registry entry.
 | Walls | OFF | New geometry path; opt-in until Phase B's wall renderer has been visually confirmed against several bboxes. |
 | Plazas | OFF | Adds a new `LandscapeArea.kind`; opt-in to avoid surprising existing imports. |
 | Roof shapes | OFF | Phase C work; not yet implemented. |
-| Courtyards | OFF | Phase C work; donut footprints are a substantial visual change. |
 | Terrain hug | OFF | Phase C work; most expensive change to validate (replaces `ExtrudeGeometry`). |
 
 Re-import to switch — same contract as `GENERATION_MODE`. No persistence in v1.
@@ -137,7 +138,7 @@ No new performance guardrails needed. The existing 2 km × 2 km hard cap and "la
 
 1. `npm run type-check && npm run lint && npm run build` clean.
 2. Default-import parity: with all flags at their defaults (Landmarks ON, Monuments ON, rest OFF), import a bbox you've imported before; building count and rendering should be ≥ previous run with landmark-tagged buildings now distinguishable by tint.
-3. Each toggle changes the scene: for each of the 7 toggles, import the same Sultanahmet bbox once with the toggle OFF and once ON; capture before/after screenshots. Each toggle must produce a visible diff.
+3. Each toggle changes the scene: for each of the 6 toggles, import the same Sultanahmet bbox once with the toggle OFF and once ON; capture before/after screenshots. Each toggle must produce a visible diff. (Courtyards is no longer toggleable as of ADR-039 — verify by importing a multipolygon-with-courtyards bbox and confirming holes appear unconditionally.)
 4. No regressions in non-historic areas: import a residential suburb with all flags ON; confirm no errors, no missing buildings, no stuck import banner.
 5. Re-import flow: open editor, click "Import from map", verify toggle state persists across re-opens within the same session and resets on full reload (acceptable v1 behaviour).
 6. Accessibility: keyboard-navigate the new buttons (Tab + Enter); confirm `aria-checked` and `role="radio"` are correct via DevTools.

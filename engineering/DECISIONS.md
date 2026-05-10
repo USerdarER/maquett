@@ -1020,3 +1020,30 @@ The split is sized to the user's mental model: same checkbox in (import), same c
 
 **Status:** Accepted. 2026-05-10. Closes the deferred decision in ADR-037 §2. The four newly-promoted layers default ON in `ALL_VISIBLE`; export defaults are Landmarks/Monuments/Walls ON, Plazas OFF (mirrors Trees & greenery's existing default).
 
+## ADR-039 — Always generate courtyards (drop the import-time toggle)
+
+**Decision:** Remove `courtyards` from [`DETAIL_FLAGS`](engineering/src/geo/types.ts) so multipolygon inner rings always flow through to `Building.holes` and cut donut holes through the extruded geometry. The MapPicker DETAIL section drops from seven rows to six. The single gate at `osmFeaturesToBuildings` (`if (detail.courtyards && relationInners.length > 0) opts.holes = relationInners`) becomes `if (relationInners.length > 0) opts.holes = relationInners`. JSDoc on `Building.holes` and `BuildingOptions.holes` drops the "when `detail.courtyards` is on" clause; the [Phase-3 spec](engineering/docs/PHASE_3/detailFlagsSpec.md) drops the courtyards row from the toggle table, the registry example, and the defaults table; ADR-036 / ADR-037 / ADR-038 prose stays intact (they remain accurate at the time they were written).
+
+**Why:** Courtyards landed in [ADR-036](#adr-036--per-feature-detail-toggles-in-map-import-registry--plumbing-first) / [ADR-037](#adr-037--phase-bc-implementation-decisions-for-adr-036-detail-flags) as an opt-in flag (default OFF). Field use revealed the OFF state never produced useful output: an architectural massing model that renders a courtyard building as a filled box visibly misrepresents the structure. The toggle's purpose was to gate Phase-C geometry behind explicit user opt-in until the implementation had been validated against several Sultanahmet bboxes; that caution is no longer warranted now that the implementation has shipped and survived the [ADR-038](#adr-038--promote-adr-036-detail-features-to-first-class-layers) layer-promotion review. ADR-038 already promoted the four "produces separable scene objects" flags into first-class layers; this ADR closes the symmetric "always wanted" question for the courtyards modifier flag.
+[#184](https://github.com/USerdarER/maquett/issues/184) is the tracking issue.
+
+**Alternatives considered:**
+
+- *Keep the toggle, flip the default to ON.* Rejected — the toggle still occupies a row in the panel and invites the user to flip it OFF, which has no useful outcome. Defaulting ON only delays the cleanup and clutters the DETAIL section.
+
+- *Promote `courtyards` to a visibility layer, mirroring ADR-038.* Rejected — [ADR-038 §Alternatives](#adr-038--promote-adr-036-detail-features-to-first-class-layers) already considered and rejected this for `courtyards` / `roofShapes` / `terrainHugging`: a visibility toggle on courtyards would either need to rebuild every multipolygon building's geometry on flip (heavy) or do nothing visible (misleading UI). Courtyards modify the building's own geometry; they have no separable scene object to attach a `.visible` to. That reasoning still holds.
+
+- *Add a per-building override on `Building.holes` so users can clear holes for individual structures.* Out of scope — the user signal is "always on as a default," not "selectively suppress for some buildings." If demand surfaces later, a separate ADR can introduce an editing affordance without touching the import path.
+
+**Consequences:**
+
+- DETAIL section drops to six toggles (`landmarks`, `monuments`, `walls`, `plazas`, `roofShapes`, `terrainHugging`). The remaining six continue to behave as documented in ADR-036 / ADR-037.
+- `DetailFlags` type narrows. TypeScript surfaces every removed-key reference as a build error during the refactor — the registry-driven pattern (ADR-034) does its job. The single Phase-C gate in `osmImport.ts` becomes one fewer conditional.
+- `DEFAULT_DETAIL_FLAGS` parity in [`detailFlagsOffInvariant.test.ts`](engineering/src/geo/detailFlagsOffInvariant.test.ts) updates: the assertion that defaults produce no holes flips to "defaults produce holes for any multipolygon-with-inners fixture." The per-flag OFF invariant test for courtyards is deleted — there is no OFF state to invariant against.
+- `osmImport.test.ts`'s "Phase C — courtyards" describe loses its OFF case; the ON path becomes the unconditional behaviour assertion.
+- No persistence migration. `DEFAULT_DETAIL_FLAGS` is computed in-memory each import (ADR-025); no stored user setting carries the old `{ courtyards: false }` value.
+- ADR-038 §Consequences's deferred line ("Roof shapes / Courtyards / Terrain hug remain import-time options. If a future user signal demands toggling them post-import, a separate ADR can add them...") is partially closed by this ADR — for `courtyards` specifically. The user signal arrived as "the OFF state has no use case" rather than "we want to toggle post-import," so the resolution is removal rather than promotion. `roofShapes` and `terrainHugging` remain import-time options.
+- Rollback is two one-line reverts: re-add the registry entry in `types.ts` and restore the gate condition in `osmImport.ts`. Nothing else hangs off the flag, so the change is mechanically reversible.
+
+**Status:** Accepted. 2026-05-10. Closes [#184](https://github.com/USerdarER/maquett/issues/184).
+
