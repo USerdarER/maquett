@@ -777,7 +777,10 @@ export function TopoModel({
 
   useEffect(() => {
     if (!controlsRef.current) return;
-    const cursor = state.mode === "draw" || state.mode === "measure" ? "crosshair" : "grab";
+    const cursor =
+      state.mode === "draw" || state.mode === "measure" ? "crosshair"
+      : state.mode === "select" ? "default"
+      : "grab";
     controlsRef.current.setCursor(cursor);
   }, [state.mode]);
 
@@ -892,7 +895,7 @@ export function TopoModel({
         </div>
       </div>
 
-      {state.importedScene !== null && state.buildings.length === 0 && state.mode === "idle" && (
+      {state.importedScene !== null && state.buildings.length === 0 && state.mode !== "draw" && state.mode !== "measure" && (
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-dim font-mono text-xs tracking-[2px] pointer-events-none text-center">
           NO BUILDINGS
           <br />

@@ -131,10 +131,14 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, onSceneRead
   // over Selection per SPEC §Step 4 adapter rule). `key={state.selectedId}`
   // re-mounts SelectionPanel on selection change so its stub useState resets
   // (Step 7 contract).
+  //
+  // Select is the one tool that doesn't have its own ToolPanel — it exists
+  // to *produce* selections that drive SelectionPanel/DefaultPanel, so it
+  // falls through to the selection/default branches.
   const panel =
     tool === "help" ? (
       <ToolPanel tool="help" />
-    ) : tool != null ? (
+    ) : tool != null && tool !== "select" ? (
       <ToolPanel tool={tool} section={section} setSection={setSection} />
     ) : state.selectedId != null ? (
       <SelectionPanel key={state.selectedId} id={state.selectedId} />

@@ -51,7 +51,10 @@ export function useSceneInteraction(
     const onClick = (ev: MouseEvent) => {
       if (ev.button !== 0) return;
       const s = latestStateRef.current;
-      if (s.mode === "idle") {
+      // Selection requires explicit Select mode — entered via the rail's
+      // top icon or programmatically by dispatching `enterSelectMode`. In
+      // `idle` the canvas swallows clicks silently.
+      if (s.mode === "select") {
         const id = pickBuildingId(ev, domElement, camera, buildingGroups);
         if (id) dispatch({ type: "select", id });
         else if (s.selectedId !== null) dispatch({ type: "deselect" });

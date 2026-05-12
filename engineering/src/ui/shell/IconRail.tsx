@@ -1,8 +1,9 @@
-// Left icon rail (3D workspace) — 52 px column with 9 tools split by 2
-// dividers and 2 footer items (Help, Preferences). Active button shows
-// border-warm-edge + bg-warm-soft + a 2 px warm bar pinned at the left
-// edge. Hover reveals a label-plus-kbd tooltip via CSS group-hover (no
-// per-button useState).
+// Left icon rail (3D workspace) — 52 px column. The Select tool sits at
+// the top, separated from the authoring tools by a divider; below are 9
+// authoring tools split by 2 further dividers, then 2 footer items (Help,
+// Preferences). Active button shows border-warm-edge + bg-warm-soft + a
+// 2 px warm bar pinned at the left edge. Hover reveals a label-plus-kbd
+// tooltip via CSS group-hover (no per-button useState).
 //
 // Visual reference: design/handoff/editorPrototype/project/src/workspace-3d.jsx
 // (IconRail + RailButton, lines 5–75) and primitives.jsx (Kbd, lines 107–114).
@@ -11,9 +12,9 @@
 // Step 11 wires it into Workspace3D. The rail is intentionally
 // presentational — it emits raw `onPick(id)` clicks; the parent computes
 // the toggle rule (`tool === id ? null : id`) and bridges to the reducer
-// via `applyToolTransition` from toolMode.ts. Hotkey labels (B / E / R /
-// F / P / T / A / L / S / ? / ,) are display-only — keybindings.ts is
-// untouched in this phase.
+// via `applyToolTransition` from toolMode.ts. Hotkey labels (V / B / E /
+// R / F / P / T / A / L / S / ? / ,) are display-only — keybindings.ts
+// is untouched in this phase.
 
 import type { ReactNode } from "react";
 import { Icons } from "../icons";
@@ -28,6 +29,8 @@ type RailTool = {
 type RailItem = RailTool | { divider: true };
 
 const RAIL_TOOLS: readonly RailItem[] = [
+  { id: "select", icon: <Icons.Cursor size={16} />, label: "Select", kbd: "V" },
+  { divider: true },
   { id: "draw", icon: <Icons.Rect size={16} />, label: "Draw volume", kbd: "B" },
   { id: "extrude", icon: <Icons.Extrude size={16} />, label: "Extrude", kbd: "E" },
   { id: "reshape", icon: <Icons.Reshape size={16} />, label: "Reshape", kbd: "R" },

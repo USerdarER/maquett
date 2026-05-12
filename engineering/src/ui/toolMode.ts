@@ -11,6 +11,7 @@ import { useState } from "react";
 
 export type ActiveTool =
   | null
+  | "select"
   | "draw"
   | "extrude"
   | "reshape"
@@ -40,6 +41,8 @@ export function useActiveTool(): {
 export type ToolDispatch = (
   action:
     | { type: "deselect" }
+    | { type: "enterSelectMode" }
+    | { type: "cancelSelect" }
     | { type: "enterDrawMode" }
     | { type: "cancelDraw" }
     | { type: "enterMeasureMode" }
@@ -53,12 +56,20 @@ export type ToolDispatch = (
 //
 // SPEC table (verbatim):
 //
+//   prev=select,  next != select  → cancelSelect       (reducer no-ops if already idle;
+//                                                       cancelSelect also clears selectedId
+//                                                       so the right panel falls back to
+//                                                       Default / Site / Layers)
 //   prev=draw,    next != draw    → cancelDraw         (reducer no-ops if already idle)
 //   prev=measure, next != measure → cancelMeasure      (reducer no-ops if already idle)
+//   next=select                   → enterSelectMode    (selectedId preserved on entry, but
+//                                                       in practice it is always null here
+//                                                       because cancelSelect / cancelDraw /
+//                                                       cancelMeasure cleared it)
 //   next=draw                     → enterDrawMode      (reducer clears selectedId itself)
 //   next=measure                  → enterMeasureMode   (reducer clears selectedId itself)
-//   next=help                     → no further dispatch; selectedId persists (Help can
-//                                    open over a current selection — explicit exception)
+//   next=help                     → no further dispatch (selectedId is already null —
+//                                    selection only exists while mode === "select")
 //   next=null                     → cancellations above are sufficient
 //   next=any other stub           → deselect when selectedId !== null
 //                                    (extrude / reshape / roof / paint / terrain /
@@ -71,12 +82,16 @@ export function applyToolTransition(
 ): void {
   if (next === prev) return;
 
+  if (prev === "select") dispatch({ type: "cancelSelect" });
   if (prev === "draw") dispatch({ type: "cancelDraw" });
   if (prev === "measure") dispatch({ type: "cancelMeasure" });
 
   switch (next) {
     case null:
     case "help":
+      return;
+    case "select":
+      dispatch({ type: "enterSelectMode" });
       return;
     case "draw":
       dispatch({ type: "enterDrawMode" });

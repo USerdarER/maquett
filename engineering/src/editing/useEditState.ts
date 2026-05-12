@@ -4,7 +4,7 @@ import type { ImportedScene } from "../geo/types";
 
 export type Vec2 = [number, number];
 export type Vec3 = [number, number, number];
-export type EditMode = "idle" | "draw" | "measure";
+export type EditMode = "idle" | "select" | "draw" | "measure";
 
 export type EditState = {
   mode: EditMode;
@@ -24,6 +24,8 @@ export type EditAction =
   | { type: "select"; id: string }
   | { type: "deselect" }
   | { type: "deleteSelected" }
+  | { type: "enterSelectMode" }
+  | { type: "cancelSelect" }
   | { type: "enterDrawMode" }
   | { type: "cancelDraw" }
   | { type: "addDrawPoint"; point: Vec2 }
@@ -46,8 +48,28 @@ function clampFloors(n: number): number {
 export function reducer(state: EditState, action: EditAction): EditState {
   switch (action.type) {
     case "select": {
-      if (state.mode !== "idle") return state;
+      if (state.mode !== "select") return state;
       return { ...state, selectedId: action.id };
+    }
+    case "enterSelectMode": {
+      if (state.mode === "select") return state;
+      // selectedId is left untouched on entry — in practice it is always
+      // null at this point because the preceding cancelDraw / cancelMeasure
+      // / cancelSelect transitions cleared it.
+      return {
+        ...state,
+        mode: "select",
+        drawPoints: [],
+        measurePoints: [],
+        measureDistance: null,
+      };
+    }
+    case "cancelSelect": {
+      if (state.mode !== "select") return state;
+      // Leaving Select mode clears the selection too, so the right panel
+      // falls back to DefaultPanel (Site / Layers) instead of clinging to
+      // a selection the user can no longer act on.
+      return { ...state, mode: "idle", selectedId: null };
     }
     case "enterMeasureMode": {
       if (state.mode === "measure") return state;

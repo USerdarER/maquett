@@ -3,9 +3,11 @@
 // the old `DrawHint` and `MeasureHint`, which had separate top-centre hints
 // each with its own per-mode message branching (corner-1 vs corner-2;
 // live-distance vs final-distance). The new hint is a flat dictionary keyed
-// on `NonNullable<ActiveTool> | "select"` — picking a tool selects an entry,
-// `tool === null` falls back to the `select` entry, and the
-// `selectedId !== null` case overrides only that entry's message.
+// on `NonNullable<ActiveTool> | "idle"` — picking a tool selects that
+// entry; `tool === null` falls back to the `idle` entry ("pick a tool from
+// the rail"). The `SELECTED_MSG` override replaces the hint whenever a
+// building is selected; in practice this only fires while the user is in
+// Select mode, since selection is cleared on mode exit.
 //
 // Visual reference: design/handoff/editorPrototype/project/src/workspace-3d.jsx
 // (ContextHint, lines 77–106). Copy diverges from the prototype in two
@@ -29,7 +31,7 @@ import type { ActiveTool } from "../toolMode";
 
 type Props = {
   tool: ActiveTool;
-  /** Selected building id; only consulted when `tool === null` (the select branch). */
+  /** Selected building id; the SELECTED_MSG override fires whenever this is non-null. */
   selectedId: string | null;
 };
 
@@ -37,7 +39,8 @@ type Hint = { icon: ReactNode; msg: string };
 
 // Static dictionary — built once at module load. Each icon is a regular
 // React element so re-renders share the same instance.
-const HINTS: Record<NonNullable<ActiveTool> | "select", Hint> = {
+const HINTS: Record<NonNullable<ActiveTool> | "idle", Hint> = {
+  idle:     { icon: <Icons.Cursor   size={12} />, msg: "Pick a tool from the rail to start" },
   select:   { icon: <Icons.Cursor   size={12} />, msg: "Click a building to select  ·  Esc to clear" },
   draw:     { icon: <Icons.Rect     size={12} />, msg: "Click two corners to place a rectangular volume  ·  Esc to cancel" },
   extrude:  { icon: <Icons.Extrude  size={12} />, msg: "Click a face  ·  drag to push or pull" },
@@ -55,9 +58,11 @@ const HINTS: Record<NonNullable<ActiveTool> | "select", Hint> = {
 const SELECTED_MSG = "Building selected  ·  Delete to remove";
 
 export function ContextHint({ tool, selectedId }: Props) {
-  const key = tool ?? "select";
+  const key = tool ?? "idle";
   const base = HINTS[key];
-  const msg = key === "select" && selectedId !== null ? SELECTED_MSG : base.msg;
+  // Selection only exists in Select mode (cancelSelect clears it on exit),
+  // so the override naturally scopes to that state without an explicit gate.
+  const msg = selectedId !== null ? SELECTED_MSG : base.msg;
 
   return (
     <div className="pointer-events-none absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2.5 rounded-lg border border-stroke bg-[rgba(35,35,48,0.85)] px-3.5 py-2 font-mono text-[11px] tracking-[0.3px] text-accent backdrop-blur-[8px]">

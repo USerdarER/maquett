@@ -51,9 +51,15 @@ const anImportedScene = (buildings: Building[]): ImportedScene => ({
 // ---------------------------------------------------------------------------
 
 describe("select", () => {
-  it("sets selectedId in idle mode", () => {
-    const next = reducer(baseState(), { type: "select", id: "b1" });
+  it("sets selectedId in select mode", () => {
+    const next = reducer(baseState({ mode: "select" }), { type: "select", id: "b1" });
     expect(next.selectedId).toBe("b1");
+  });
+
+  it("is a no-op when mode is idle (selection requires explicit Select mode)", () => {
+    const state = baseState({ mode: "idle" });
+    const next = reducer(state, { type: "select", id: "b1" });
+    expect(next).toBe(state);
   });
 
   it("is a no-op when mode is draw", () => {
@@ -89,6 +95,46 @@ describe("deleteSelected", () => {
   it("is a no-op when nothing is selected", () => {
     const state = baseState({ buildings: [aBuilding("b1")] });
     expect(reducer(state, { type: "deleteSelected" })).toBe(state);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Select mode (explicit selection — user must click the rail Select icon)
+// ---------------------------------------------------------------------------
+
+describe("enterSelectMode", () => {
+  it("enters select mode and clears draw / measure state but preserves selectedId", () => {
+    const state = baseState({
+      selectedId: "b1",
+      drawPoints: [[1, 2]],
+      measurePoints: [[1, 2, 3]],
+      measureDistance: 5,
+    });
+    const next = reducer(state, { type: "enterSelectMode" });
+    expect(next.mode).toBe("select");
+    expect(next.selectedId).toBe("b1");
+    expect(next.drawPoints).toEqual([]);
+    expect(next.measurePoints).toEqual([]);
+    expect(next.measureDistance).toBeNull();
+  });
+
+  it("is a no-op when already in select mode (returns same reference)", () => {
+    const state = baseState({ mode: "select" });
+    expect(reducer(state, { type: "enterSelectMode" })).toBe(state);
+  });
+});
+
+describe("cancelSelect", () => {
+  it("returns to idle and clears selectedId", () => {
+    const state = baseState({ mode: "select", selectedId: "b1" });
+    const next = reducer(state, { type: "cancelSelect" });
+    expect(next.mode).toBe("idle");
+    expect(next.selectedId).toBeNull();
+  });
+
+  it("is a no-op outside select mode", () => {
+    const state = baseState({ mode: "idle" });
+    expect(reducer(state, { type: "cancelSelect" })).toBe(state);
   });
 });
 

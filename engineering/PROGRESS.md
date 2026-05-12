@@ -8,6 +8,8 @@ Living tracker. Update weekly.
 
 **Feature landed 2026-05-07:** [issue #148](https://github.com/USerdarER/maquett/issues/148) — Generation modes (3D / Flat). MapPicker has a 2-segment picker that decides how the scene is built; flat mode puts buildings, roads, parks, water and trees on a single Y=0 ground plane. ADR-034. Spec: `docs/generationModesSpec.md`.
 
+**Feature landed 2026-05-12:** Explicit `select` mode. Building selection is no longer always-on — a new Select icon at the top of the icon rail (`Icons.Cursor`, kbd `V`, display-only) enters Select mode; outside of it, canvas clicks do nothing. `EditMode` widens to `"idle" | "select" | "draw" | "measure"` with `idle` re-defined as the no-op default. Selection lives only inside Select mode — `cancelSelect` clears `selectedId` on exit so the right panel snaps back to Site / Layers. ADR-042.
+
 
 
 **Goal:** Continue replacing Phase 3's no-op tool stubs with real behaviour, ordered by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md §8`.
