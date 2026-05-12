@@ -1115,3 +1115,33 @@ Cone-family caps on `building:part` features (`pyramidal | conical | dome | onio
 
 **Status:** Accepted. 2026-05-12. Reverses Phase C of [ADR-036](#adr-036--per-feature-detail-toggles-in-map-import-registry--plumbing-first) and supersedes [ADR-037 §6 / §7](#adr-037--phase-bc-implementation-decisions-for-adr-036-detail-flags). Follows the [ADR-039](#adr-039--always-generate-courtyards-drop-the-import-time-toggle) / [ADR-040](#adr-040--fold-landmarks-and-monuments-back-into-the-buildings-layer) "drop the toggle" pattern.
 
+---
+
+## ADR-042 — Explicit `select` mode; `idle` becomes the no-op default
+
+**Decision:** Add a `Select` tool at the top of the icon rail and a fourth value (`"select"`) to [`EditMode`](engineering/src/editing/useEditState.ts). Building selection only fires while `mode === "select"`. The `"idle"` mode is now a true no-op — canvas clicks do nothing, no selection, no deselection. The `select` reducer guard at [useEditState.ts:49](engineering/src/editing/useEditState.ts) flips from `mode !== "idle"` to `mode !== "select"`. The click gate in [useSceneInteraction.ts:54](engineering/src/editing/useSceneInteraction.ts) flips the same way. `enterSelectMode` / `cancelSelect` mirror the draw / measure entry-exit pair, and `cancelSelect` **clears `selectedId`** on exit — selection only exists while `mode === "select"`, so leaving Select mode resets the right panel to the Default (Site / Layers) view.
+
+**Why:** Implicit selection (clicks-always-select when no tool is active) surprised users once the Phase 3 rail of explicit tools shipped: the rail invited the mental model "pick an intent before clicking", which the always-on selection contradicted. Future tools (Move, Multi-select, Reshape) all assume an explicit selection step anyway, so gating now avoids re-plumbing later. The `Icons.Cursor` glyph and the `select` hint copy were already in the codebase as Phase 3 scaffolding — the prior design implicitly treated "no tool" as "select tool" — so this ADR finishes that thought by making the two states distinct.
+
+Clearing selection on Select-mode exit (rather than persisting it) keeps the model coherent: the only way to *create* a selection is to be in Select mode, so the only state where one can exist is Select mode. The right panel's behaviour follows directly from that — leaving Select returns to Site / Layers, no clinging stale highlight.
+
+**Alternatives considered:**
+
+- *Gate by `ActiveTool === "select"` in the click handler, no `EditMode` change.* Would force threading `ActiveTool` down into `TopoModel` / `useSceneInteraction`, duplicating mode state. The existing `EditMode` + `applyToolTransition` bridge ([toolMode.ts:66](engineering/src/ui/toolMode.ts)) is the established pattern for Draw and Measure — extending it is one new enum value and one new transition row, vs. inventing a second mode-state plumbing.
+- *Boot in select mode (preserve current first-launch UX).* Contradicts the user intent ("clicks should do nothing until you pick an intent") and visually noisy — the Select button would glow from page load.
+- *Persist selection when leaving Select mode (Figma / SketchUp parity).* Initially shipped this way; reversed on user feedback. Leaving Select with a building still highlighted made the right panel stick on `SelectionPanel` after the tool was deactivated, which felt like a stale state. Snapping the panel back to Site / Layers on exit reads as a cleaner end-of-action signal. Delete remains available — but only while the user is in Select mode, which is when they can see the selection in the first place.
+
+**Consequences:**
+
+- [useEditState.ts](engineering/src/editing/useEditState.ts) gains `EditAction` variants `enterSelectMode` and `cancelSelect`; the `EditMode` union widens to include `"select"`; the `select` action's reducer guard inverts. Initial state is unchanged: `mode: "idle"`, `selectedId: null` — the app boots into the no-op state.
+- [useSceneInteraction.ts](engineering/src/editing/useSceneInteraction.ts)'s `onClick` reads the `select` branch where it used to read `idle`. The `idle` branch is implicit (no `else`) — clicks fall through silently.
+- [toolMode.ts](engineering/src/ui/toolMode.ts) adds `"select"` to `ActiveTool`, widens `ToolDispatch`, and adds matching `prev === "select" → cancelSelect` and `next === "select" → enterSelectMode` rows to `applyToolTransition`. The SPEC table comment is updated to document them.
+- [ContextHint.tsx](engineering/src/ui/shell/ContextHint.tsx)'s key fallback flips from `tool ?? "select"` to `tool ?? "idle"`. A new `idle` entry covers the "no tool active" state with "Pick a tool from the rail to start". The `SELECTED_MSG` override fires whenever `selectedId` is non-null — in practice only inside Select mode, since `cancelSelect` clears the selection on exit.
+- [IconRail.tsx](engineering/src/ui/shell/IconRail.tsx) prepends a `Select` entry + divider to `RAIL_TOOLS`. Uses the existing `Icons.Cursor` glyph and the conventional `V` keybinding label (display-only, matching the rest of the rail).
+- [keybindings.ts](engineering/src/editing/keybindings.ts)'s Esc handler is rewritten as an early-return chain (Esc handles one thing at a time). In Select mode, Esc is two-step: first Esc clears the selection, second Esc exits Select. Matches the layered-undo intuition users already have for Esc.
+- [TopoModel.tsx:895](engineering/src/scene/TopoModel.tsx) — the "NO BUILDINGS · Use Draw to add one" overlay was gated on `mode === "idle"`; it's now gated on `mode !== "draw" && mode !== "measure"` so it appears in both Idle and Select (it's about scene contents, not the active tool). The cursor logic at [TopoModel.tsx:780](engineering/src/scene/TopoModel.tsx) adds a `"default"` arrow cursor for Select mode (other modes unchanged: crosshair for draw / measure, grab elsewhere).
+- [useEditState.test.ts](engineering/src/editing/useEditState.test.ts) — the existing `select` test moves from `mode: "idle"` to `mode: "select"`; new `describe` blocks for `enterSelectMode` and `cancelSelect` mirror the draw / measure pair. Full vitest suite green.
+- No persistence or migration concerns. The reducer state is in-memory; everything reinitialises from `initialState` on reload.
+
+**Status:** Accepted. 2026-05-12.
+

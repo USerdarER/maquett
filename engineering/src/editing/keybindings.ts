@@ -17,8 +17,17 @@ export function useKeybindings(
     if (!enabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (state.mode === "draw") dispatch({ type: "cancelDraw" });
-        if (state.mode === "measure") dispatch({ type: "cancelMeasure" });
+        // Esc handles one thing at a time, in priority order.
+        if (state.mode === "draw") { dispatch({ type: "cancelDraw" }); return; }
+        if (state.mode === "measure") { dispatch({ type: "cancelMeasure" }); return; }
+        if (state.mode === "select") {
+          // Two-step exit: first Esc clears the selection, second Esc
+          // leaves Select mode. Matches the layered-undo intuition users
+          // already have for Esc.
+          if (state.selectedId !== null) dispatch({ type: "deselect" });
+          else dispatch({ type: "cancelSelect" });
+          return;
+        }
         if (state.selectedId !== null) dispatch({ type: "deselect" });
         return;
       }
