@@ -24,10 +24,9 @@ const proj = bboxToProjection({
   east: 0.001,
 });
 
-// ADR-040: landmarks + monuments dropped from DETAIL_FLAGS — the converters
-// always include their tag-derived features. The remaining defaults
-// (walls / plazas / roofShapes / terrainHugging) are all OFF, matching the
-// user-facing defaults.
+// ADR-039 / ADR-040 / ADR-041 retired several flags — the converters always
+// include their tag-derived features. The remaining defaults (walls /
+// plazas / terrainHugging) are all OFF, matching the user-facing defaults.
 const detail = DEFAULT_DETAIL_FLAGS;
 
 describe("osmFeaturesToBuildings", () => {
@@ -261,144 +260,6 @@ describe("osmFeaturesToTrees", () => {
     // return [] — confirms the `natural=tree` filter doesn't false-positive
     // on the building/road/park nodes.
     expect(osmFeaturesToTrees(data, proj)).toEqual([]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Phase C (ADR-036) gates
-// ---------------------------------------------------------------------------
-
-describe("Phase C — roof shapes", () => {
-  it("sets `b.roofShape` on a parent building when `detail.roofShapes` is on", () => {
-    const fixture = {
-      elements: [
-        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
-        { type: "node", id: 2, lat: 0.0001, lon: 0.0009 },
-        { type: "node", id: 3, lat: 0.0009, lon: 0.0009 },
-        { type: "node", id: 4, lat: 0.0009, lon: 0.0001 },
-        {
-          type: "way",
-          id: 100,
-          nodes: [1, 2, 3, 4, 1],
-          tags: { building: "yes", "roof:shape": "gabled", "roof:height": "3" },
-        },
-      ],
-    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
-
-    const onDetail = { ...detail, roofShapes: true };
-    const offDetail = { ...detail, roofShapes: false };
-
-    const onBuildings = osmFeaturesToBuildings(fixture, proj, onDetail);
-    expect(onBuildings).toHaveLength(1);
-    expect(onBuildings[0].roofShape).toBe("gabled");
-    expect(onBuildings[0].roofHeight).toBe(3);
-
-    // OFF: gate skips roofShape population so the parent renders cap-less
-    // (matches pre-Phase-C behaviour for parents).
-    const offBuildings = osmFeaturesToBuildings(fixture, proj, offDetail);
-    expect(offBuildings).toHaveLength(1);
-    expect(offBuildings[0].roofShape).toBeUndefined();
-    expect(offBuildings[0].roofHeight).toBeUndefined();
-  });
-
-  // Regression: pre-Phase-C, `roof:shape=flat` (and gabled/hipped/mansard/
-  // skillion/shed) on a `building:part` resolved to `undefined` because the
-  // shape map only had cone-family entries. Phase C extended the map but
-  // forgot to gate the part path on `detail.roofShapes`, so default-flag
-  // imports started rendering caps on parts that previously had none —
-  // visible as floating slabs on the Blue Mosque's upper-altitude parts.
-  // The fix gates the new shapes on `detail.roofShapes` for parts; cone-
-  // family shapes still resolve unconditionally, matching pre-Phase-C.
-  it("does not stamp Phase-C shapes on parts when `detail.roofShapes` is OFF", () => {
-    const fixture = {
-      elements: [
-        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
-        { type: "node", id: 2, lat: 0.0001, lon: 0.0009 },
-        { type: "node", id: 3, lat: 0.0009, lon: 0.0009 },
-        { type: "node", id: 4, lat: 0.0009, lon: 0.0001 },
-        {
-          type: "way",
-          id: 100,
-          nodes: [1, 2, 3, 4, 1],
-          tags: {
-            "building:part": "yes",
-            "roof:shape": "flat",
-            height: "5",
-            min_height: "2",
-          },
-        },
-      ],
-    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
-
-    const offParts = osmFeaturesToBuildings(fixture, proj, {
-      ...detail,
-      roofShapes: false,
-    });
-    expect(offParts).toHaveLength(1);
-    expect(offParts[0].roofShape).toBeUndefined();
-
-    // Sanity: with the toggle on, the new flat shape resolves so the cap
-    // path activates (this is the behaviour the user opts in to).
-    const onParts = osmFeaturesToBuildings(fixture, proj, {
-      ...detail,
-      roofShapes: true,
-    });
-    expect(onParts).toHaveLength(1);
-    expect(onParts[0].roofShape).toBe("flat");
-  });
-
-  // Pre-Phase-C, parts with `roof:shape=dome` / `pyramidal` / `conical` /
-  // `onion` always rendered cone-family caps. The fix must preserve that
-  // default-flag behaviour — the gate only removes Phase-C shapes from the
-  // resolver, not the legacy ones.
-  it("still resolves cone-family shapes on parts when `detail.roofShapes` is OFF", () => {
-    const fixture = {
-      elements: [
-        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
-        { type: "node", id: 2, lat: 0.0001, lon: 0.0009 },
-        { type: "node", id: 3, lat: 0.0009, lon: 0.0009 },
-        { type: "node", id: 4, lat: 0.0009, lon: 0.0001 },
-        {
-          type: "way",
-          id: 100,
-          nodes: [1, 2, 3, 4, 1],
-          tags: {
-            "building:part": "yes",
-            "roof:shape": "dome",
-            height: "20",
-          },
-        },
-      ],
-    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
-
-    const parts = osmFeaturesToBuildings(fixture, proj, {
-      ...detail,
-      roofShapes: false,
-    });
-    expect(parts).toHaveLength(1);
-    expect(parts[0].roofShape).toBe("dome");
-  });
-
-  it("translates OSM `roof:direction` (compass) to renderer ridgeAngleDeg (world-X 0)", () => {
-    const fixture = {
-      elements: [
-        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
-        { type: "node", id: 2, lat: 0.0001, lon: 0.0009 },
-        { type: "node", id: 3, lat: 0.0009, lon: 0.0009 },
-        { type: "node", id: 4, lat: 0.0009, lon: 0.0001 },
-        {
-          type: "way",
-          id: 100,
-          nodes: [1, 2, 3, 4, 1],
-          // OSM 90° = ridge running E-W (along world X) → renderer 0°.
-          tags: { building: "yes", "roof:shape": "gabled", "roof:direction": "90" },
-        },
-      ],
-    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
-
-    const buildings = osmFeaturesToBuildings(fixture, proj, { ...detail, roofShapes: true });
-    expect(buildings).toHaveLength(1);
-    expect(buildings[0].roofDirection).toBe(0);
   });
 });
 

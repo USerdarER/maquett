@@ -40,10 +40,10 @@ export type ImportFromBboxOptions = {
   mode?: GenerationMode;
   /**
    * Per-feature detail toggles chosen in MapPicker. The remaining toggles
-   * (`walls` / `plazas` / `roofShapes` / `terrainHugging`) gate extra
-   * Overpass query segments and renderer branches. Landmarks + monuments
-   * were dropped in ADR-040 — both are now always-on, mirroring the
-   * always-on courtyards pattern from ADR-039.
+   * (`walls` / `plazas` / `terrainHugging`) gate extra Overpass query
+   * segments and renderer branches. Landmarks + monuments were dropped in
+   * ADR-040 — both are now always-on, mirroring the always-on courtyards
+   * pattern from ADR-039. Roof shapes were dropped in ADR-041.
    *
    * Optional with `DEFAULT_DETAIL_FLAGS` fallback so headless / programmatic
    * callers (tests, future scripted imports) get the documented defaults

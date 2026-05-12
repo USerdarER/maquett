@@ -6,7 +6,7 @@ export type BuildingOptions = {
   baseY?: number;
   /** Explicit metric height. When set, overrides floors derivation. */
   height?: number;
-  /** Roof cap shape (Phase C extends to parents under `detail.roofShapes`). */
+  /** Roof cap shape — cone-family only, applied to `building:part` features. */
   roofShape?: RoofShape;
   /** Cap height in metres. */
   roofHeight?: number;
@@ -18,11 +18,6 @@ export type BuildingOptions = {
    * `[]` or omits to skip.
    */
   holes?: Array<Array<[number, number]>>;
-  /**
-   * Phase C (ADR-036) ridge / slope direction in degrees, 0 = along world X.
-   * Stashed on `Building.roofDirection` for the renderer to consume.
-   */
-  roofDirection?: number;
   /**
    * Phase C (ADR-036) terrain hug flag. Stashed on `Building.terrainHug`
    * so the polygon-extrusion path knows to per-vertex sample `getHeight`.
@@ -211,9 +206,6 @@ export function polygonToBuilding(
       if (ring.length >= 3) projectedHoles.push(ring);
     }
     if (projectedHoles.length > 0) out.holes = projectedHoles;
-  }
-  if (options?.roofDirection !== undefined && Number.isFinite(options.roofDirection)) {
-    out.roofDirection = options.roofDirection;
   }
   if (options?.terrainHug) out.terrainHug = true;
   return out;
