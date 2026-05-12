@@ -7,20 +7,15 @@ import {
 } from "./osmImport";
 import { bboxToProjection } from "./coordinateConvert";
 import { DEFAULT_DETAIL_FLAGS, type DetailFlags } from "./types";
-import type { Building, RoofShape } from "../scene/buildings";
 
 /**
  * ADR-036 invariant guard: "OFF imports behave identically to today."
  *
- * The most recent violation, [PR #168], leaked Phase-C `roof:shape=flat` onto
- * `building:part` extrusions even with `detail.roofShapes=false` because the
- * resolver map was widened in place and the part path called it
- * unconditionally. The fix patched that one symptom; this file pins the
- * invariant for the remaining flags (`walls`, `plazas`, `roofShapes`,
- * `terrainHugging`) so the next #168-shaped regression fails CI before
- * merge. ADR-039 retired `courtyards`; ADR-040 retired `landmarks` and
- * `monuments` — those features are unconditional now and have no OFF state
- * to invariant against.
+ * Pins per-flag invariants for the remaining toggles (`walls`, `plazas`,
+ * `terrainHugging`) so a future regression of the #168 flavour (a Phase-C
+ * branch leaking through OFF state) fails CI before merge. ADR-039 / ADR-040
+ * / ADR-041 retired their respective flags — those features have no OFF
+ * state to invariant against.
  *
  * Approach: one synthetic Overpass response that exercises every flag, run
  * through the orchestrator's converter sequence (sans network fetches) with
@@ -75,63 +70,6 @@ const FIXTURE = {
       id: 102,
       nodes: [9, 10, 11, 12, 9],
       tags: { man_made: "tower" },
-    },
-
-    // ----- parent building with gabled roof (roof shapes — parent path) -----
-    { type: "node", id: 13, lat: 0.0003, lon: 0.0001 },
-    { type: "node", id: 14, lat: 0.0003, lon: 0.0002 },
-    { type: "node", id: 15, lat: 0.0004, lon: 0.0002 },
-    { type: "node", id: 16, lat: 0.0004, lon: 0.0001 },
-    {
-      type: "way",
-      id: 103,
-      nodes: [13, 14, 15, 16, 13],
-      tags: {
-        building: "yes",
-        "roof:shape": "gabled",
-        "roof:height": "3",
-      },
-    },
-
-    // ----- building:part with FLAT roof (roof shapes — part path, #168) -----
-    // Pre-Phase-C, `roof:shape=flat` resolved to undefined on parts because
-    // ROOF_SHAPE_MAP only had cone-family entries. Phase C widened the map
-    // and the part path called the resolver unconditionally — leaking flat
-    // caps onto every Sultanahmet mosque part. PR #168 fixed this by
-    // splitting the map; this fixture pins the part-path behaviour.
-    { type: "node", id: 17, lat: 0.0003, lon: 0.0003 },
-    { type: "node", id: 18, lat: 0.0003, lon: 0.0004 },
-    { type: "node", id: 19, lat: 0.0004, lon: 0.0004 },
-    { type: "node", id: 20, lat: 0.0004, lon: 0.0003 },
-    {
-      type: "way",
-      id: 104,
-      nodes: [17, 18, 19, 20, 17],
-      tags: {
-        "building:part": "yes",
-        "roof:shape": "flat",
-        height: "10",
-      },
-    },
-
-    // ----- building:part with DOME roof (cone-family — always recognised) -----
-    // Confirms the legacy invariant: cone-family shapes on parts resolve
-    // independently of `detail.roofShapes`. `roofShape="dome"` survives an
-    // OFF import — that's the same pre-Phase-C surface area the fix
-    // preserved.
-    { type: "node", id: 21, lat: 0.0003, lon: 0.0005 },
-    { type: "node", id: 22, lat: 0.0003, lon: 0.0006 },
-    { type: "node", id: 23, lat: 0.0004, lon: 0.0006 },
-    { type: "node", id: 24, lat: 0.0004, lon: 0.0005 },
-    {
-      type: "way",
-      id: 105,
-      nodes: [21, 22, 23, 24, 21],
-      tags: {
-        "building:part": "yes",
-        "roof:shape": "dome",
-        height: "12",
-      },
     },
 
     // ----- wall (walls) -----
@@ -204,20 +142,8 @@ const FIXTURE = {
 const ALL_ON: DetailFlags = {
   walls: true,
   plazas: true,
-  roofShapes: true,
   terrainHugging: true,
 };
-
-// The five Phase-C bbox-based shapes that `detail.roofShapes` gates. Cone-
-// family shapes (pyramidal / conical / dome / onion) are NOT in this set —
-// they're the legacy surface area that resolves regardless of the toggle.
-const PHASE_C_ROOF_SHAPES: ReadonlySet<RoofShape> = new Set<RoofShape>([
-  "gabled",
-  "hipped",
-  "mansard",
-  "flat",
-  "skillion",
-]);
 
 /**
  * Mirrors `importFromBbox`'s converter sequence (sans `fetchOsmData` /
@@ -233,12 +159,6 @@ function runPipeline(detail: DetailFlags) {
   return { buildings, landscape, walls, monuments };
 }
 
-// Parts always carry an explicit metric `height`; parents derive height from
-// `floors`. This is the discriminator the converter and renderer both use.
-function isPart(b: Building): boolean {
-  return b.height !== undefined;
-}
-
 // ---------------------------------------------------------------------------
 // Sanity: every flag is exercised by the fixture
 // ---------------------------------------------------------------------------
@@ -252,12 +172,6 @@ describe("ADR-036 fixture exercises every detail flag", () => {
 
     // plazas (alongside the always-on park)
     expect(out.landscape.some((a) => a.kind === "plaza")).toBe(true);
-
-    // roof shapes — both parent (gabled) and part (flat, the #168 case)
-    expect(out.buildings.some((b) => b.roofShape === "gabled")).toBe(true);
-    expect(
-      out.buildings.some((b) => isPart(b) && b.roofShape === "flat"),
-    ).toBe(true);
 
     // courtyards (always on, ADR-039) — multipolygon yields a parent with
     // a non-empty hole list regardless of detail-flag state.
@@ -291,36 +205,9 @@ describe("ADR-036 OFF invariant", () => {
     expect(landscape.some((a) => a.kind === "park")).toBe(true);
   });
 
-  it(
-    "roofShapes=false: no Phase-C shape on parents OR parts (#168 regression)",
-    () => {
-      const detail = { ...ALL_ON, roofShapes: false };
-      const { buildings } = runPipeline(detail);
-
-      // No building carries any Phase-C bbox-based shape.
-      for (const b of buildings) {
-        if (b.roofShape) {
-          expect(PHASE_C_ROOF_SHAPES.has(b.roofShape)).toBe(false);
-        }
-      }
-
-      // Pin the #168 case: the part with `roof:shape=flat` (height=10) drops
-      // its shape on OFF. Identifying by metric height keeps the assertion
-      // independent of array order / id assignment.
-      const flatPart = buildings.find((b) => isPart(b) && b.height === 10);
-      expect(flatPart).toBeDefined();
-      expect(flatPart?.roofShape).toBeUndefined();
-
-      // Pin the legacy invariant: cone-family on a part still resolves.
-      const domePart = buildings.find((b) => isPart(b) && b.height === 12);
-      expect(domePart).toBeDefined();
-      expect(domePart?.roofShape).toBe("dome");
-    },
-  );
-
-  // ADR-039 retired the `courtyards` flag — multipolygon inner rings always
-  // cut holes now. The matching ALL_ON sanity test above pins the always-on
-  // behaviour; there is no OFF state left to invariant against.
+  // ADR-039 / ADR-041 retired the `courtyards` and roof-shape modifiers —
+  // they have no OFF state to invariant against. The ALL_ON sanity test
+  // above pins courtyards' always-on behaviour.
 
   it("terrainHugging=false: no Building has terrainHug=true", () => {
     const detail = { ...ALL_ON, terrainHugging: false };
@@ -334,16 +221,11 @@ describe("ADR-036 OFF invariant", () => {
 // ---------------------------------------------------------------------------
 
 describe("ADR-036 DEFAULT_DETAIL_FLAGS parity", () => {
-  it("produces no walls / plazas / terrainHug / Phase-C roof shapes (ADR-039: courtyards always on)", () => {
+  it("produces no walls / plazas / terrainHug (ADR-039: courtyards always on)", () => {
     const out = runPipeline(DEFAULT_DETAIL_FLAGS);
     expect(out.walls).toEqual([]);
     expect(out.landscape.some((a) => a.kind === "plaza")).toBe(false);
     expect(out.buildings.every((b) => b.terrainHug !== true)).toBe(true);
-    for (const b of out.buildings) {
-      if (b.roofShape) {
-        expect(PHASE_C_ROOF_SHAPES.has(b.roofShape)).toBe(false);
-      }
-    }
     // Courtyards: defaults now produce holes (ADR-039 made it unconditional).
     expect(out.buildings.some((b) => (b.holes?.length ?? 0) > 0)).toBe(true);
   });

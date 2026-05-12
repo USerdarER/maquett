@@ -4,28 +4,15 @@ import { acquireMaterial, releaseMaterial, type MatRole } from "./materialCache"
 import { polygonAreaXZ } from "./geometry";
 
 /**
- * Roof-cap shapes recognised by `buildRoofCap`. The original four (cone/dome
- * family) are radius-based and run on `building:part` in OSM imports plus
- * any explicitly-set parent. Phase C (ADR-036) adds five rectangular-bbox
- * shapes — `gabled` / `hipped` / `mansard` / `flat` / `skillion` — and
- * extends `osmFeaturesToBuildings` to populate the field on parent
- * buildings under `detail.roofShapes`.
- *
- * Bbox-based shapes use `b.w` × `b.d` for sizing and `b.roofDirection`
- * (degrees, 0 = ridge along world X) for ridge / slope orientation. On
- * non-rectangular footprints the cap may overhang or undercover the
- * actual outline by a metre or two — Phase D problem.
+ * Roof-cap shapes recognised by `buildRoofCap`. Radius-based and applied to
+ * `building:part` features only — populated by `osmFeaturesToBuildings` from
+ * OSM `roof:shape=*` tags via the cone-family lookup in `osmImport.ts`.
  */
 export type RoofShape =
   | "pyramidal"
   | "conical"
   | "dome"
-  | "onion"
-  | "gabled"
-  | "hipped"
-  | "mansard"
-  | "flat"
-  | "skillion";
+  | "onion";
 
 // `name` added for Phase 3 Step 7 (Selection panel; wired at Step 11 per ADR-019).
 export type Building = {
@@ -94,175 +81,17 @@ export type Building = {
    * `osmFeaturesToBuildings` when `detail.terrainHugging` is on.
    */
   terrainHug?: boolean;
-  /**
-   * Phase C (ADR-036) roof orientation: explicit ridge / slope direction
-   * in degrees. 0 = ridge along world X, 90 = ridge along world Z. Read
-   * from OSM `roof:direction`, falling back to `roof:orientation`
-   * (`"along"` → 0, `"across"` → 90). Consumed by gabled / hipped /
-   * mansard / skillion shapes; ignored for cone / dome / pyramidal /
-   * onion / flat (rotational symmetry or no ridge).
-   */
-  roofDirection?: number;
 };
 
 const FLOOR_HEIGHT = 3.2;
 
 /**
- * Pitched-roof cap (gabled / hipped / pyramidal-rectangular). Topologically
- * the three are one shape — only the ridge length differs:
- *   - ridgeFraction = 1.0 → gabled (ridge spans the full long axis)
- *   - 0 < ridgeFraction < 1 → hipped (short ridge, sloped end faces)
- *   - ridgeFraction = 0    → rectangular pyramid (ridge collapses to a point)
- * Returned mesh has its base at y=0 in local coordinates and footprint
- * dimensions (longLen × shortLen) along (X × Z) when `ridgeAlongX` is true,
- * else (Z × X) after a -90° rotation around Y.
- */
-function buildPitchedRoofGeometry(
-  longLen: number,
-  shortLen: number,
-  capH: number,
-  ridgeAlongX: boolean,
-  ridgeFraction: number,
-): THREE.BufferGeometry {
-  const w2 = longLen / 2;
-  const d2 = shortLen / 2;
-  const rh = (longLen * Math.max(0, Math.min(1, ridgeFraction))) / 2;
-  // Vertices: 4 base corners + 2 ridge endpoints (collapsed to one point at
-  // ridgeFraction=0 — pyramid case is degenerate but still produces valid
-  // triangles since the duplicate ridge vertex creates two zero-area triangles
-  // on the long-edge slopes that compute-vertex-normals tolerates).
-  const positions = new Float32Array([
-    -w2, 0, -d2, // 0 NW
-     w2, 0, -d2, // 1 NE
-     w2, 0,  d2, // 2 SE
-    -w2, 0,  d2, // 3 SW
-    -rh, capH, 0, // 4 ridge W
-     rh, capH, 0, // 5 ridge E
-  ]);
-  // Indices wound for outward face normals — N slope faces -Z+up, S slope
-  // faces +Z+up, W slope faces -X+up, E slope faces +X+up. Verified via
-  // (B-A)×(D-A) cross-products.
-  const indices = [
-    // North slope (-Z): quad 4-5-1-0 → triangles
-    4, 5, 1,
-    4, 1, 0,
-    // South slope (+Z): quad 5-4-3-2 → triangles
-    5, 4, 3,
-    5, 3, 2,
-    // West slope/gable (-X): triangle 0-3-4
-    0, 3, 4,
-    // East slope/gable (+X): triangle 1-5-2
-    1, 5, 2,
-  ];
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  // For ridge along Z, rotate the canonical X-ridge layout -90° around Y.
-  // Three's Y-rotation by -π/2 maps +X → +Z and +Z → -X, so the long axis
-  // (originally X) becomes Z and the short axis (originally Z) becomes -X.
-  // Bbox is preserved because we built it with longLen/shortLen mapped to
-  // the right canonical axes.
-  if (!ridgeAlongX) geo.rotateY(-Math.PI / 2);
-  return geo;
-}
-
-// Skillion (mono-pitch) — single sloped quad with high edge at +X (canonical).
-// Caller rotates around Y to align with `roofDirection`. The wall extrusion
-// below the cap provides the vertical drop on the high side; we don't emit
-// gable ends (so a side view shows the wall meeting the sloped roof cleanly
-// instead of a thin vertical face at the cap).
-function buildSkillionGeometry(
-  w: number,
-  d: number,
-  capH: number,
-): THREE.BufferGeometry {
-  const w2 = w / 2;
-  const d2 = d / 2;
-  const positions = new Float32Array([
-    -w2,    0, -d2, // 0 NW (low)
-     w2, capH, -d2, // 1 NE (high)
-     w2, capH,  d2, // 2 SE (high)
-    -w2,    0,  d2, // 3 SW (low)
-  ]);
-  // Top quad with normal up + toward -X (since slope rises in +X direction).
-  // CCW from outside: 0-3-2-1 → triangles 0-3-2, 0-2-1.
-  const indices = [0, 3, 2, 0, 2, 1];
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-// Mansard — steep lower section with an inset flat top. v1 omits the
-// optional shallow upper roof; the flat top reads as "mansard with platform"
-// which is the most common form in OSM data. Inset fraction is fixed at
-// 0.25 (75% steep ridge → flat top covers the inner 50% of the bbox).
-function buildMansardGeometry(
-  w: number,
-  d: number,
-  capH: number,
-): THREE.BufferGeometry {
-  const w2 = w / 2;
-  const d2 = d / 2;
-  const inset = 0.25;
-  const iw = w * (0.5 - inset); // ridge half-width on X
-  const id = d * (0.5 - inset); // ridge half-depth on Z
-  const positions = new Float32Array([
-    -w2,    0, -d2, // 0 base NW
-     w2,    0, -d2, // 1 base NE
-     w2,    0,  d2, // 2 base SE
-    -w2,    0,  d2, // 3 base SW
-    -iw, capH, -id, // 4 top NW
-     iw, capH, -id, // 5 top NE
-     iw, capH,  id, // 6 top SE
-    -iw, capH,  id, // 7 top SW
-  ]);
-  const indices = [
-    // N steep slope (-Z): quad 4-5-1-0
-    4, 5, 1,
-    4, 1, 0,
-    // E steep slope (+X): quad 5-6-2-1
-    5, 6, 2,
-    5, 2, 1,
-    // S steep slope (+Z): quad 6-7-3-2
-    6, 7, 3,
-    6, 3, 2,
-    // W steep slope (-X): quad 7-4-0-3
-    7, 4, 0,
-    7, 0, 3,
-    // Flat top (+Y): quad 4-7-6-5 (CCW from above for upward normal)
-    4, 7, 6,
-    4, 6, 5,
-  ];
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
  * Build a roof-cap mesh sitting on top of a wall, given a resolved cap height.
- *
- * Cone family (pre-Phase-C, radius-driven):
+ * Radius-driven cone family only:
  *   - pyramidal → 4-sided cone (matches the OSM 4-sided pyramid convention)
  *   - conical   → many-sided cone (smooth)
  *   - dome      → top hemisphere
  *   - onion     → treated as dome for v1
- *
- * Bbox family (Phase C, ADR-036):
- *   - gabled    → two sloped quads meeting at a ridge (ridge spans full long axis)
- *   - hipped    → four trapezoids meeting at a short ridge
- *   - mansard   → 4 steep trapezoids + flat inner top (no upper sloped section)
- *   - flat      → thin slab — reads as a deliberately flat roof
- *   - skillion  → single sloped quad, mono-pitch
- *
- * Bbox-family shapes use `w × d` for sizing and `ridgeAngleDeg` for ridge or
- * slope orientation (0 = along world +X, 90 = along world +Z). On non-
- * rectangular footprints the cap may overhang or undercover the actual
- * outline by up to a metre — Phase D problem.
  */
 function buildRoofCap(
   shape: RoofShape,
@@ -272,61 +101,20 @@ function buildRoofCap(
   radius: number,
   capH: number,
   mat: THREE.Material,
-  w?: number,
-  d?: number,
-  ridgeAngleDeg?: number,
 ): THREE.Mesh | null {
-  if (capH <= 0) return null;
+  if (capH <= 0 || radius <= 0) return null;
 
-  let geo: THREE.BufferGeometry | null = null;
+  let geo: THREE.BufferGeometry;
 
   if (shape === "pyramidal" || shape === "conical") {
-    if (radius <= 0) return null;
     const sides = shape === "pyramidal" ? 4 : 16;
     geo = new THREE.ConeGeometry(radius, capH, sides);
     geo.translate(0, capH / 2, 0);
-  } else if (shape === "dome" || shape === "onion") {
-    if (radius <= 0) return null;
+  } else {
+    // dome / onion → top hemisphere
     geo = new THREE.SphereGeometry(radius, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2);
     if (capH !== radius) geo.scale(1, capH / radius, 1);
-  } else if (shape === "gabled" || shape === "hipped") {
-    if (!w || !d || w <= 0 || d <= 0) return null;
-    // Default ridge along the longer axis when no explicit direction is given.
-    // `ridgeAngleDeg < 45` or `>= 135` means ridge along X; otherwise Z.
-    const dirNorm =
-      ridgeAngleDeg !== undefined
-        ? ((ridgeAngleDeg % 180) + 180) % 180
-        : w >= d ? 0 : 90;
-    const ridgeAlongX = dirNorm < 45 || dirNorm >= 135;
-    const longLen = ridgeAlongX ? w : d;
-    const shortLen = ridgeAlongX ? d : w;
-    const ridgeFraction =
-      shape === "gabled" ? 1 : Math.max(0, (longLen - shortLen) / longLen);
-    geo = buildPitchedRoofGeometry(longLen, shortLen, capH, ridgeAlongX, ridgeFraction);
-  } else if (shape === "mansard") {
-    if (!w || !d || w <= 0 || d <= 0) return null;
-    geo = buildMansardGeometry(w, d, capH);
-  } else if (shape === "flat") {
-    if (!w || !d || w <= 0 || d <= 0) return null;
-    // Thin slab matching the Draw-tool/seed roof recipe so a flat-tagged
-    // parent reads the same as a Draw-tool box from above. Slight outset
-    // (+0.3 m) makes the slab rim visible against the wall extrusion.
-    geo = new THREE.BoxGeometry(w + 0.3, 0.2, d + 0.3);
-    geo.translate(0, 0.1, 0);
-  } else if (shape === "skillion") {
-    if (!w || !d || w <= 0 || d <= 0) return null;
-    geo = buildSkillionGeometry(w, d, capH);
-    // Canonical skillion has the high edge at +X. Rotate around Y so the
-    // high edge points in `ridgeAngleDeg` direction. Canonical = 0° (high at
-    // +X). Three.Y-rotation by ψ maps +X → (cos ψ, 0, -sin ψ). For the high
-    // edge to land at angle θ in the XZ plane (measured from +X toward +Z),
-    // ψ = -θ. We use `θ = ridgeAngleDeg`.
-    if (ridgeAngleDeg !== undefined && Number.isFinite(ridgeAngleDeg)) {
-      geo.rotateY(-(ridgeAngleDeg * Math.PI) / 180);
-    }
   }
-
-  if (!geo) return null;
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.set(centerX, topY, centerZ);
@@ -346,37 +134,13 @@ function resolveCapHeight(
   totalH: number,
   roofHeightHint: number | undefined,
 ): number {
-  if (!shape) return 0;
+  if (!shape || radius <= 0) return 0;
   if (roofHeightHint && roofHeightHint > 0) return Math.min(roofHeightHint, totalH * 0.9);
-  // Cone family — radius-driven; bail when radius is degenerate so the wall
-  // section is sized to the full totalH instead of zero.
   if (shape === "pyramidal" || shape === "conical") {
-    if (radius <= 0) return 0;
     return Math.min(2 * radius, totalH * 0.25);
   }
-  if (shape === "dome" || shape === "onion") {
-    if (radius <= 0) return 0;
-    return Math.min(radius, totalH * 0.5);
-  }
-  // Phase C bbox family — proportional to overall height, with shape-specific
-  // scaling that matches the visual silhouette OSM users expect:
-  //   gabled / hipped → ~20 % of height (typical European pitched roof)
-  //   mansard         → ~25 % of height (taller cap reads as mansard)
-  //   skillion        → ~12 % of height (shallow mono-pitch)
-  //   flat            → 0.2 m thin slab — height baked into the geometry, the
-  //                     wall section uses the full totalH below
-  if (shape === "gabled" || shape === "hipped") {
-    return radius > 0 ? Math.min(radius * 0.6, totalH * 0.2) : totalH * 0.2;
-  }
-  if (shape === "mansard") {
-    return radius > 0 ? Math.min(radius * 0.8, totalH * 0.25) : totalH * 0.25;
-  }
-  if (shape === "skillion") {
-    return radius > 0 ? Math.min(radius * 0.4, totalH * 0.12) : totalH * 0.12;
-  }
-  if (shape === "flat") return 0.2;
-  // Exhaustive — TypeScript will flag a future RoofShape addition.
-  return 0;
+  // dome / onion
+  return Math.min(radius, totalH * 0.5);
 }
 
 export function buildBuildingGroup(b: Building): THREE.Group {
@@ -499,9 +263,6 @@ export function buildBuildingGroup(b: Building): THREE.Group {
         radius,
         capH,
         mat,
-        b.w,
-        b.d,
-        b.roofDirection,
       );
       if (cap) {
         cap.userData.buildingId = b.id;

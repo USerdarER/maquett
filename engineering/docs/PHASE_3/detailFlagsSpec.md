@@ -1,10 +1,13 @@
 # Per-feature detail toggles in map import
 
-Spec for the `DETAIL` section in MapPicker — four per-feature toggles that gate what the import fetches and how it renders. See [ADR-036](../../DECISIONS.md#adr-036--per-feature-detail-toggles-in-map-import-registry--plumbing-first) for the rationale and [#164](https://github.com/USerdarER/maquett/issues/164) for the tracking issue.
+Spec for the `DETAIL` section in MapPicker — three per-feature toggles that gate what the import fetches and how it renders. See [ADR-036](../../DECISIONS.md#adr-036--per-feature-detail-toggles-in-map-import-registry--plumbing-first) for the rationale and [#164](https://github.com/USerdarER/maquett/issues/164) for the tracking issue.
 
 > **2026-05-10 updates:**
 > - The `courtyards` flag was promoted out of `DETAIL_FLAGS` and is now unconditional — multipolygon inner rings always cut holes through the extruded geometry. See [ADR-039](../../DECISIONS.md#adr-039--always-generate-courtyards-drop-the-import-time-toggle) and [#184](https://github.com/USerdarER/maquett/issues/184).
-> - The `landmarks` and `monuments` flags were dropped along with their layer rows in the editor — every former historic / religious / landmark / tower building (and standalone monument markers) now folds into the unified Buildings layer and ships unconditionally. See [ADR-040](../../DECISIONS.md#adr-040--fold-landmarks-and-monuments-back-into-the-buildings-layer). Four toggles remain in the panel.
+> - The `landmarks` and `monuments` flags were dropped along with their layer rows in the editor — every former historic / religious / landmark / tower building (and standalone monument markers) now folds into the unified Buildings layer and ships unconditionally. See [ADR-040](../../DECISIONS.md#adr-040--fold-landmarks-and-monuments-back-into-the-buildings-layer).
+>
+> **2026-05-12 update:**
+> - The `roofShapes` flag was retired. The bbox-based parent-cap geometry (gabled / hipped / mansard / flat / skillion) it gated produced misaligned caps on non-rectangular parent footprints; cone-family caps (pyramidal / conical / dome / onion) remain on `building:part` features as before. See [ADR-041](../../DECISIONS.md#adr-041--retire-roofshapes-map-picker-toggle-rollback-adr-036-phase-c). Three toggles remain in the panel.
 
 ## Why
 
@@ -14,16 +17,15 @@ Users want to dial each detail dimension up or down per import without committin
 
 ## Scope summary — what each toggle does
 
-Four toggles, grouped into "what to fetch" and "how to render":
+Three toggles, grouped into "what to fetch" and "how to render":
 
 | Toggle | Adds OSM tags fetched | Rendering effect | Phase | Default |
 |---|---|---|---|---|
 | **Walls** | `way["barrier"~"wall\|city_wall\|fence\|retaining_wall"]` | NEW `WallSegment[]` rendered as low extruded polyline (default 0.4 m thick × `height` tag or 3 m fallback) | B | OFF |
 | **Plazas** | `way["place"="square"]`, `way["highway"="pedestrian"]["area"="yes"]`, `way["amenity"="marketplace"]` | NEW `LandscapeArea.kind = "plaza"` rendered as flat slab with distinct material | B | OFF |
-| **Roof shapes** | (no new fetch — already in payload as `roof:shape`) | `buildRoofCap` extends to handle `gabled \| hipped \| mansard \| flat \| skillion`; applies to parent buildings, not just `building:part` | C | OFF |
 | **Terrain hug** | (no new fetch — uses existing height function) | Building extruder samples `getHeight(x,z)` per footprint vertex instead of centroid only | C | OFF |
 
-_(Courtyards retired from the registry by [ADR-039](../../DECISIONS.md#adr-039--always-generate-courtyards-drop-the-import-time-toggle) — multipolygon inner rings always cut real holes via `THREE.Shape.holes`, no toggle. Landmarks + monuments retired from the registry by [ADR-040](../../DECISIONS.md#adr-040--fold-landmarks-and-monuments-back-into-the-buildings-layer) — historic / religious / landmark / tower buildings and node-tagged monument markers always import and render under the unified Buildings layer.)_
+_(Courtyards retired from the registry by [ADR-039](../../DECISIONS.md#adr-039--always-generate-courtyards-drop-the-import-time-toggle) — multipolygon inner rings always cut real holes via `THREE.Shape.holes`, no toggle. Landmarks + monuments retired from the registry by [ADR-040](../../DECISIONS.md#adr-040--fold-landmarks-and-monuments-back-into-the-buildings-layer) — historic / religious / landmark / tower buildings and node-tagged monument markers always import and render under the unified Buildings layer. Roof shapes retired from the registry by [ADR-041](../../DECISIONS.md#adr-041--retire-roofshapes-map-picker-toggle-rollback-adr-036-phase-c) — `building:part` cone-family caps still render, but parent buildings no longer receive bbox-based pitched / mansard / skillion caps.)_
 
 ## Phased rollout
 
@@ -95,7 +97,6 @@ Each Phase C flag is gated behind its respective registry entry.
 |---|---|---|
 | Walls | OFF | New geometry path; opt-in until Phase B's wall renderer has been visually confirmed against several bboxes. |
 | Plazas | OFF | Adds a new `LandscapeArea.kind`; opt-in to avoid surprising existing imports. |
-| Roof shapes | OFF | Phase C work; not yet implemented. |
 | Terrain hug | OFF | Phase C work; most expensive change to validate (replaces `ExtrudeGeometry`). |
 
 _(Landmarks + monuments are no longer toggleable — they're always-on per [ADR-040](../../DECISIONS.md#adr-040--fold-landmarks-and-monuments-back-into-the-buildings-layer). Courtyards is always-on per [ADR-039](../../DECISIONS.md#adr-039--always-generate-courtyards-drop-the-import-time-toggle).)_
@@ -135,8 +136,8 @@ No new performance guardrails needed. The existing 2 km × 2 km hard cap and "la
 ## End-to-end verification (after the full Phase A+B+C ship)
 
 1. `npm run type-check && npm run lint && npm run build` clean.
-2. Default-import parity: with all flags at their defaults (all four OFF), import a bbox you've imported before; building count must include former landmark / religious / tower buildings and standalone monument markers (per ADR-040, all unconditional now). Tint is uniform — every building renders in the default white material.
-3. Each toggle changes the scene: for each of the 4 toggles, import the same Sultanahmet bbox once with the toggle OFF and once ON; capture before/after screenshots. Each toggle must produce a visible diff. (Landmarks / monuments / courtyards are no longer toggleable per ADR-039 / ADR-040 — verify by importing a multipolygon-with-courtyards bbox and a landmark-rich bbox and confirming both appear unconditionally.)
+2. Default-import parity: with all flags at their defaults (all three OFF), import a bbox you've imported before; building count must include former landmark / religious / tower buildings and standalone monument markers (per ADR-040, all unconditional now). Tint is uniform — every building renders in the default white material.
+3. Each toggle changes the scene: for each of the 3 toggles, import the same Sultanahmet bbox once with the toggle OFF and once ON; capture before/after screenshots. Each toggle must produce a visible diff. (Landmarks / monuments / courtyards / roof shapes are no longer toggleable per ADR-039 / ADR-040 / ADR-041 — verify by importing a multipolygon-with-courtyards bbox and a landmark-rich bbox and confirming both appear unconditionally.)
 4. No regressions in non-historic areas: import a residential suburb with all flags ON; confirm no errors, no missing buildings, no stuck import banner.
 5. Re-import flow: open editor, click "Import from map", verify toggle state persists across re-opens within the same session and resets on full reload (acceptable v1 behaviour).
 6. Accessibility: keyboard-navigate the new buttons (Tab + Enter); confirm `aria-checked` and `role="radio"` are correct via DevTools.
