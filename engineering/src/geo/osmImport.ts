@@ -621,19 +621,49 @@ export function osmFeaturesToBuildings(
 
   // Cover test: drop parents whose bbox contains any part centroid AND whose
   // polygon also contains it. Bbox pre-filter keeps this O(P + B) on average.
+  // Name propagation: when the parent is dropped, propagate its `name` to
+  // any part whose centroid lands inside the parent's BBOX — looser than
+  // the polygon test by design. Some landmark envelopes (Eiffel Tower:
+  // 129-vertex outline tracing tightly around the 4 legs, hollow center)
+  // have parts whose centroids sit in the bbox but outside the polygon —
+  // the leg-skirts spanning the central cavity. The strict pointInRing
+  // test misses them and they fall back to `Building #N`. Bbox containment
+  // catches them. We still use the polygon test to GATE the drop (so we
+  // don't drop a parent whose bbox merely brushes an unrelated part), but
+  // once the parent is confirmed covered, every part inside its bbox is
+  // assumed to belong to it.
   const partsCentroids = parts.map((p) => [p.x, p.z] as const);
   const uncoveredParents: Building[] = [];
   for (const parent of parents) {
     const [minX, minZ, maxX, maxZ] = parent.bbox;
-    let covered = false;
-    for (const [px, pz] of partsCentroids) {
+    const bboxIndices: number[] = [];
+    let coveredByPolygon = false;
+    for (let i = 0; i < partsCentroids.length; i++) {
+      const [px, pz] = partsCentroids[i];
       if (px < minX || px > maxX || pz < minZ || pz > maxZ) continue;
-      if (parent.building.footprint && pointInRing(px, pz, parent.building.footprint)) {
-        covered = true;
-        break;
+      bboxIndices.push(i);
+      if (
+        !coveredByPolygon &&
+        parent.building.footprint &&
+        pointInRing(px, pz, parent.building.footprint)
+      ) {
+        coveredByPolygon = true;
       }
     }
-    if (!covered) uncoveredParents.push(parent.building);
+    if (!coveredByPolygon) {
+      uncoveredParents.push(parent.building);
+      continue;
+    }
+    // Parent is dropped — propagate its name to every part in its bbox
+    // that has none of its own. First-parent wins for overlapping bboxes
+    // (rare; matches the existing break-on-first-cover semantics). A part
+    // with its own explicit OSM name (e.g. "Pilier Nord") is preserved.
+    const parentName = parent.building.name;
+    if (parentName) {
+      for (const i of bboxIndices) {
+        if (parts[i].name === undefined) parts[i].name = parentName;
+      }
+    }
   }
 
   return [...uncoveredParents, ...parts];
