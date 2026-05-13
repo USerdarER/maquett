@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { theme } from "../theme";
+import { getTheme, useAppearance, type ThemeMode } from "../ui/appearance";
 import {
   buildContourGroup,
   buildTerrainMesh,
@@ -64,6 +64,16 @@ const GHOST_BASE_NORMAL = new THREE.Vector3(0, 0, 1);
 // ADR-034 flat-mode height function. Module-scoped so re-imports don't
 // allocate a fresh closure for the cascading `setHeightFn` call.
 const FLAT_HEIGHT_FN = () => 0;
+
+// Phase 1 theme scope: only the canvas backdrop (renderer clear color +
+// scene fog) re-themes. Materials in theme.ts stay on the warm-grey
+// values — Phase 2 re-themes the scene itself. Light value matches
+// --color-bg from index.css so the viewport blends seamlessly with the
+// surrounding paper panels; dark value mirrors theme.sceneClear.
+const SCENE_BACKDROP: Record<ThemeMode, number> = {
+  dark: 0xd8d8d8,
+  light: 0xeef2f7,
+};
 
 // ---------------------------------------------------------------------------
 // Workspace camera handle — exposed via the `onControlsReady` prop. A wrapped
@@ -191,6 +201,7 @@ export function TopoModel({
   const sectionGhostRef = useRef<THREE.Mesh | null>(null);
 
   const { state, dispatch } = useEditState();
+  const [appearance] = useAppearance();
 
   const [ready, setReady] = useState(false);
 
@@ -230,13 +241,18 @@ export function TopoModel({
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
-    renderer.setClearColor(theme.sceneClear);
+    // Initial backdrop pulled from the live DOM (not the React closure) so
+    // a user who reloads with the light theme stored in localStorage sees
+    // the paper backdrop on the very first frame. The reactive effect
+    // below picks up subsequent toggles via `appearance`.
+    const initialBackdrop = SCENE_BACKDROP[getTheme()];
+    renderer.setClearColor(initialBackdrop);
     rendererRef.current = renderer;
     canvasRef.current = renderer.domElement;
     mount.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(theme.sceneFog, 150, 300);
+    scene.fog = new THREE.Fog(initialBackdrop, 150, 300);
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(40, w / h, 0.1, 500);
@@ -425,6 +441,22 @@ export function TopoModel({
   useEffect(() => {
     if (dirLightRef.current) updateSun(dirLightRef.current, lightAngle, lightElevation);
   }, [lightAngle, lightElevation]);
+
+  // Phase 1 theme switch: only the canvas backdrop re-themes. Materials
+  // (terrain, buildings, roads, contours, trees, etc.) keep their
+  // theme.ts colors until Phase 2 re-themes the scene itself. Mutating
+  // the shared THREE.Fog.color in place keeps the fog far/near scaling
+  // from the imported-scene effect (lines ~674–677) intact.
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    const scene = sceneRef.current;
+    if (!renderer || !scene) return;
+    const color = SCENE_BACKDROP[appearance];
+    renderer.setClearColor(color);
+    if (scene.fog instanceof THREE.Fog) {
+      scene.fog.color.setHex(color);
+    }
+  }, [appearance]);
 
   // ---------------------------------------------------------------------------
   // Terrain + roads hot-swap when an ImportedScene arrives

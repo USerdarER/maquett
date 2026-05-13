@@ -1,5 +1,8 @@
-// Right panel shown when activeTool === "settings". **Stub** — preferences are
-// out of phase; every input updates only local UI state.
+// Right panel shown when activeTool === "settings". **Mostly a stub** —
+// every input below updates local UI state only, EXCEPT the Appearance
+// radio, which is the panel's first real preference: it writes to
+// `<html data-theme>` + localStorage via `useAppearance()`. Future
+// readers: don't assume the rest of this panel is wired the same way.
 //
 // Visual reference: design/handoff/editorPrototype/project/src/panel-properties.jsx
 // (ToolPanel `tool === "_settings"` branch, lines 576–632 — note the
@@ -12,10 +15,12 @@ import { Slider } from "../../widgets/Slider";
 import { RowToggle } from "../../widgets/RowToggle";
 import { SectionLabel } from "../../widgets/SectionLabel";
 import { PanelShell } from "../PanelShell";
+import { useAppearance } from "../../appearance";
 
 type UnitSystem = "metric" | "imperial";
 
 export function SettingsPanel() {
+  const [appearance, setAppearance] = useAppearance();
   const [units, setUnits] = useState<UnitSystem>("metric");
   const [decimals, setDecimals] = useState(2);
   const [snapStep, setSnapStep] = useState(0.5);
@@ -71,6 +76,26 @@ export function SettingsPanel() {
         unit="m"
         onChange={setSnapStep}
       />
+
+      <div className="h-1.5" />
+      <SectionLabel>Appearance</SectionLabel>
+      <div className="mb-2.5 flex gap-1">
+        {(["dark", "light"] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setAppearance(t)}
+            aria-pressed={appearance === t}
+            className={`flex-1 cursor-pointer rounded-[3px] border py-1.5 font-mono text-[11px] uppercase tracking-[0.05em] ${
+              appearance === t
+                ? "border-accent bg-accent text-bg"
+                : "border-stroke bg-transparent text-accent"
+            }`}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
 
       <div className="h-1.5" />
       <SectionLabel>Viewport</SectionLabel>

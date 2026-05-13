@@ -26,6 +26,33 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
+  /*
+    Light theme — seeded from the paper-blue wordmark palette
+    (assets/images/maquett-wordmark-10-paper-blue.svg): #eef2f7 paper bg,
+    #0a1424 navy ink. The brand-blue accent is intentionally not assigned
+    to a UI token in Phase 1 — it's a brand-mark accent, not a control
+    color. `warm` stays tan in light mode so selection coherence with the
+    still-warm-grey 3D scene materials (theme.ts) is preserved until
+    Phase 2 re-themes the scene itself.
+  */
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --color-bg: #eef2f7;
+    --color-panel: #e3e8ef;
+    --color-panel-2: #e8edf3;
+    --color-surface-raised: #d9dfe7;
+    --color-stroke: #c4cdd9;
+    --color-stroke-soft: #d4dbe4;
+    --color-accent: #4a5668;
+    --color-hi: #0a1424;
+    --color-dim: #7a8597;
+    --color-dim-2: #a8b1bf;
+    --color-warm: #b8884d;
+    --color-warm-soft: rgba(184, 136, 77, 0.12);
+    --color-warm-edge: rgba(184, 136, 77, 0.4);
+    --color-danger: #c44a35;
+  }
+
   html,
   body,
   #root {
