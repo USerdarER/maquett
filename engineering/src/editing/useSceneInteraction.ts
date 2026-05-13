@@ -39,17 +39,24 @@ export function useSceneInteraction(
 
   // Effect 1 — listener attach. Mounts click + mousemove once per
   // ready/refs/dispatch change, never tears down on draw/measure mousemove.
+  //
+  // Scene refs (camera, scene, buildingGroups, terrainMesh) are read lazily
+  // inside the handlers, not captured at attach time. Reason: in 3D import
+  // mode the terrain CDT runs in a worker (ADR-035), so terrainMesh is set
+  // *after* setReady(true) commits — capturing it here would freeze it to
+  // `null` and the listeners would silently no-op for every click. The
+  // attach-time guard only checks `domElement`, which is always populated
+  // by the time `ready` is true.
   useEffect(() => {
     if (!ready) return;
     const domElement = refs.domElement.current;
-    const camera = refs.camera.current;
-    const scene = refs.scene.current;
-    const buildingGroups = refs.buildingGroups.current;
-    const terrainMesh = refs.terrainMesh.current;
-    if (!domElement || !camera || !scene || !buildingGroups || !terrainMesh) return;
+    if (!domElement) return;
 
     const onClick = (ev: MouseEvent) => {
       if (ev.button !== 0) return;
+      const camera = refs.camera.current;
+      const buildingGroups = refs.buildingGroups.current;
+      if (!camera || !buildingGroups) return;
       const s = latestStateRef.current;
       // Selection requires explicit Select mode — entered via the rail's
       // top icon or programmatically by dispatching `enterSelectMode`. In
@@ -58,7 +65,14 @@ export function useSceneInteraction(
         const id = pickBuildingId(ev, domElement, camera, buildingGroups);
         if (id) dispatch({ type: "select", id });
         else if (s.selectedId !== null) dispatch({ type: "deselect" });
-      } else if (s.mode === "draw") {
+        return;
+      }
+      // Draw / Measure need terrain to find a ground point. In 3D mode
+      // terrain populates after the worker resolves; a click before then
+      // is a no-op.
+      const terrainMesh = refs.terrainMesh.current;
+      if (!terrainMesh) return;
+      if (s.mode === "draw") {
         const point = pickGroundPoint(ev, domElement, camera, terrainMesh);
         if (point) dispatch({ type: "addDrawPoint", point });
       } else if (s.mode === "measure") {
@@ -69,6 +83,12 @@ export function useSceneInteraction(
 
     const onMouseMove = (ev: MouseEvent) => {
       const s = latestStateRef.current;
+      if (s.mode !== "draw" && s.mode !== "measure") return;
+      const camera = refs.camera.current;
+      const scene = refs.scene.current;
+      const buildingGroups = refs.buildingGroups.current;
+      const terrainMesh = refs.terrainMesh.current;
+      if (!camera || !scene || !buildingGroups || !terrainMesh) return;
       if (s.mode === "draw" && s.drawPoints.length === 1) {
         const point = pickGroundPoint(ev, domElement, camera, terrainMesh);
         if (!point) return;
