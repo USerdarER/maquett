@@ -19,7 +19,7 @@ type Props = {
 
 export function KeybindingCard({ rows }: Props) {
   return (
-    <div className="rounded border border-stroke bg-black/20 px-3 py-2.5 font-mono text-[10px] leading-[1.7] text-dim">
+    <div className="rounded border border-stroke bg-panel-2 px-3 py-2.5 font-mono text-[10px] leading-[1.7] text-dim">
       {rows.map((r) => (
         <div key={r.label} className="flex items-center justify-between">
           <span>{r.label}</span>
