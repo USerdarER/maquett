@@ -42,6 +42,34 @@ describe("osmFeaturesToBuildings", () => {
     // Both extents are non-zero (square footprint, ~88 × 89 m at the equator).
     expect(b.w).toBeGreaterThan(0);
     expect(b.d).toBeGreaterThan(0);
+    // Fixture way has no `name` tag → field stays undefined so the Selection
+    // panel falls back to its index-based `Building #N` label.
+    expect(b.name).toBeUndefined();
+  });
+
+  // OSM `name` tag is captured at import so the Selection panel can show the
+  // real building name (e.g. "Dolmabahçe Sarayı") instead of the index-based
+  // `Building #N` fallback. Unicode included to assert tags pass through
+  // unchanged (Turkish ş / ç / ğ / Arabic / CJK all use the same code path).
+  it("captures `tags.name` onto `Building.name` when present", () => {
+    const fixture = {
+      elements: [
+        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
+        { type: "node", id: 2, lat: 0.0001, lon: 0.0009 },
+        { type: "node", id: 3, lat: 0.0009, lon: 0.0009 },
+        { type: "node", id: 4, lat: 0.0009, lon: 0.0001 },
+        {
+          type: "way",
+          id: 100,
+          nodes: [1, 2, 3, 4, 1],
+          tags: { building: "yes", name: "Dolmabahçe Sarayı" },
+        },
+      ],
+    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
+
+    const buildings = osmFeaturesToBuildings(fixture, proj, detail);
+    expect(buildings).toHaveLength(1);
+    expect(buildings[0].name).toBe("Dolmabahçe Sarayı");
   });
 
   // Regression: `!!tags["building:part"]` was truthy for the literal string
@@ -132,6 +160,165 @@ describe("osmFeaturesToBuildings", () => {
     // height tag here, so this also asserts the part fallback didn't fire.
     expect(buildings[0].height).toBeUndefined();
     expect(buildings[0].floors).toBe(3);
+  });
+
+  // OSM Simple-3D-Buildings landmarks (Eiffel Tower, Blue Mosque) carry the
+  // `name` tag once on the parent envelope; individual `building:part`
+  // features (legs, minarets, domes) are unnamed. The cover test drops the
+  // parent so the parts don't z-fight under it — without name propagation,
+  // every selectable part falls back to `Building #N`. This test pins that
+  // covering parts inherit the dropped parent's name.
+  it("propagates parent name down to covering parts when the parent is dropped", () => {
+    const fixture = {
+      elements: [
+        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
+        { type: "node", id: 2, lat: 0.0001, lon: 0.0009 },
+        { type: "node", id: 3, lat: 0.0009, lon: 0.0009 },
+        { type: "node", id: 4, lat: 0.0009, lon: 0.0001 },
+        { type: "node", id: 11, lat: 0.0003, lon: 0.0003 },
+        { type: "node", id: 12, lat: 0.0003, lon: 0.0007 },
+        { type: "node", id: 13, lat: 0.0007, lon: 0.0007 },
+        { type: "node", id: 14, lat: 0.0007, lon: 0.0003 },
+        {
+          type: "way",
+          id: 100,
+          nodes: [1, 2, 3, 4, 1],
+          tags: {
+            building: "yes",
+            "building:part": "no",
+            name: "Tour Eiffel",
+            height: "300",
+          },
+        },
+        {
+          type: "way",
+          id: 200,
+          nodes: [11, 12, 13, 14, 11],
+          tags: { "building:part": "yes", height: "57" },
+        },
+      ],
+    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
+
+    const buildings = osmFeaturesToBuildings(fixture, proj, detail);
+    expect(buildings).toHaveLength(1);
+    // Parent dropped by cover test; surviving part inherits its name.
+    expect(buildings[0].height).toBe(57);
+    expect(buildings[0].name).toBe("Tour Eiffel");
+  });
+
+  // Rare but real: a part can carry its own `name` (e.g. a named wing of a
+  // palace with an envelope `name="Palace"`). The part's name takes
+  // precedence over the parent's — the parent's name only fills in when
+  // the part has none of its own.
+  it("does not overwrite a part's own name with the parent's name", () => {
+    const fixture = {
+      elements: [
+        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
+        { type: "node", id: 2, lat: 0.0001, lon: 0.0009 },
+        { type: "node", id: 3, lat: 0.0009, lon: 0.0009 },
+        { type: "node", id: 4, lat: 0.0009, lon: 0.0001 },
+        { type: "node", id: 11, lat: 0.0003, lon: 0.0003 },
+        { type: "node", id: 12, lat: 0.0003, lon: 0.0007 },
+        { type: "node", id: 13, lat: 0.0007, lon: 0.0007 },
+        { type: "node", id: 14, lat: 0.0007, lon: 0.0003 },
+        {
+          type: "way",
+          id: 100,
+          nodes: [1, 2, 3, 4, 1],
+          tags: {
+            building: "yes",
+            "building:part": "no",
+            name: "Palace",
+            height: "30",
+          },
+        },
+        {
+          type: "way",
+          id: 200,
+          nodes: [11, 12, 13, 14, 11],
+          tags: { "building:part": "yes", name: "East Wing", height: "15" },
+        },
+      ],
+    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
+
+    const buildings = osmFeaturesToBuildings(fixture, proj, detail);
+    expect(buildings).toHaveLength(1);
+    expect(buildings[0].name).toBe("East Wing");
+  });
+
+  // Eiffel Tower regression: way 5013364 ("Tour Eiffel") is a 129-vertex
+  // polygon that hugs the 4 legs and leaves the central span between them
+  // outside the polygon. The lower-body skirts (`building:part=roof`,
+  // mh=4 h=57.63, ways 308689164-167) have centroids in that central
+  // cavity — inside the parent's bbox but OUTSIDE its polygon. A strict
+  // pointInRing-only test misses them and they fall back to `Building #N`
+  // even though they're clearly part of the tower.
+  //
+  // Fixture: a "[" shaped parent with a notch on the right side. The
+  // cover-triggering part sits in the polygon's bottom strip; the
+  // cavity-faller sits in the notch (in bbox, outside polygon). Both must
+  // inherit the parent's name.
+  it("propagates parent name to parts inside its bbox even when they fall outside its polygon", () => {
+    const fixture = {
+      elements: [
+        // Parent "[" outline, CCW from bottom-left. Bbox is lon/lat
+        // 0.0001–0.0010 on both axes; the notch is at lon 0.0005–0.0010,
+        // lat 0.0004–0.0007 (right side, middle band).
+        { type: "node", id: 1, lat: 0.0001, lon: 0.0001 },
+        { type: "node", id: 2, lat: 0.0001, lon: 0.0010 },
+        { type: "node", id: 3, lat: 0.0004, lon: 0.0010 },
+        { type: "node", id: 4, lat: 0.0004, lon: 0.0005 },
+        { type: "node", id: 5, lat: 0.0007, lon: 0.0005 },
+        { type: "node", id: 6, lat: 0.0007, lon: 0.0010 },
+        { type: "node", id: 7, lat: 0.0010, lon: 0.0010 },
+        { type: "node", id: 8, lat: 0.0010, lon: 0.0001 },
+        // Cover-triggering part: small square in the polygon's bottom
+        // strip (lat 0.00015–0.00035, lon 0.0002–0.0009). Centroid
+        // (0.00055, 0.00025) is inside the polygon.
+        { type: "node", id: 11, lat: 0.00015, lon: 0.0002 },
+        { type: "node", id: 12, lat: 0.00015, lon: 0.0009 },
+        { type: "node", id: 13, lat: 0.00035, lon: 0.0009 },
+        { type: "node", id: 14, lat: 0.00035, lon: 0.0002 },
+        // Cavity part: small square inside the notch (lat 0.00045–0.00065,
+        // lon 0.00065–0.00085). Centroid (0.00075, 0.00055) is in the
+        // parent's bbox but outside its polygon — the Eiffel-skirt case.
+        { type: "node", id: 21, lat: 0.00045, lon: 0.00065 },
+        { type: "node", id: 22, lat: 0.00045, lon: 0.00085 },
+        { type: "node", id: 23, lat: 0.00065, lon: 0.00085 },
+        { type: "node", id: 24, lat: 0.00065, lon: 0.00065 },
+        {
+          type: "way",
+          id: 100,
+          nodes: [1, 2, 3, 4, 5, 6, 7, 8, 1],
+          tags: {
+            building: "yes",
+            "building:part": "no",
+            name: "Test Tower",
+          },
+        },
+        {
+          type: "way",
+          id: 200,
+          nodes: [11, 12, 13, 14, 11],
+          tags: { "building:part": "yes", height: "10" },
+        },
+        {
+          type: "way",
+          id: 201,
+          nodes: [21, 22, 23, 24, 21],
+          tags: { "building:part": "yes", height: "10" },
+        },
+      ],
+    } as unknown as Parameters<typeof osmFeaturesToBuildings>[0];
+
+    const buildings = osmFeaturesToBuildings(fixture, proj, detail);
+    // Parent dropped by cover test (part 200 is inside the polygon).
+    // Both parts inherit the parent's name even though only one is
+    // strictly inside the polygon.
+    expect(buildings).toHaveLength(2);
+    for (const b of buildings) {
+      expect(b.name).toBe("Test Tower");
+    }
   });
 
   // Regression: tightening the part gate to `=== "yes"` correctly excluded

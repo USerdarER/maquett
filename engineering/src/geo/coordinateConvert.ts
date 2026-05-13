@@ -184,6 +184,7 @@ export function polygonToBuilding(
     floors,
     footprint: projected,
   };
+  if (tags["name"]) out.name = tags["name"];
   if (options?.baseY && options.baseY > 0) out.baseY = options.baseY;
   if (explicitHeight && explicitHeight > 0) out.height = explicitHeight;
   if (options?.roofShape) out.roofShape = options.roofShape;

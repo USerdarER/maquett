@@ -1145,3 +1145,45 @@ Clearing selection on Select-mode exit (rather than persisting it) keeps the mod
 
 **Status:** Accepted. 2026-05-12.
 
+---
+
+## ADR-043 — Capture OSM `name` tag onto buildings and propagate parent → parts via bbox containment
+
+**Decision:** [`polygonToBuilding`](engineering/src/geo/coordinateConvert.ts) now reads `tags["name"]` and copies it onto `Building.name` (the field has existed as `name?: string` since Phase 3 Step 7 for user renames; this just makes the import path populate it too). In [`osmFeaturesToBuildings`](engineering/src/geo/osmImport.ts) the cover-test loop additionally propagates the parent envelope's `name` down to its `building:part` children when the parent is dropped — using **bounding-box containment**, not polygon containment, to decide which parts inherit. The strict `pointInRing` test still determines *whether* a parent is dropped (so an unrelated neighbour's part can't accidentally claim a parent's name); once the parent is confirmed covered, every part inside its bbox inherits the name unless it carries its own OSM `name`.
+
+**Why:** Two coordinated user-visible gaps:
+
+1. **OSM `name` was discarded at import.** Simple-building names ("Galata Tower", "Madame Brasserie", "Dolmabahçe Sarayı") never reached the Selection panel; every building rendered as `Building #N` (the index-based fallback at [SelectionPanel.tsx:76-77](engineering/src/ui/panels/SelectionPanel.tsx)). The data was already in the Overpass response — the import just dropped it. Monument markers already captured the name ([osmImport.ts:1351](engineering/src/geo/osmImport.ts)); buildings inherited the same treatment in this ADR.
+
+2. **Polygon-only propagation misses landmarks with hollow-centre envelopes.** Simple-3D-Buildings landmarks (Eiffel Tower, Blue Mosque, Topkapı) carry the `name` once on the parent `building:part=no` envelope and leave child `building:part` features unnamed by OSM convention. The cover test drops the parent (to avoid z-fighting) — without propagation, every selectable part shows `Building #N`. A first-pass polygon-containment propagation fixed most landmarks but still missed parts whose centroid lies in a polygon "hole". The Tour Eiffel envelope (way `5013364`) is a 129-vertex outline hugging the 4 legs with the central span between them outside the polygon, and an OSM tag on the parent makes the modelling intent explicit: `note:building:part = "no areas of this need to be visibly rendered in 3d except those covered by the other detailed building:parts"`. Verified empirically via Overpass: lower-body skirts (ways `308689164`–`308689167`, `building:part=roof`, mh=4, h=57.63) report `in_polygon=False, in_bbox=True`. Bbox containment is more permissive and correctly covers them.
+
+**Alternatives considered:**
+
+- *Keep polygon-only propagation; accept that hollow-centre landmarks show `Building #N` on some parts.* Rejected — the user observed this on the Eiffel Tower (the canonical landmark for the feature) and the gap is visible on every comparable structure (cathedrals with central naves, mosques with court-spanning skirts, etc.). Partial coverage reads as broken.
+
+- *Use polygon containment but expand the polygon (buffer / Minkowski sum) to catch hollow-centre parts.* Adds geometry code (robust polygon offset is non-trivial) and an extra tunable (the buffer radius). Bbox containment is the natural upper bound of any such expansion — once a part is in the parent's bbox it's unambiguously associated with this building, and the polygon test on the *cover gate* keeps the false-positive risk to overlapping-bbox neighbours (rare in practice because building bboxes are tight around their own footprints).
+
+- *Build a parent → part index from OSM `type=building` relations.* OSM supports these relations to group parents and parts, but they're rare in practice — the Eiffel Tower doesn't use one (the parent-part link is purely spatial). Spatial inference covers the common case; a relation-based fallback would not change the outcome on real-world data.
+
+- *Read localised variants (`name:en`, `name:tr`, `int_name`, `alt_name`, `loc_name`).* Out of scope. Read only the unqualified `name` tag, matching how monument markers already work. A future feature can add locale-aware preference without changing the propagation logic.
+
+- *Add a separate `Building.osmName` field with display priority `user-name → osm-name → Building #N`.* More precise — clearing the rename input wouldn't lose the OSM name — but doubles the field surface and the panel logic. The simpler model (one `name` field, OSM pre-fills it, user edits overwrite, clearing reverts to index fallback) was explicitly accepted during planning. Recovering the OSM name after a user clear is a non-goal.
+
+**Consequences:**
+
+- [`polygonToBuilding`](engineering/src/geo/coordinateConvert.ts) gains one line: `if (tags["name"]) out.name = tags["name"];`, placed next to the other optional-field assignments (`baseY`, `height`, `roofShape`, `roofHeight`). The empty-string check is implicit — `if ("")` is falsy, so we never overwrite the fallback with `""`.
+- The cover-test loop in [`osmFeaturesToBuildings`](engineering/src/geo/osmImport.ts) tracks two things per parent: a `bboxIndices` list (every part whose centroid is in the parent's bbox) and a `coveredByPolygon` flag (set the first time a bbox part passes `pointInRing`). The flag gates drop/keep; the list governs name propagation once the parent is dropped. Asymptotic cost is unchanged — the polygon test already ran on every bbox-included part.
+- Parts with their own OSM `name` are preserved via `if (parts[i].name === undefined)` — `Pilier Nord`, `Madame Brasserie`, `Pavillon Ferrié`, `Pavillon Eiffel` all keep their per-feature names.
+- First-parent wins for overlapping bboxes (consistent with the existing break-on-first-cover semantics).
+- `Building` type, `useEditState` reducer, and [`SelectionPanel`](engineering/src/ui/panels/SelectionPanel.tsx) are unchanged — the panel already does `b.name ?? Building #${idx + 1}`, so once `Building.name` is set anywhere the rendering falls into place.
+- Draw-tool buildings continue to fall back to `Building #N` (no OSM tags to draw from).
+- Four new unit tests in [`osmImport.test.ts`](engineering/src/geo/osmImport.test.ts) lock in the contract:
+  - `captures tags.name onto Building.name when present` — happy path + Turkish Unicode.
+  - `propagates parent name down to covering parts when the parent is dropped` — Eiffel-pattern with a covered parent.
+  - `does not overwrite a part's own name with the parent's name` — precedence rule.
+  - `propagates parent name to parts inside its bbox even when they fall outside its polygon` — C-shape parent fixture pinning the Eiffel-skirt regression specifically.
+- The pre-existing happy-path test now also asserts `b.name === undefined` on the no-name fixture, locking in that we don't spuriously set empty strings.
+- Rollback is mechanical: revert the one-liner in `coordinateConvert.ts` and the cover-test-loop rewrite in `osmImport.ts`. The four tests delete cleanly with the production code.
+
+**Status:** Accepted. 2026-05-13. Closes [#201](https://github.com/USerdarER/maquett/issues/201); PR [#202](https://github.com/USerdarER/maquett/pull/202).
+
