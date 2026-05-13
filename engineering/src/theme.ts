@@ -1,9 +1,9 @@
 export const theme = {
   sceneClear: 0xd8d8d8,
   sceneFog: 0xd8d8d8,
-  terrain: 0xf5f2ed,
+  terrain: 0xe7e7e7,
   contour: 0xbbb5aa,
-  road: 0xe8e4de,
+  road: 0xb3b3b3,
   building: 0xffffff,
   buildingSelected: 0xd4a574,
   edge: 0xd0ccc6,
