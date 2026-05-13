@@ -113,7 +113,7 @@ function RailButton({
       )}
       <div className="pointer-events-none absolute left-11 top-2 z-[100] flex items-center gap-2 whitespace-nowrap rounded border border-stroke bg-panel px-2.5 py-1.5 opacity-0 shadow-[0_4px_14px_rgba(0,0,0,0.4)] transition-opacity duration-100 group-hover:opacity-100">
         <span className="font-sans text-[11px] text-hi">{item.label}</span>
-        <span className="inline-block min-w-4 rounded-[3px] border border-stroke bg-[rgba(0,0,0,0.3)] px-1.5 py-px text-center font-mono text-[9px] text-dim">
+        <span className="inline-block min-w-4 rounded-[3px] border border-stroke bg-surface-raised px-1.5 py-px text-center font-mono text-[9px] text-accent">
           {item.kbd}
         </span>
       </div>

@@ -12,7 +12,7 @@ type Props = {
 
 export function Kbd({ children }: Props) {
   return (
-    <span className="inline-block min-w-4 rounded-[3px] border border-stroke bg-black/30 px-[5px] py-px text-center font-mono text-[9px] text-dim">
+    <span className="inline-block min-w-4 rounded-[3px] border border-stroke bg-surface-raised px-[5px] py-px text-center font-mono text-[9px] text-accent">
       {children}
     </span>
   );
