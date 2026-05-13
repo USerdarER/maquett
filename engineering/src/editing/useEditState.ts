@@ -1,6 +1,7 @@
-import { createContext, useContext, useReducer, useMemo, type Dispatch, type ReactNode, createElement } from "react";
+import { createContext, useContext, type Dispatch, type ReactNode, createElement } from "react";
 import type { Building } from "../scene/buildings";
 import type { ImportedScene } from "../geo/types";
+import { useUndoableEditState } from "./useUndoableEditState";
 
 export type Vec2 = [number, number];
 export type Vec3 = [number, number, number];
@@ -201,25 +202,21 @@ export function reducer(state: EditState, action: EditAction): EditState {
   }
 }
 
-const initialState: EditState = {
-  mode: "idle",
-  selectedId: null,
-  buildings: [],
-  drawPoints: [],
-  floorCount: 3,
-  measurePoints: [],
-  measureDistance: null,
-  importedScene: null,
-  isImporting: false,
+type Ctx = {
+  state: EditState;
+  dispatch: Dispatch<EditAction>;
+  // Undo / redo + their availability selectors come from the
+  // useUndoableEditState wrapper. See ADR-044.
+  undo: () => void;
+  redo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
 };
-
-type Ctx = { state: EditState; dispatch: Dispatch<EditAction> };
 
 const EditStateContext = createContext<Ctx | null>(null);
 
 export function EditStateProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(reducer, initialState);
-  const value = useMemo<Ctx>(() => ({ state, dispatch }), [state]);
+  const value = useUndoableEditState();
   return createElement(EditStateContext.Provider, { value }, children);
 }
 

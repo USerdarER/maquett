@@ -97,7 +97,7 @@ Architecture decisions, captured as they happen. Format: what, why, alternatives
 **Alternatives considered:**
 - **Single-level undo** — tempting, but adds UI surface (toolbar button + shortcut + confusion when user expects multi-level).
 
-**Status:** Accepted for Phase 1 (2026-04-19). Revisit as part of the real-app editing polish — expected to land with multi-select and the broader command-pattern reducer.
+**Status:** Superseded by ADR-044, 2026-05-14. The "real-app editing polish" landed sooner than expected once the reducer-centric architecture made a snapshot-based history cheap.
 
 ---
 
@@ -1186,4 +1186,41 @@ Clearing selection on Select-mode exit (rather than persisting it) keeps the mod
 - Rollback is mechanical: revert the one-liner in `coordinateConvert.ts` and the cover-test-loop rewrite in `osmImport.ts`. The four tests delete cleanly with the production code.
 
 **Status:** Accepted. 2026-05-13. Closes [#201](https://github.com/USerdarER/maquett/issues/201); PR [#202](https://github.com/USerdarER/maquett/pull/202).
+
+---
+
+## ADR-044 — Undo/redo via a higher-order reducer with snapshot history
+
+**Decision:** Wrap the existing `EditState` reducer in a higher-order reducer (`undoableReducer` in `engineering/src/editing/useUndoableEditState.ts`) that maintains `past` and `future` stacks of `{ buildings, selectedId }` snapshots. Push a snapshot only when the action changes the `buildings` reference. Coalesce rapid bursts of `renameBuilding` / `setBuildingFloors` on the same target within a 500 ms window into a single undo step. Cap the past stack at 50 entries with FIFO eviction. `importScene` clears both stacks rather than becoming an entry. Cmd+Z mid-draw (one corner placed, no commit) dispatches `cancelDraw` instead of popping history. Supersedes ADR-007.
+
+**Why:** Users have no way to recover from accidental delete / rename / floor-count edits today. The `TopChrome` Undo/Redo buttons have shipped since Phase 3 with `() => {}` handlers and ⌘Z / ⌘⇧Z tooltips, so the UI was already designed assuming this would land. The existing reducer is the only mutation point in the app (every component dispatches through `useEditState`), which makes a snapshot-based history both small and unintrusive to add.
+
+**Why a wrapper and not modify the existing reducer:**
+- The existing `reducer` in `useEditState.ts` is a pure switch on `EditAction`. Adding `undo`/`redo` cases and history bookkeeping fields inline doubles its complexity and forces every case to think about snapshotting. The 387-line `useEditState.test.ts` would need rewriting for the new state shape.
+- A wrapper is one file (~110 lines incl. types) testable as a pure function. The base reducer and its tests stay untouched.
+- Single `useReducer` in the wrapper means `past` / `present` / `future` update atomically. Parallel `useState`s would tear.
+
+**Why snapshot `{ buildings, selectedId }` only:**
+- `buildings` is the document.
+- `selectedId` rides along so undoing a delete restores the building with selection intact ("I see what came back" rather than "I see what came back deselected").
+- `mode`, `drawPoints`, `floorCount`, `measurePoints`, `measureDistance`, `isImporting`, `importedScene` are deliberately excluded — restoring tool / view state on undo would yank the user out of their current gesture.
+- The reducer is already immutable (`.filter`, `.map`, spread), so snapshots capture array references rather than deep-cloning. Memory is O(touched buildings) per snapshot.
+
+**Coalescing rules:**
+- `renameBuilding` action ⇒ key `rename:${id}`. `setBuildingFloors` action ⇒ key `floors:${id}`. Everything else ⇒ key `null` (never coalesces).
+- If the new edit's key equals `lastCoalesceKey` and `now - lastCoalesceAt < 500`, apply the edit to `present` but do not push to `past`. Otherwise, push the pre-action snapshot, clear `future`, set `lastCoalesceKey` and `lastCoalesceAt`.
+- 500 ms is the standard typing-coalesce window (VS Code, Figma). Switching to a different building's input or from rename to floor-count starts a new entry.
+- `now` is passed into the reducer rather than read from `Date.now()` so pure-function tests are deterministic.
+
+**Why import clears history:** A new scene is a hard discontinuity. Cmd+Z resurrecting a previous city would be surprising and arguably destructive (the user might overwrite the new scene to get the old back). Clearing is the safest default. The import itself is not a history entry.
+
+**Why mid-draw Cmd+Z cancels the draw:** Without this, Cmd+Z mid-stroke would either be a no-op (confusing) or pop a previous committed edit (also confusing because the user's active gesture stays half-drawn). Cancelling matches what Esc already does in `keybindings.ts` and gives the keyboard shortcut a useful local effect when there's no committed history to roll back.
+
+**Alternatives considered:**
+- **Inline history in the existing reducer.** Rejected — see above. Mixes domain logic with bookkeeping; forces every reducer case to participate; breaks the existing test file.
+- **Parallel `useState`s for past/present/future.** Rejected — torn updates if past and present don't transition atomically.
+- **Patch/event sourcing (e.g. immer + history of patches).** Rejected as over-engineering for a single mutable array. Snapshots are smaller in code and easier to reason about, and the buildings array is already immutable so snapshots are nearly free.
+- **Per-action whitelist of undoable types.** Considered, but the "buildings reference changed" rule is more robust — it handles future reducer cases automatically without needing to update the whitelist.
+
+**Status:** Accepted. 2026-05-14. PR 1 of 2: introduces the wrapper and rewires the provider. PR 2 wires the existing TopChrome buttons and Cmd+Z / Cmd+Shift+Z (and Ctrl+Y on Windows) on top of this.
 
