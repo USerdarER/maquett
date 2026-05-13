@@ -14,6 +14,7 @@
   --color-warm: #d4a574;
   --color-warm-soft: rgba(212, 165, 116, 0.10);
   --color-warm-edge: rgba(212, 165, 116, 0.35);
+  --color-tab-tray: rgba(0, 0, 0, 0.25);
   --color-danger: #e08a7a;
   --font-sans: "Segoe UI", system-ui, sans-serif;
   --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
@@ -48,8 +49,9 @@
     --color-dim: #7a8597;
     --color-dim-2: #a8b1bf;
     --color-warm: #b8884d;
-    --color-warm-soft: rgba(184, 136, 77, 0.12);
-    --color-warm-edge: rgba(184, 136, 77, 0.4);
+    --color-warm-soft: rgba(184, 136, 77, 0.22);
+    --color-warm-edge: rgba(184, 136, 77, 0.55);
+    --color-tab-tray: rgba(74, 86, 104, 0.05);
     --color-danger: #c44a35;
   }
 

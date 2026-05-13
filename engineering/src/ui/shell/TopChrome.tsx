@@ -105,7 +105,7 @@ export function TopChrome({
       </div>
 
       {/* Workspace tabs — centered, absolute */}
-      <div className="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 gap-0.5 rounded-md border border-stroke bg-[rgba(0,0,0,0.25)] p-[3px]">
+      <div className="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 gap-0.5 rounded-md border border-stroke bg-tab-tray p-[3px]">
         {TABS.map((t) => {
           const active = tab === t.id;
           return (
