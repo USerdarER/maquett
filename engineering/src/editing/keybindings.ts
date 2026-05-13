@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import type { Dispatch } from "react";
 import type { EditAction, EditState } from "./useEditState";
 
-function isEditableTarget(target: EventTarget | null): boolean {
+export function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || target.isContentEditable;

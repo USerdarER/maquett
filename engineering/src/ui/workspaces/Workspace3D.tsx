@@ -18,8 +18,9 @@
 // mount (siteRequest === 0) is guarded so first paint doesn't spuriously
 // clear.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useEditState } from "../../editing/useEditState";
+import { useToolHotkeys } from "../../editing/toolHotkeys";
 import { TopoModel, type WorkspaceCameraHandle } from "../../scene/TopoModel";
 import type { TerrainBuildPhase } from "../../scene/terrainMesh";
 import type { SceneExportHandle } from "../../export/types";
@@ -105,11 +106,16 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, onSceneRead
   }, [siteRequest]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  const onPickTool = (next: ActiveTool) => {
-    const actual = next === tool ? null : next;
-    applyToolTransition(actual, tool, state.selectedId, dispatch);
-    setTool(actual);
-  };
+  const onPickTool = useCallback(
+    (next: ActiveTool) => {
+      const actual = next === tool ? null : next;
+      applyToolTransition(actual, tool, state.selectedId, dispatch);
+      setTool(actual);
+    },
+    [tool, state.selectedId, dispatch],
+  );
+
+  useToolHotkeys(onPickTool);
 
   const onSetProjection = (kind: Projection) => {
     if (!controls) return;
