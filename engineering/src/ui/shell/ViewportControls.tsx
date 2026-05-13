@@ -85,7 +85,7 @@ export function ViewportControls({
 
 function PillGroup({ children }: { children: ReactNode }) {
   return (
-    <div className="flex gap-0.5 rounded-md border border-stroke bg-[rgba(35,35,48,0.85)] p-1 backdrop-blur-[8px]">
+    <div className="flex gap-0.5 rounded-md border border-stroke bg-panel/85 p-1 backdrop-blur-[8px]">
       {children}
     </div>
   );
@@ -130,7 +130,7 @@ function FrameAllBtn({ onClick }: { onClick: () => void }) {
         type="button"
         onClick={onClick}
         aria-label="Frame all"
-        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-stroke bg-[rgba(35,35,48,0.85)] text-accent backdrop-blur-[8px] hover:text-hi"
+        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-stroke bg-panel/85 text-accent backdrop-blur-[8px] hover:text-hi"
       >
         <Icons.Reset size={14} />
       </button>

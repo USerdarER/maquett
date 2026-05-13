@@ -65,7 +65,7 @@ export function ContextHint({ tool, selectedId }: Props) {
   const msg = selectedId !== null ? SELECTED_MSG : base.msg;
 
   return (
-    <div className="pointer-events-none absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2.5 rounded-lg border border-stroke bg-[rgba(35,35,48,0.85)] px-3.5 py-2 font-mono text-[11px] tracking-[0.3px] text-accent backdrop-blur-[8px]">
+    <div className="pointer-events-none absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2.5 rounded-lg border border-stroke bg-panel/85 px-3.5 py-2 font-mono text-[11px] tracking-[0.3px] text-accent backdrop-blur-[8px]">
       <span className="text-warm">{base.icon}</span>
       <span>{msg}</span>
     </div>

@@ -9,6 +9,23 @@
   <body>
     <div id="root"></div>
     <!--
+      Theme bootstrap. Reads the persisted appearance from localStorage and
+      sets `<html data-theme>` synchronously, before the deferred CSS/JS
+      bundle paints — eliminates a dark→light flash on reload. Keep the
+      storage key in sync with STORAGE_KEY in src/ui/appearance.ts. SPA
+      only; `document` is always defined here.
+    -->
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem("maquett:appearance:theme");
+          if (t === "light" || t === "dark") {
+            document.documentElement.dataset.theme = t;
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <!--
       Browser shim for Node's `global`. typedarray-pool (transitive dep
       via clean-pslg → box-intersect) reads `global.__TYPEDARRAY_POOL` at
       module init; in browsers `global` is undefined → ReferenceError.
