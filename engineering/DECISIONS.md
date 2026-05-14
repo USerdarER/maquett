@@ -1276,3 +1276,52 @@ The previous (flex-based) layout produced a visible re-render hitch: collapsing 
 
 **Status:** Accepted. 2026-05-14. Closes [#208](https://github.com/USerdarER/maquett/issues/208).
 
+---
+
+## ADR-046 — Chrome dimension CSS custom properties + reduced-motion + a11y for preview mode
+
+**Decision:** Promote the editor chrome dimensions (TopChrome height, StatusBar height, IconRail width, right panel width, the gutter between chrome and floating overlays) and the preview-mode slide / fade duration from per-call-site magic numbers to a single set of CSS custom properties declared in `index.css`. All call sites — [App.tsx](engineering/src/App.tsx) (TopChrome / StatusBar wrappers), [Workspace3D.tsx](engineering/src/ui/workspaces/Workspace3D.tsx) (IconRail / right panel / visible-canvas wrappers), [TopoModel.tsx](engineering/src/scene/TopoModel.tsx) (scale bar + compass), [ViewportControls.tsx](engineering/src/ui/shell/ViewportControls.tsx) (fade), [ContextHint.tsx](engineering/src/ui/shell/ContextHint.tsx) (fade) — reference the variables via Tailwind arbitrary values (`h-[var(--chrome-top)]`, `duration-[var(--chrome-slide-duration)]`) and `calc()` for derived offsets (`bottom-[calc(var(--chrome-bottom)+var(--chrome-gutter))]`). The slide duration is overridden to `0ms` in a `@media (prefers-reduced-motion: reduce)` block, so toggling preview snaps for users who've opted out of motion. Each slid-off chrome wrapper additionally gains `aria-hidden={previewMode}` + `inert={previewMode}` so keyboard / screen-reader users can't reach invisible buttons.
+
+**Why:** ADR-045 (preview mode) introduced four chrome wrappers + two floating overlays whose positions are mutually derived (scale bar at `--chrome-left + --chrome-gutter`, compass at `--chrome-right + --chrome-gutter`, IconRail / right panel offsets matching TopChrome / StatusBar heights). Six files held copies of those numbers as Tailwind arbitrary values (`h-11`, `h-[26px]`, `w-[52px]`, `w-[296px]`, `top-[44px]`, `bottom-[26px]`, `bottom-[42px]`, `left-[68px]`, `right-[312px]`). Bumping any chrome dimension required hunting through all six. ADR-045's review (PR [#209](https://github.com/USerdarER/maquett/pull/209)) called this out explicitly as the biggest maintenance trap of the design.
+
+The same review flagged two real a11y items: motion-sensitive users get the full 400 ms slide / fade with no opt-out, and keyboard users can Tab into off-screen chrome buttons because the slid-off wrappers stay in the focus order. Both are easy to address once the dimensions / duration are centralised.
+
+**Why CSS custom properties (and not a TypeScript constants module):**
+
+- All consumers are CSS contexts (Tailwind class strings, inline `style.transform` doesn't depend on these). No JS arithmetic on the numbers exists or is planned.
+- The `prefers-reduced-motion` override is a one-line media-query swap when the duration lives in CSS. A TS constant would need a `useReducedMotion` hook + a re-renderer to flip it.
+- Tailwind v4 accepts `var(--name)` in arbitrary values directly (`h-[var(--chrome-top)]`), and `calc()` for derivations — no helper layer needed.
+- Single source of truth: bump `--chrome-top` from 44 px to 48 px and every consumer follows.
+
+A TS module would be warranted if any JS code needed to read the dimensions (e.g. measuring layout for a snap-to-grid feature). When that happens, the right migration is to publish the same values via `getComputedStyle(document.documentElement).getPropertyValue("--chrome-top")` — still one source, just a thin reader on top.
+
+**Alternatives considered:**
+
+- *TypeScript constants module (`chromeDimensions.ts`) imported by every consumer.* Rejected for the reasons above — duplicates the source of truth (TS values must mirror what Tailwind outputs) and forces a hook + state for the reduced-motion override.
+
+- *Tailwind v4 `@theme` spacing tokens (`--spacing-chrome-top: 44px`).* Considered. Generates utilities like `h-chrome-top`, which reads nicely. Rejected because (a) these dimensions are not "spacing" — naming them `--spacing-*` is semantically wrong and pollutes the theme spacing scale, and (b) `calc()` against theme tokens is more awkward than against plain custom properties. The arbitrary-value `[var(--name)]` syntax with plain custom properties is just as terse.
+
+- *Per-component constants (`const TOP_CHROME_PX = 44` at the top of each file).* Same six-files problem, with a marginally better find-replace experience. Doesn't solve the underlying duplication.
+
+- *Wrap all four sliding wrappers in a single `<SlideOverlay>` component that takes a direction prop.* Considered for the duplication but rejected for this ADR — TopChrome / StatusBar live in App.tsx while IconRail / right panel live in Workspace3D, so a shared component would either need to be component-scoped (still duplicates the surrounding JSX) or lifted (introduces an awkward parent-of-everything wrapper). Worth revisiting if a fifth sliding surface lands. Tracked as polish.
+
+**Consequences:**
+
+- [index.css](engineering/src/index.css) — declares `--chrome-top: 44px`, `--chrome-bottom: 26px`, `--chrome-left: 52px`, `--chrome-right: 296px`, `--chrome-gutter: 16px`, and `--chrome-slide-duration: 400ms` in `:root`. A `@media (prefers-reduced-motion: reduce)` block overrides the duration to `0ms`. All six values colocated; comments describe the consumers.
+
+- [App.tsx](engineering/src/App.tsx) — TopChrome / StatusBar wrappers use `h-[var(--chrome-top)]` / `h-[var(--chrome-bottom)]` and `duration-[var(--chrome-slide-duration)]`. Both wrappers gain `aria-hidden={previewMode}` + `inert={previewMode}` so the slid-off buttons leave the AT tree and the focus order.
+
+- [Workspace3D.tsx](engineering/src/ui/workspaces/Workspace3D.tsx) — IconRail / right panel / visible-canvas wrappers use `top-[var(--chrome-top)] bottom-[var(--chrome-bottom)] left-[var(--chrome-left)] right-[var(--chrome-right)] w-[var(--chrome-left)] w-[var(--chrome-right)]`. The shared `slideTransition` const reads from the duration variable. All three wrappers gain `aria-hidden` + `inert` while preview is on. The visible-canvas wrapper also goes inert so the faded eye button doesn't catch focus; users exit via P / Esc when preview is on.
+
+- [TopoModel.tsx](engineering/src/scene/TopoModel.tsx) — scale bar and compass positions become `bottom-[calc(var(--chrome-bottom)+var(--chrome-gutter))]`, `left-[calc(var(--chrome-left)+var(--chrome-gutter))]`, and `right-[calc(var(--chrome-right)+var(--chrome-gutter))]`. Fade duration uses the shared variable; both overlays gain `aria-hidden={previewMode}` (they're already `pointer-events-none` / non-focusable, so `inert` isn't required).
+
+- [ViewportControls.tsx](engineering/src/ui/shell/ViewportControls.tsx), [ContextHint.tsx](engineering/src/ui/shell/ContextHint.tsx) — fade durations use the shared variable.
+
+- **A11y improvements:**
+  - **`prefers-reduced-motion`:** slide + fade snap (duration 0) for users who've opted out. The chrome still appears / disappears — only the motion is removed.
+  - **`aria-hidden` + `inert`:** the four slid-off chrome wrappers and the visible-canvas wrapper are removed from the accessibility tree and the tab order while preview is on. Keyboard users no longer hit invisible focus targets; screen readers no longer announce off-screen UI. `inert` is React-19-native and gives focus / pointer / contenteditable removal in one boolean; `aria-hidden` is the screen-reader-targeted fallback for older AT.
+
+- **Rollback** is mechanical: revert the six CSS-var insertions in `index.css`, restore the six magic-number constants at each call site, drop the `aria-hidden` / `inert` attributes. No JS API surface changed.
+
+**Status:** Accepted. 2026-05-14.
+

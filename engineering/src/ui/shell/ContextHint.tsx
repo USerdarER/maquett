@@ -68,7 +68,7 @@ export function ContextHint({ tool, selectedId, hidden = false }: Props) {
 
   return (
     <div
-      className={`pointer-events-none absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2.5 rounded-lg border border-stroke bg-panel/85 px-3.5 py-2 font-mono text-[11px] tracking-[0.3px] text-accent backdrop-blur-[8px] transition-opacity duration-[400ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
+      className={`pointer-events-none absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2.5 rounded-lg border border-stroke bg-panel/85 px-3.5 py-2 font-mono text-[11px] tracking-[0.3px] text-accent backdrop-blur-[8px] transition-opacity duration-[var(--chrome-slide-duration)] ease-[cubic-bezier(0.4,0,0.2,1)] ${
         hidden ? "opacity-0" : "opacity-100"
       }`}
     >
