@@ -32,6 +32,8 @@ type Props = {
   activeView: ViewPreset | null;
   onView: (view: ViewPreset) => void;
   onFrameAll: () => void;
+  previewMode: boolean;
+  onTogglePreview: () => void;
 };
 
 const VIEW_PRESETS: ReadonlyArray<{ id: ViewPreset; label: string; tip: string }> = [
@@ -47,9 +49,15 @@ export function ViewportControls({
   activeView,
   onView,
   onFrameAll,
+  previewMode,
+  onTogglePreview,
 }: Props) {
   return (
-    <div className="absolute top-3.5 right-3.5 flex flex-col items-end gap-2">
+    <div
+      className={`absolute top-3.5 right-3.5 flex flex-col items-end gap-2 transition-opacity duration-[400ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
+        previewMode ? "pointer-events-none opacity-0" : "pointer-events-auto opacity-100"
+      }`}
+    >
       <PillGroup>
         <TipBtn
           active={projection === "persp"}
@@ -78,7 +86,10 @@ export function ViewportControls({
           </TipBtn>
         ))}
       </PillGroup>
-      <FrameAllBtn onClick={onFrameAll} />
+      <div className="flex gap-1">
+        <FrameAllBtn onClick={onFrameAll} />
+        <PreviewBtn active={previewMode} onClick={onTogglePreview} />
+      </div>
     </div>
   );
 }
@@ -136,6 +147,34 @@ function FrameAllBtn({ onClick }: { onClick: () => void }) {
       </button>
       <span className="pointer-events-none absolute right-[calc(100%+8px)] top-1/2 z-[100] -translate-y-1/2 whitespace-nowrap rounded border border-stroke bg-panel px-2.5 py-[5px] font-mono text-[10px] tracking-[1px] text-hi opacity-0 shadow-[0_4px_14px_rgba(0,0,0,0.4)] transition-opacity group-hover:opacity-100">
         FRAME ALL
+      </span>
+    </div>
+  );
+}
+
+function PreviewBtn({ active, onClick }: { active: boolean; onClick: () => void }) {
+  // Tooltip is anchored below the button (not to the left like FrameAll) so
+  // the two side-by-side tooltips don't collide when both are visible. Active
+  // pill style matches TipBtn's pressed state, since the rest of the cluster
+  // fades out during preview — this is the user's only visual cue that
+  // preview is on.
+  return (
+    <div className="group relative">
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label="Preview"
+        aria-pressed={active}
+        className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border backdrop-blur-[8px] ${
+          active
+            ? "border-warm-edge bg-warm-soft text-hi"
+            : "border-stroke bg-panel/85 text-accent hover:text-hi"
+        }`}
+      >
+        <Icons.Eye size={14} />
+      </button>
+      <span className="pointer-events-none absolute top-[calc(100%+6px)] left-1/2 z-[100] -translate-x-1/2 whitespace-nowrap rounded border border-stroke bg-panel px-2.5 py-[5px] font-mono text-[10px] tracking-[1px] text-hi opacity-0 shadow-[0_4px_14px_rgba(0,0,0,0.4)] transition-opacity group-hover:opacity-100">
+        PREVIEW · P
       </span>
     </div>
   );

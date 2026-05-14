@@ -4,8 +4,8 @@ import { isEditableTarget } from "./keybindings";
 
 // Pure event handler — exported for testing without a DOM harness. Returns
 // true if the event was consumed (caller should preventDefault). Future
-// letter keys (B / E / R / F / P / T / A / L / S) extend the switch below
-// once their underlying tools ship.
+// letter keys (B / E / R / F / T / A / L / S) extend the switch below once
+// their underlying tools ship. P is reserved by usePreviewKeybindings.
 export function handleToolHotkey(
   e: KeyboardEvent,
   onPickTool: (next: ActiveTool) => void,

@@ -1224,3 +1224,55 @@ Clearing selection on Select-mode exit (rather than persisting it) keeps the mod
 
 **Status:** Accepted. 2026-05-14. PR 1 of 2: introduces the wrapper and rewires the provider. PR 2 wires the existing TopChrome buttons and Cmd+Z / Cmd+Shift+Z (and Ctrl+Y on Windows) on top of this.
 
+---
+
+## ADR-045 — Preview mode via canvas-spans-AppShell + chrome-as-absolute-overlay layout
+
+**Decision:** Add a preview-mode toggle (P key, Esc to exit, eye-icon button next to *Frame all*) that slides every editor chrome surface — TopChrome, IconRail, the right panel, StatusBar — off-screen, leaving only the 3D canvas visible. To make the transition flicker-free, restructure the editor layout so the canvas spans the full AppShell as a base layer (`absolute inset-0`) and the chrome surfaces sit on top as absolute overlays anchored to each edge. Preview toggle then animates only the overlays' `transform` (slide off / on) — the canvas dimensions never change.
+
+The previous (flex-based) layout produced a visible re-render hitch: collapsing flex slots to `h-0` / `w-0` released space for the viewport's `flex-1` to claim, which grew the canvas mid-animation. Three.js's `setSize` + camera-aspect recompute fired on every container resize from the ResizeObserver (this codebase ships its canvas via a raw renderer + container mount, not React-Three-Fiber), so the WebGL surface re-allocated and the model briefly disappeared / re-framed during the 400 ms slide. The new layout side-steps the resize entirely — the canvas already has the dimensions it will need before, during, and after the slide.
+
+**Why:** Two coupled needs in one decision:
+
+1. **User-visible affordance.** Walking through a design or capturing a portfolio shot requires temporarily hiding the editor scaffolding. The chrome surfaces are themselves the affordance for editing; a clean "look at the model alone" state has no entry point in the existing UI. The eye-icon button next to *Frame all* gives the action a discoverable home, and the **P** keyboard shortcut + **Esc**-to-exit pair matches the rest of the rail's letter-key tooltips (display-only since ADR-019).
+
+2. **Architectural unlock — canvas dimensions decoupled from chrome layout.** With the canvas as a sibling of the chrome overlays rather than a flex peer, future layout work (resizable panels, side-by-side dual-view, 3D / 2D split) won't have to re-trigger WebGL resizes on every drag tick. The ResizeObserver path stays (defensive) but is no longer the primary mechanism — window resize is what changes the canvas size now, exactly what a fullscreen WebGL surface wants.
+
+**Alternatives considered:**
+
+- *Keep the flex layout; hide chrome via `visibility: hidden` or `opacity: 0` only.* Rejected. `visibility: hidden` keeps the element in flow, so the canvas wouldn't grow to fill the freed space — only the visual chrome would disappear, leaving a chrome-shaped gap of `bg-bg`. This matched an earlier iteration the user explicitly rejected: "to prevent canvas getting resized canvas should always have size of full screen and shell parts should be on top of the canvas."
+
+- *Keep the flex layout; collapse chrome slots to zero alongside the slide; resize the canvas with the flex grow.* Rejected after user feedback on revision 2. Cleaner conceptually (chrome really does free space) but produced the visible canvas-resize flicker described in the **Decision** section — the renderer's `setSize` and the GPU surface re-allocation cost a frame, and the camera aspect change re-frames the model mid-slide.
+
+- *Resize the canvas eagerly when preview toggles, before the slide starts.* Could mask the flicker, but trades it for a visible model "jump" at the start of the transition. Less natural than the canvas simply not changing.
+
+- *Use Tailwind's `-translate-x-full` / `-translate-y-full` utilities for the slide.* The default choice, and the one revision 1 tried. Doesn't transition reliably under Tailwind v4. Tailwind v4 writes translate via the modern individual `translate` CSS property using a `var(--tw-translate-x) var(--tw-translate-y)` indirection. The CSS variables are declared with `@property syntax: "*"; initial-value: 0`, and when only one axis utility class is present the resulting `translate` doesn't animate to the intended target — it stays at the initial value while `--tw-translate-y` correctly reads as `-100%`. Verified empirically (CSS variable inspection vs computed `translate`). The workaround used here writes the slide as an inline `style.transform = "translateY(-100%)"` while keeping `transition-transform duration-[400ms]` on the class. The legacy `transform` property has no var indirection and transitions cleanly. Other elsewhere-in-the-codebase usages of `-translate-x-1/2` etc. work because they're applied on mount without a transition — the indirection only breaks for transitioned translates.
+
+- *Move IconRail / right panel out of `Workspace3D` and up to App-level, alongside TopChrome / StatusBar.* Would unify the four overlays under one component and make the offsets symmetric. Rejected — IconRail and the right panel are only meaningful in the 3D workspace (2D / Export have neither), so they belong inside `Workspace3D`. The four wrappers don't need to live next to each other; only their visual positions matter. Each workspace gets to decide what overlays it composes on top of its canvas.
+
+**Consequences:**
+
+- [App.tsx](engineering/src/App.tsx) — `AppShell` root flips from `flex h-screen w-full flex-col overflow-hidden` to `relative h-screen w-full overflow-hidden`. The three workspace tab wrappers become `absolute inset-0` when active (with `flex` added on the 2D / Export wrappers so their `flex-1` roots still grow). TopChrome and StatusBar become single-layer absolute overlays with inline `style.transform`; the prior two-layer (height-collapse + translate) wrapper is retired. New `previewMode` state lives at App scope; passed to `Workspace3D` and to `useKeybindings` (which yields Esc to `usePreviewKeybindings` when preview is on so the two window listeners cooperate).
+
+- [Workspace3D.tsx](engineering/src/ui/workspaces/Workspace3D.tsx) — root flips from `flex flex-1 overflow-hidden` to `relative h-full w-full overflow-hidden`. TopoModel renders at the base (its own root is already `absolute inset-0`). IconRail and the right panel become absolute overlays at `top-[44px] bottom-[26px]` so they clear TopChrome / StatusBar. ViewportControls + ContextHint sit inside a `pointer-events-none` "visible canvas-area" wrapper at `top-[44px] right-[296px] bottom-[26px] left-[52px]` so they stay positioned in the chrome-free region of the canvas (their relative `top-3.5 right-3.5` / `bottom-4 left-1/2` positions resolve against the wrapper, not the full window).
+
+- [TopoModel.tsx](engineering/src/scene/TopoModel.tsx) — scale legend and dev compass overlays move from `bottom-4 left-4` / `bottom-4 right-4` to `bottom-[42px] left-[68px]` / `bottom-[42px] right-[312px]` so they sit in the visible canvas region rather than behind the chrome they now share a stacking context with. Both fade out in preview mode via the new optional `previewMode` prop (defaults `false`). The pre-existing `ResizeObserver` on the mount container stays (defensive against future layout drivers) but in the steady state only the window-resize path fires — the container size now changes only with the window.
+
+- [ViewportControls.tsx](engineering/src/ui/shell/ViewportControls.tsx) — adds the eye-icon `PreviewBtn` in a `flex gap-1` row with the existing `FrameAllBtn`. New `previewMode` + `onTogglePreview` props. The whole cluster fades to opacity 0 + `pointer-events-none` in preview mode; explicit `pointer-events-auto` on the cluster when preview is off so the chrome-area wrapper's `pointer-events-none` doesn't block button clicks.
+
+- [ContextHint.tsx](engineering/src/ui/shell/ContextHint.tsx) — new optional `hidden` prop that drives a 400 ms opacity fade, mirroring ViewportControls' behaviour.
+
+- [previewKeybindings.ts](engineering/src/editing/previewKeybindings.ts) (new) — pure `handlePreviewHotkey` + `usePreviewKeybindings` hook. Mirrors the [toolHotkeys.ts](engineering/src/editing/toolHotkeys.ts) pattern (pure handler + thin hook + window-level keydown listener with the existing `isEditableTarget` guard). 11-case test file at [previewKeybindings.test.ts](engineering/src/editing/previewKeybindings.test.ts) covers P toggle on / off, Shift+P, Cmd / Ctrl / Alt+P ignored, editable-target guards, Esc-when-on exits, Esc-when-off pass-through.
+
+- [keybindings.ts](engineering/src/editing/keybindings.ts) — `useKeybindings` gains a `previewMode` parameter and yields Esc when preview is on. Existing pure tests still pass (the `previewMode` argument has a callsite-only effect; the reducer-facing handlers are unchanged).
+
+- [toolHotkeys.ts](engineering/src/editing/toolHotkeys.ts) — comment update only: P is now reserved by `usePreviewKeybindings`, not by Paint (which has no real binding yet).
+
+- Tailwind v4 quirk **avoided**, not fixed. The four chrome wrappers each use inline `style={{ transform: previewMode ? "translateY(-100%)" : "translateY(0)" }}` (etc.) rather than the `-translate-y-full` / `translate-x-full` Tailwind utilities. The `transition-transform duration-[400ms]` class still drives the animation; the inline `transform` property is what's transitioned. Future transitioned-translate work should follow the same pattern until the Tailwind v4 / `@property syntax:"*"` interaction with transitions is fixed upstream.
+
+- **No reducer / state changes.** Preview mode lives entirely in App-level UI state (`useState<boolean>`); no `EditState` action, no scene-graph change, no GPU resource churn. Toggling preview is cheap (one state update + one effect on each chrome wrapper) and orthogonal to the editing model.
+
+- Rollback is mechanical: revert the App / Workspace3D layout restructure (one commit), delete the `previewKeybindings.ts` + `.test.ts` files, drop the `previewMode` parameter from `useKeybindings`, remove the `PreviewBtn` from `ViewportControls`, remove the `hidden` prop from `ContextHint`, remove the `previewMode` prop + scale / compass position adjustments from `TopoModel`. The 11 preview-keybinding tests + the in-place layout assertions delete cleanly with the production code.
+
+**Status:** Accepted. 2026-05-14. Closes [#208](https://github.com/USerdarER/maquett/issues/208).
+

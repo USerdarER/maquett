@@ -12,11 +12,15 @@ export function useKeybindings(
   state: EditState,
   dispatch: Dispatch<EditAction>,
   enabled: boolean,
+  previewMode: boolean,
 ): void {
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // Preview mode owns Esc — usePreviewKeybindings exits preview on Esc
+        // and we yield here so the two window-level listeners don't race.
+        if (previewMode) return;
         // Esc handles one thing at a time, in priority order.
         if (state.mode === "draw") { dispatch({ type: "cancelDraw" }); return; }
         if (state.mode === "measure") { dispatch({ type: "cancelMeasure" }); return; }
@@ -41,5 +45,5 @@ export function useKeybindings(
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [enabled, state.mode, state.selectedId, dispatch]);
+  }, [enabled, state.mode, state.selectedId, dispatch, previewMode]);
 }

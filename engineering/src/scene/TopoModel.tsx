@@ -111,6 +111,14 @@ type Props = {
    */
   section: SectionState | null;
   /**
+   * Preview mode: when true, the HTML overlays inside TopoModel (scale bar,
+   * compass) fade out so "only the model is visible" per the preview-mode
+   * spec. The 3D scene itself is unaffected. Defaults to false at the prop
+   * boundary so callers that don't care (tests, future workspaces) don't
+   * need to thread it.
+   */
+  previewMode?: boolean;
+  /**
    * Called once when the camera + scene are ready (with a scene-bound handle),
    * and again with `null` on unmount. Optional — only Workspace3D (Phase 3
    * Step 11+) consumes it. Wrapped because `frameAll` needs the scene root,
@@ -149,6 +157,7 @@ export function TopoModel({
   lightAngle,
   lightElevation,
   section,
+  previewMode = false,
   onControlsReady,
   onSceneReady,
   onTerrainPhase,
@@ -336,11 +345,22 @@ export function TopoModel({
       renderer.setSize(nw, nh);
     };
     window.addEventListener("resize", onResize);
+    // Also observe the mount container itself — defensive against future
+    // layout changes that might resize the canvas without firing a window
+    // resize event. In the current preview-mode design (revision 3) the
+    // canvas spans the full AppShell, so toggling preview no longer changes
+    // the container size — the observer effectively fires only on window
+    // resize / DPR / zoom. Kept because onResize is idempotent and it
+    // guards against regressions if the layout ever sizes the canvas
+    // through flex again.
+    const ro = new ResizeObserver(onResize);
+    ro.observe(mount);
 
     return () => {
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
       controls.dispose();
       window.removeEventListener("resize", onResize);
+      ro.disconnect();
       clearPreview(scene, previewLineRef);
       clearMeasureGroup(scene, measureGroupRef);
       // ADR-040: a single building parent holds every building group. The
@@ -897,8 +917,16 @@ export function TopoModel({
     <div className="absolute inset-0">
       <div ref={mountRef} className="w-full h-full" />
 
-      {/* Scale bar */}
-      <div className="absolute bottom-4 left-4 bg-panel/80 backdrop-blur-[8px] rounded-md px-[14px] py-2 border border-stroke">
+      {/* Scale bar — offset to clear the StatusBar (h-[26px]) below and the
+          IconRail (w-[52px]) on the left, since TopoModel now spans the full
+          AppShell rather than the chrome-bounded viewport. Fades out in
+          preview mode along with the rest of the chrome (spec: "anything
+          other than the model disappears"). */}
+      <div
+        className={`absolute bottom-[42px] left-[68px] bg-panel/80 backdrop-blur-[8px] rounded-md px-[14px] py-2 border border-stroke transition-opacity duration-[400ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
+          previewMode ? "opacity-0" : "opacity-100"
+        }`}
+      >
         <div className="flex items-center gap-2">
           <div className="w-[60px] h-[2px] bg-hi relative">
             <div className="absolute left-0 top-[-3px] w-px h-2 bg-hi" />
@@ -909,9 +937,16 @@ export function TopoModel({
       </div>
 
       {/* Dev compass overlay — stays until a finalised compass design lands.
-          Bottom-right (top-right is taken by ViewportControls).
-          Rotor element is mutated directly per-frame by the rAF effect above. */}
-      <div className="absolute bottom-4 right-4 w-[88px] h-[88px] bg-panel/80 backdrop-blur-[8px] rounded-full border border-stroke flex items-center justify-center select-none pointer-events-none">
+          Bottom-right (top-right is taken by ViewportControls). Offset to
+          clear the StatusBar below and the right panel (w-[296px]) on the
+          right. Rotor element is mutated directly per-frame by the rAF
+          effect above. Fades with preview mode for the same reason as the
+          scale bar. */}
+      <div
+        className={`absolute bottom-[42px] right-[312px] w-[88px] h-[88px] bg-panel/80 backdrop-blur-[8px] rounded-full border border-stroke flex items-center justify-center select-none pointer-events-none transition-opacity duration-[400ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
+          previewMode ? "opacity-0" : "opacity-100"
+        }`}
+      >
         {/* Fixed top-of-ring marker — points to the camera-forward direction. */}
         <span className="absolute top-1 left-1/2 -translate-x-1/2 text-warm text-[10px] leading-none">▲</span>
         {/* Rotating ring with cardinals (N highlighted) + ordinals. */}
