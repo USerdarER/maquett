@@ -917,15 +917,20 @@ export function TopoModel({
     <div className="absolute inset-0">
       <div ref={mountRef} className="w-full h-full" />
 
-      {/* Scale bar — offset to clear the StatusBar (h-[26px]) below and the
-          IconRail (w-[52px]) on the left, since TopoModel now spans the full
-          AppShell rather than the chrome-bounded viewport. Fades out in
+      {/* Scale bar — offset to clear the StatusBar below and the IconRail
+          on the left, since TopoModel now spans the full AppShell rather
+          than the chrome-bounded viewport. Position derives from the chrome
+          CSS custom properties + `--chrome-gutter` (ADR-046) so any change
+          to the chrome dimensions flows here automatically. Fades out in
           preview mode along with the rest of the chrome (spec: "anything
-          other than the model disappears"). */}
+          other than the model disappears"); fade duration also honours
+          `prefers-reduced-motion`. `aria-hidden` while faded so the "~10m"
+          label doesn't get announced while invisible. */}
       <div
-        className={`absolute bottom-[42px] left-[68px] bg-panel/80 backdrop-blur-[8px] rounded-md px-[14px] py-2 border border-stroke transition-opacity duration-[400ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
+        className={`absolute bottom-[calc(var(--chrome-bottom)+var(--chrome-gutter))] left-[calc(var(--chrome-left)+var(--chrome-gutter))] bg-panel/80 backdrop-blur-[8px] rounded-md px-[14px] py-2 border border-stroke transition-opacity duration-[var(--chrome-slide-duration)] ease-[cubic-bezier(0.4,0,0.2,1)] ${
           previewMode ? "opacity-0" : "opacity-100"
         }`}
+        aria-hidden={previewMode}
       >
         <div className="flex items-center gap-2">
           <div className="w-[60px] h-[2px] bg-hi relative">
@@ -938,14 +943,16 @@ export function TopoModel({
 
       {/* Dev compass overlay — stays until a finalised compass design lands.
           Bottom-right (top-right is taken by ViewportControls). Offset to
-          clear the StatusBar below and the right panel (w-[296px]) on the
-          right. Rotor element is mutated directly per-frame by the rAF
-          effect above. Fades with preview mode for the same reason as the
-          scale bar. */}
+          clear the StatusBar below and the right panel on the right via the
+          shared chrome CSS custom properties (ADR-046). Rotor element is
+          mutated directly per-frame by the rAF effect above. Fades with
+          preview mode for the same reason as the scale bar. Already
+          `pointer-events-none`; `aria-hidden` while faded for AT. */}
       <div
-        className={`absolute bottom-[42px] right-[312px] w-[88px] h-[88px] bg-panel/80 backdrop-blur-[8px] rounded-full border border-stroke flex items-center justify-center select-none pointer-events-none transition-opacity duration-[400ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
+        className={`absolute bottom-[calc(var(--chrome-bottom)+var(--chrome-gutter))] right-[calc(var(--chrome-right)+var(--chrome-gutter))] w-[88px] h-[88px] bg-panel/80 backdrop-blur-[8px] rounded-full border border-stroke flex items-center justify-center select-none pointer-events-none transition-opacity duration-[var(--chrome-slide-duration)] ease-[cubic-bezier(0.4,0,0.2,1)] ${
           previewMode ? "opacity-0" : "opacity-100"
         }`}
+        aria-hidden={previewMode}
       >
         {/* Fixed top-of-ring marker — points to the camera-forward direction. */}
         <span className="absolute top-1 left-1/2 -translate-x-1/2 text-warm text-[10px] leading-none">▲</span>

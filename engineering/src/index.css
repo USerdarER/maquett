@@ -25,6 +25,39 @@
     color-scheme: dark;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+
+    /*
+      Editor chrome dimensions — single source of truth. Consumed by App.tsx
+      (TopChrome / StatusBar wrappers), Workspace3D.tsx (IconRail, right
+      panel, visible-canvas wrapper) and TopoModel.tsx (scale bar, compass).
+      ADR-046. If you change a value here, the four chrome surfaces and the
+      two floating overlays follow automatically.
+
+      `--chrome-gutter` is the breathing space we want between the chrome
+      and any floating overlay that lives in the visible canvas region
+      (scale bar, compass). Derived offsets use `calc()` against this.
+    */
+    --chrome-top: 44px;
+    --chrome-bottom: 26px;
+    --chrome-left: 52px;
+    --chrome-right: 296px;
+    --chrome-gutter: 16px;
+
+    /*
+      Preview-mode slide / fade duration. Used by all four chrome wrappers
+      (TopChrome / StatusBar / IconRail / right panel) for the slide, and
+      by ViewportControls / ContextHint / scale bar / compass for the
+      cross-fade. Honours `prefers-reduced-motion` (see media query below)
+      — snapping to 0ms in reduced-motion mode keeps the toggle functional
+      but removes the large translate / opacity motion.
+    */
+    --chrome-slide-duration: 400ms;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --chrome-slide-duration: 0ms;
+    }
   }
 
   /*

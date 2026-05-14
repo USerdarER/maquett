@@ -171,18 +171,29 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, previewMode
   // flicker the earlier flex-slot-collapse approach produced.
   //
   // Chrome offsets:
-  //   - IconRail / right panel are pinned `top-[44px] bottom-[26px]` to clear
-  //     TopChrome (h-11) above and StatusBar (h-[26px]) below. Mid-slide there's
-  //     a 44 px gap above IconRail where TopChrome is also sliding out — both
-  //     animate on the same curve so the chrome retreats as a single motion.
-  //   - The "visible canvas area" wrapper (where ViewportControls + ContextHint
-  //     live) is also offset on all four sides so those floating overlays
-  //     keep appearing in the canvas-visible region between the chrome
-  //     rectangles. The wrapper is `pointer-events-none` so clicks fall
-  //     through to the canvas behind it (ViewportControls re-enables pointer
-  //     events on itself).
+  //   - IconRail / right panel are pinned `top-[var(--chrome-top)]
+  //     bottom-[var(--chrome-bottom)]` to clear TopChrome above and StatusBar
+  //     below. Mid-slide there's a chrome-height gap above IconRail where
+  //     TopChrome is also sliding out — both animate on the same curve so
+  //     the chrome retreats as a single motion.
+  //   - The "visible canvas area" wrapper (where ViewportControls +
+  //     ContextHint live) is offset on all four sides so those floating
+  //     overlays keep appearing in the canvas-visible region between the
+  //     chrome rectangles. The wrapper is `pointer-events-none` so clicks
+  //     fall through to the canvas behind it (ViewportControls re-enables
+  //     pointer events on itself).
+  //
+  // All chrome dimensions + the slide duration come from CSS custom
+  // properties in index.css (ADR-046) — single source of truth, and the
+  // duration honours `prefers-reduced-motion`.
+  //
+  // A11y: each slid-off wrapper gets `aria-hidden` + `inert` while preview
+  // is on so keyboard users don't tab into invisible buttons and screen
+  // readers don't announce hidden chrome. P / Esc / the eye button stay
+  // reachable because the viewport eye button is inside the visible-canvas
+  // wrapper which also goes inert in preview mode — exit is via keyboard.
   const slideTransition =
-    "transition-transform duration-[400ms] ease-[cubic-bezier(0.4,0,0.2,1)]";
+    "transition-transform duration-[var(--chrome-slide-duration)] ease-[cubic-bezier(0.4,0,0.2,1)]";
   return (
     <div className="relative h-full w-full overflow-hidden">
       {/* TopoModel: full-screen canvas base layer. Its own root is
@@ -210,8 +221,13 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, previewMode
           region of the canvas (matches the prior viewport-flex behaviour
           without forcing the canvas itself to resize). pointer-events-none
           lets canvas drags pass through; ViewportControls re-enables clicks
-          on its own root. */}
-      <div className="pointer-events-none absolute top-[44px] right-[296px] bottom-[26px] left-[52px]">
+          on its own root. Goes inert in preview so the faded-out eye button
+          doesn't catch focus. */}
+      <div
+        className="pointer-events-none absolute top-[var(--chrome-top)] right-[var(--chrome-right)] bottom-[var(--chrome-bottom)] left-[var(--chrome-left)]"
+        aria-hidden={previewMode}
+        inert={previewMode}
+      >
         <ViewportControls
           projection={projection}
           setProjection={onSetProjection}
@@ -233,20 +249,24 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, previewMode
         property transitions cleanly, so we hand it the value directly.
       */}
       <div
-        className={`absolute top-[44px] bottom-[26px] left-0 z-10 w-[52px] ${slideTransition} ${
+        className={`absolute top-[var(--chrome-top)] bottom-[var(--chrome-bottom)] left-0 z-10 w-[var(--chrome-left)] ${slideTransition} ${
           previewMode ? "pointer-events-none" : ""
         }`}
         style={{ transform: previewMode ? "translateX(-100%)" : "translateX(0)" }}
+        aria-hidden={previewMode}
+        inert={previewMode}
       >
         <IconRail tool={tool} onPick={onPickTool} />
       </div>
       {/* Right panel overlay: right edge, slides off-screen in preview.
           Same inline-style workaround as IconRail. */}
       <div
-        className={`absolute top-[44px] bottom-[26px] right-0 z-10 w-[296px] ${slideTransition} ${
+        className={`absolute top-[var(--chrome-top)] bottom-[var(--chrome-bottom)] right-0 z-10 w-[var(--chrome-right)] ${slideTransition} ${
           previewMode ? "pointer-events-none" : ""
         }`}
         style={{ transform: previewMode ? "translateX(100%)" : "translateX(0)" }}
+        aria-hidden={previewMode}
+        inert={previewMode}
       >
         {panel}
       </div>

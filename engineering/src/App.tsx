@@ -213,12 +213,20 @@ function AppShell() {
             reliably under `transition-transform`. Using the legacy
             `transform` property avoids the var indirection and the
             transition lands at the intended value.
+
+            Dimensions (`--chrome-top`) and duration come from CSS vars
+            declared in index.css — single source of truth per ADR-046.
+            `aria-hidden` + `inert` remove the slid-off chrome from the
+            accessibility tree and the tab order while preview is on, so
+            keyboard / screen-reader users can't focus invisible buttons.
           */}
           <div
-            className={`absolute top-0 left-0 right-0 z-10 h-11 transition-transform duration-[400ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
+            className={`absolute top-0 left-0 right-0 z-10 h-[var(--chrome-top)] transition-transform duration-[var(--chrome-slide-duration)] ease-[cubic-bezier(0.4,0,0.2,1)] ${
               previewMode ? "pointer-events-none" : ""
             }`}
             style={{ transform: previewMode ? "translateY(-100%)" : "translateY(0)" }}
+            aria-hidden={previewMode}
+            inert={previewMode}
           >
             <TopChrome
               tab={tab}
@@ -238,12 +246,15 @@ function AppShell() {
           {/* StatusBar: mirror of the TopChrome overlay pattern, pinned to
               the bottom and sliding down in preview mode. Same inline-style
               workaround as TopChrome for the Tailwind v4 translate
-              transition quirk (see TopChrome wrapper above). */}
+              transition quirk (see TopChrome wrapper above). Same a11y
+              treatment (aria-hidden + inert) when slid off-screen. */}
           <div
-            className={`absolute bottom-0 left-0 right-0 z-10 h-[26px] transition-transform duration-[400ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
+            className={`absolute bottom-0 left-0 right-0 z-10 h-[var(--chrome-bottom)] transition-transform duration-[var(--chrome-slide-duration)] ease-[cubic-bezier(0.4,0,0.2,1)] ${
               previewMode ? "pointer-events-none" : ""
             }`}
             style={{ transform: previewMode ? "translateY(100%)" : "translateY(0)" }}
+            aria-hidden={previewMode}
+            inert={previewMode}
           >
             <StatusBar tab={tab} />
           </div>

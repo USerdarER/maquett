@@ -54,7 +54,7 @@ export function ViewportControls({
 }: Props) {
   return (
     <div
-      className={`absolute top-3.5 right-3.5 flex flex-col items-end gap-2 transition-opacity duration-[400ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
+      className={`absolute top-3.5 right-3.5 flex flex-col items-end gap-2 transition-opacity duration-[var(--chrome-slide-duration)] ease-[cubic-bezier(0.4,0,0.2,1)] ${
         previewMode ? "pointer-events-none opacity-0" : "pointer-events-auto opacity-100"
       }`}
     >
