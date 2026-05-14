@@ -1,7 +1,9 @@
 // Default right panel (3D workspace) — shown when nothing is selected and
-// no tool is active. Three sections inside PanelShell: Layers (9 rows with
-// eye + lock toggles), Sun position (Azimuth + Elevation sliders), and
-// Environment (Ground grid + Shadows row toggles, both stub).
+// no tool is active. Three sections inside PanelShell: Sun position (Azimuth
+// + Elevation sliders), Layers (9 rows with eye + lock toggles), and
+// Environment (Ground grid + Shadows row toggles, both stub). Sun sits at
+// the top per issue #219 — it's a quick scene-wide adjustment, so it reads
+// better above the longer Layers list.
 //
 // Visual reference: design/handoff/editorPrototype/project/src/panel-properties.jsx
 // (DefaultPanel, lines 75–109; LayerRow 42–72) and primitives.jsx
@@ -137,6 +139,25 @@ export function DefaultPanel({
 
   return (
     <PanelShell title="Site / Layers" subtitle={subtitle}>
+      <SectionLabel>Sun Position</SectionLabel>
+      <Slider
+        label="Azimuth"
+        value={sun.az}
+        min={0}
+        max={360}
+        unit="°"
+        onChange={(v) => setSun({ ...sun, az: v })}
+      />
+      <Slider
+        label="Elevation"
+        value={sun.el}
+        min={5}
+        max={85}
+        unit="°"
+        onChange={(v) => setSun({ ...sun, el: v })}
+      />
+
+      <div className="my-4 h-px bg-stroke" />
       <SectionLabel
         right={
           <button
@@ -164,24 +185,6 @@ export function DefaultPanel({
           />
         ))}
       </div>
-
-      <SectionLabel>Sun Position</SectionLabel>
-      <Slider
-        label="Azimuth"
-        value={sun.az}
-        min={0}
-        max={360}
-        unit="°"
-        onChange={(v) => setSun({ ...sun, az: v })}
-      />
-      <Slider
-        label="Elevation"
-        value={sun.el}
-        min={5}
-        max={85}
-        unit="°"
-        onChange={(v) => setSun({ ...sun, el: v })}
-      />
 
       <div className="my-4 h-px bg-stroke" />
       <SectionLabel>Environment</SectionLabel>
