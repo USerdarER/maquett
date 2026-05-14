@@ -9,6 +9,7 @@
 
 import type { ReactNode } from "react";
 import { Icons } from "../icons";
+import { useAppearance } from "../appearance";
 import type { WorkspaceTab } from "./workspaceTab";
 import type { ImportStep } from "../../geo/importOrchestrator";
 import type { TerrainBuildPhase } from "../../scene/terrainMesh";
@@ -80,17 +81,22 @@ export function TopChrome({
         ? IMPORT_STEP_LABELS[importStep]
         : "IMPORTING…"
       : "IMPORT";
+  const [theme] = useAppearance();
+  const brandSrc =
+    theme === "light"
+      ? "/maquett-brand-short-paper-blue-nobg.svg"
+      : "/maquett-brand-short-light-on-dark-nobg.svg";
   return (
-    <header className="relative flex h-11 min-h-11 items-center gap-3.5 border-b border-stroke bg-panel-2 px-3.5">
+    <header className="relative flex h-11 min-h-11 items-center gap-3.5 border-b border-stroke bg-panel-2 px-3">
       {/* Brand + project */}
       <div className="flex items-center gap-3">
         <button
           type="button"
           onClick={onShowSite}
-          title="Show site & layers"
-          className="cursor-pointer rounded border border-transparent bg-transparent px-1.5 py-1 font-mono text-[11px] font-bold tracking-[3px] text-hi transition-all duration-100 hover:border-warm-edge hover:bg-warm-soft hover:text-warm"
+          aria-label="Show site & layers"
+          className="flex cursor-pointer items-center rounded border border-transparent bg-transparent px-1.5 py-1 transition-all duration-100 hover:border-warm-edge hover:bg-warm-soft"
         >
-          MAQUETT
+          <img src={brandSrc} alt="" className="h-4 w-4 select-none" draggable={false} />
         </button>
         <div className="h-4 w-px bg-stroke" />
         <button
