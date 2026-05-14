@@ -20,6 +20,7 @@ import { useState, useCallback } from "react";
 import { EditStateProvider, useEditState } from "./editing/useEditState";
 import { useKeybindings } from "./editing/keybindings";
 import { useUndoRedoHotkeys } from "./editing/undoRedoHotkeys";
+import { usePreviewKeybindings } from "./editing/previewKeybindings";
 import { TopChrome } from "./ui/shell/TopChrome";
 import { StatusBar } from "./ui/shell/StatusBar";
 import type { WorkspaceTab } from "./ui/shell/workspaceTab";
@@ -52,21 +53,33 @@ const ALL_VISIBLE: VisState = {
 
 function AppShell() {
   const { state, dispatch, undo, redo, canUndo, canRedo } = useEditState();
-  // Keybindings are scoped to the editor only — D / M / Esc / Delete should
-  // never fire while the user is on the landing screen, since the reducer
-  // would silently transition `mode` while no scene is mounted to react.
-  useKeybindings(state, dispatch, state.importedScene !== null);
-  // Cmd+Z / Cmd+Shift+Z / Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y. Same enabled gate
-  // as useKeybindings so the shortcut is inert on the import-landing screen.
-  useUndoRedoHotkeys(undo, redo, state.importedScene !== null);
 
   const [tab, setTab] = useState<WorkspaceTab>("3d");
   const [vis, setVis] = useState<VisState>(ALL_VISIBLE);
   const [sun, setSun] = useState<SunState>({ az: 45, el: 55 });
   const [siteRequest, setSiteRequest] = useState(0);
+  // Preview mode slides all editor chrome (TopChrome / IconRail / panel /
+  // StatusBar) off-screen and fades the ViewportControls + ContextHint.
+  // The canvas itself spans the full AppShell at all times, so toggling
+  // preview never resizes it — the chrome just translates off, exposing
+  // canvas underneath. Toggled by the P key or the viewport button; Esc
+  // exits.
+  const [previewMode, setPreviewMode] = useState(false);
   const [showMapPicker, setShowMapPicker] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importStep, setImportStep] = useState<ImportStep | null>(null);
+  // Keybindings are scoped to the editor only — D / M / Esc / Delete should
+  // never fire while the user is on the landing screen, since the reducer
+  // would silently transition `mode` while no scene is mounted to react.
+  // useKeybindings receives previewMode so it can yield Esc to the preview
+  // hook when preview is on (otherwise both window listeners would race).
+  useKeybindings(state, dispatch, state.importedScene !== null, previewMode);
+  // Cmd+Z / Cmd+Shift+Z / Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y. Same enabled gate
+  // as useKeybindings so the shortcut is inert on the import-landing screen.
+  useUndoRedoHotkeys(undo, redo, state.importedScene !== null);
+  // P toggles preview; Esc exits while preview is on.
+  usePreviewKeybindings(previewMode, setPreviewMode, state.importedScene !== null);
+  const togglePreview = useCallback(() => setPreviewMode((p) => !p), []);
   // Worker-phase sub-progress for the terrain CDT (ADR-035). Set from
   // TopoModel via the onTerrainPhase prop chain, read by TopChrome to
   // compose `ASSEMBLY · TRIANGULATING…`-style sub-labels. Lives in App
@@ -139,8 +152,17 @@ function AppShell() {
   // Editor chrome (TopChrome / Workspaces / StatusBar) only mounts once
   // `state.importedScene` is non-null. Re-import from the editor still goes
   // through the modal MapPicker overlay path (`showMapPicker`) below.
+  //
+  // Preview-mode layout (revision 3): the workspace fills the entire AppShell
+  // (`absolute inset-0`) so the 3D canvas is always full-screen — it never
+  // resizes when preview toggles. TopChrome / StatusBar (here) plus IconRail /
+  // right panel (in Workspace3D) are absolute overlays on top of the canvas.
+  // Preview mode just slides those overlays off via `transition-transform`;
+  // the canvas underneath stays at the same size, so there's no flicker.
+  // Earlier revisions collapsed flex slots to free space, which made the
+  // canvas grow mid-animation and produced a visible re-render hitch.
   return (
-    <div className="flex h-screen w-full flex-col overflow-hidden bg-bg font-sans">
+    <div className="relative h-screen w-full overflow-hidden bg-bg font-sans">
       {state.importedScene === null ? (
         <ImportLanding
           onConfirm={handleConfirmBbox}
@@ -150,46 +172,81 @@ function AppShell() {
         />
       ) : (
         <>
-          <TopChrome
-            tab={tab}
-            setTab={setTab}
-            projectName="Untitled Project"
-            isImporting={state.isImporting}
-            importStep={importStep}
-            terrainPhase={terrainPhase}
-            onShowSite={handleShowSite}
-            onImport={handleOpenMapPicker}
-            onUndo={undo}
-            onRedo={redo}
-            canUndo={canUndo}
-            canRedo={canRedo}
-          />
           {/*
             All three workspaces stay mounted; the inactive ones go to
             `display: none` so 3D's WebGL context (renderer, scene, camera,
-            selection) survives a tab swap. The wrappers are the flex slots —
-            each one is `flex flex-1 min-h-0` when active so the workspace's
-            own `flex-1` root fills the available height and its inner row
-            layout (IconRail / viewport / panel) survives.
+            selection) survives a tab swap. Each wrapper is `absolute inset-0`
+            when active so the workspace fills the AppShell — the chrome
+            overlays below sit on top of it. The 2D / Export wrappers also
+            add `flex` so Workspace2D / WorkspaceExport's `flex-1` roots
+            still grow to fill (Workspace3D's root uses `h-full w-full`
+            directly, so its wrapper just needs the absolute sizing).
           */}
-          <div className={tab === "3d" ? "flex flex-1 min-h-0" : "hidden"}>
+          <div className={tab === "3d" ? "absolute inset-0" : "hidden"}>
             <Workspace3D
               vis={vis}
               setVis={setVis}
               sun={sun}
               setSun={setSun}
               siteRequest={siteRequest}
+              previewMode={previewMode}
+              onTogglePreview={togglePreview}
               onSceneReady={setSceneExportHandle}
               onTerrainPhase={setTerrainPhase}
             />
           </div>
-          <div className={tab === "2d" ? "flex flex-1 min-h-0" : "hidden"}>
+          <div className={tab === "2d" ? "absolute inset-0 flex" : "hidden"}>
             <Workspace2D />
           </div>
-          <div className={tab === "export" ? "flex flex-1 min-h-0" : "hidden"}>
+          <div className={tab === "export" ? "absolute inset-0 flex" : "hidden"}>
             <WorkspaceExport sceneExportHandle={sceneExportHandle} />
           </div>
-          <StatusBar tab={tab} />
+          {/*
+            TopChrome: absolute overlay pinned to the top, on top of the
+            canvas. Slides up off-screen in preview mode via transform. No
+            need to animate height anymore — the canvas underneath is
+            independent, so freeing flex space is unnecessary.
+            The translate is applied via inline `style.transform` rather
+            than Tailwind's `-translate-y-full` because Tailwind v4 writes
+            translate through the individual `translate` CSS property with
+            a `var(--tw-translate-y)` indirection that doesn't transition
+            reliably under `transition-transform`. Using the legacy
+            `transform` property avoids the var indirection and the
+            transition lands at the intended value.
+          */}
+          <div
+            className={`absolute top-0 left-0 right-0 z-10 h-11 transition-transform duration-[400ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
+              previewMode ? "pointer-events-none" : ""
+            }`}
+            style={{ transform: previewMode ? "translateY(-100%)" : "translateY(0)" }}
+          >
+            <TopChrome
+              tab={tab}
+              setTab={setTab}
+              projectName="Untitled Project"
+              isImporting={state.isImporting}
+              importStep={importStep}
+              terrainPhase={terrainPhase}
+              onShowSite={handleShowSite}
+              onImport={handleOpenMapPicker}
+              onUndo={undo}
+              onRedo={redo}
+              canUndo={canUndo}
+              canRedo={canRedo}
+            />
+          </div>
+          {/* StatusBar: mirror of the TopChrome overlay pattern, pinned to
+              the bottom and sliding down in preview mode. Same inline-style
+              workaround as TopChrome for the Tailwind v4 translate
+              transition quirk (see TopChrome wrapper above). */}
+          <div
+            className={`absolute bottom-0 left-0 right-0 z-10 h-[26px] transition-transform duration-[400ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
+              previewMode ? "pointer-events-none" : ""
+            }`}
+            style={{ transform: previewMode ? "translateY(100%)" : "translateY(0)" }}
+          >
+            <StatusBar tab={tab} />
+          </div>
           {importError && (
             <div className="fixed top-16 left-1/2 z-50 max-w-xs -translate-x-1/2 rounded-md border border-warm bg-panel px-4 py-2 text-center font-mono text-[10px] text-warm">
               {importError}

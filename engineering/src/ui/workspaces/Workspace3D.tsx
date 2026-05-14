@@ -53,6 +53,10 @@ type Props = {
    * scope). Initial mount value is 0 — guarded inside the effect.
    */
   siteRequest: number;
+  /** Preview mode hides all chrome; the IconRail/panel wrappers translate off. */
+  previewMode: boolean;
+  /** Toggle from the viewport button; the P shortcut path goes through App. */
+  onTogglePreview: () => void;
   /**
    * Forwarded to TopoModel — App.tsx mirrors the published handle so
    * WorkspaceExport can call it from the Export tab. Workspace3D itself
@@ -78,7 +82,7 @@ const INITIAL_LOCKED: LockState = {
   water: false,
 };
 
-export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, onSceneReady, onTerrainPhase }: Props) {
+export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, previewMode, onTogglePreview, onSceneReady, onTerrainPhase }: Props) {
   const { state, dispatch } = useEditState();
   const [tool, setTool] = useState<ActiveTool>(null);
   const [locked, setLocked] = useState<LockState>(INITIAL_LOCKED);
@@ -159,37 +163,93 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, onSceneRead
       />
     );
 
+  // Preview-mode layout (revision 3): the TopoModel canvas fills the entire
+  // Workspace3D as a base layer (`absolute inset-0`), and IconRail + the right
+  // panel are absolute overlays on top of it. Toggling preview just slides
+  // those overlays off via `transition-transform`. The canvas dimensions don't
+  // change, so there's no resize / re-render hitch — fixing the visible
+  // flicker the earlier flex-slot-collapse approach produced.
+  //
+  // Chrome offsets:
+  //   - IconRail / right panel are pinned `top-[44px] bottom-[26px]` to clear
+  //     TopChrome (h-11) above and StatusBar (h-[26px]) below. Mid-slide there's
+  //     a 44 px gap above IconRail where TopChrome is also sliding out — both
+  //     animate on the same curve so the chrome retreats as a single motion.
+  //   - The "visible canvas area" wrapper (where ViewportControls + ContextHint
+  //     live) is also offset on all four sides so those floating overlays
+  //     keep appearing in the canvas-visible region between the chrome
+  //     rectangles. The wrapper is `pointer-events-none` so clicks fall
+  //     through to the canvas behind it (ViewportControls re-enables pointer
+  //     events on itself).
+  const slideTransition =
+    "transition-transform duration-[400ms] ease-[cubic-bezier(0.4,0,0.2,1)]";
   return (
-    <div className="flex flex-1 overflow-hidden">
-      <IconRail tool={tool} onPick={onPickTool} />
-      <div className="relative flex-1">
-        <TopoModel
-          showBuildings={vis.buildings}
-          showWalls={vis.walls}
-          showRoads={vis.roads}
-          showPlazas={vis.plazas}
-          showContours={vis.contours}
-          showTerrain={vis.terrain}
-          showTrees={vis.trees}
-          showParks={vis.parks}
-          showWater={vis.water}
-          lightAngle={sun.az}
-          lightElevation={sun.el}
-          section={tool === "section" ? section : null}
-          onControlsReady={setControls}
-          onSceneReady={onSceneReady}
-          onTerrainPhase={onTerrainPhase}
-        />
+    <div className="relative h-full w-full overflow-hidden">
+      {/* TopoModel: full-screen canvas base layer. Its own root is
+          `absolute inset-0`, so it fills this positioned parent. */}
+      <TopoModel
+        showBuildings={vis.buildings}
+        showWalls={vis.walls}
+        showRoads={vis.roads}
+        showPlazas={vis.plazas}
+        showContours={vis.contours}
+        showTerrain={vis.terrain}
+        showTrees={vis.trees}
+        showParks={vis.parks}
+        showWater={vis.water}
+        lightAngle={sun.az}
+        lightElevation={sun.el}
+        section={tool === "section" ? section : null}
+        previewMode={previewMode}
+        onControlsReady={setControls}
+        onSceneReady={onSceneReady}
+        onTerrainPhase={onTerrainPhase}
+      />
+      {/* Visible canvas-area wrapper: bounded by chrome on all four sides so
+          ViewportControls / ContextHint stay positioned in the user-visible
+          region of the canvas (matches the prior viewport-flex behaviour
+          without forcing the canvas itself to resize). pointer-events-none
+          lets canvas drags pass through; ViewportControls re-enables clicks
+          on its own root. */}
+      <div className="pointer-events-none absolute top-[44px] right-[296px] bottom-[26px] left-[52px]">
         <ViewportControls
           projection={projection}
           setProjection={onSetProjection}
           activeView={activeView}
           onView={onView}
           onFrameAll={onFrameAll}
+          previewMode={previewMode}
+          onTogglePreview={onTogglePreview}
         />
-        <ContextHint tool={tool} selectedId={state.selectedId} />
+        <ContextHint tool={tool} selectedId={state.selectedId} hidden={previewMode} />
       </div>
-      {panel}
+      {/*
+        IconRail overlay: left edge, slides off-screen in preview. The
+        translate is applied via inline `style.transform` rather than
+        Tailwind's `-translate-x-full` — Tailwind v4 writes translate
+        through the individual `translate` CSS property via a
+        `var(--tw-translate-x)` indirection that doesn't transition
+        reliably under `transition-transform`. The legacy `transform`
+        property transitions cleanly, so we hand it the value directly.
+      */}
+      <div
+        className={`absolute top-[44px] bottom-[26px] left-0 z-10 w-[52px] ${slideTransition} ${
+          previewMode ? "pointer-events-none" : ""
+        }`}
+        style={{ transform: previewMode ? "translateX(-100%)" : "translateX(0)" }}
+      >
+        <IconRail tool={tool} onPick={onPickTool} />
+      </div>
+      {/* Right panel overlay: right edge, slides off-screen in preview.
+          Same inline-style workaround as IconRail. */}
+      <div
+        className={`absolute top-[44px] bottom-[26px] right-0 z-10 w-[296px] ${slideTransition} ${
+          previewMode ? "pointer-events-none" : ""
+        }`}
+        style={{ transform: previewMode ? "translateX(100%)" : "translateX(0)" }}
+      >
+        {panel}
+      </div>
     </div>
   );
 }
