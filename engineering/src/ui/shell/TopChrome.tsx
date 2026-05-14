@@ -52,6 +52,8 @@ type TopChromeProps = {
   onImport: () => void;
   onUndo: () => void;
   onRedo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
 };
 
 export function TopChrome({
@@ -65,6 +67,8 @@ export function TopChrome({
   onImport,
   onUndo,
   onRedo,
+  canUndo,
+  canRedo,
 }: TopChromeProps) {
   // Label resolution order, most-specific first:
   //   1. terrainPhase     — worker is grinding (post-orchestrator).
@@ -140,18 +144,20 @@ export function TopChrome({
         <button
           type="button"
           onClick={onUndo}
+          disabled={!canUndo}
           aria-label="Undo"
           title="Undo (⌘Z)"
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-accent transition-colors hover:bg-[rgba(255,255,255,0.04)]"
+          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-accent transition-colors hover:bg-[rgba(255,255,255,0.04)] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
         >
           <Icons.Undo size={14} />
         </button>
         <button
           type="button"
           onClick={onRedo}
+          disabled={!canRedo}
           aria-label="Redo"
           title="Redo (⌘⇧Z)"
-          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-accent transition-colors hover:bg-[rgba(255,255,255,0.04)]"
+          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-accent transition-colors hover:bg-[rgba(255,255,255,0.04)] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
         >
           <Icons.Redo size={14} />
         </button>

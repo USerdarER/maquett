@@ -19,6 +19,7 @@
 import { useState, useCallback } from "react";
 import { EditStateProvider, useEditState } from "./editing/useEditState";
 import { useKeybindings } from "./editing/keybindings";
+import { useUndoRedoHotkeys } from "./editing/undoRedoHotkeys";
 import { TopChrome } from "./ui/shell/TopChrome";
 import { StatusBar } from "./ui/shell/StatusBar";
 import type { WorkspaceTab } from "./ui/shell/workspaceTab";
@@ -50,11 +51,14 @@ const ALL_VISIBLE: VisState = {
 };
 
 function AppShell() {
-  const { state, dispatch } = useEditState();
+  const { state, dispatch, undo, redo, canUndo, canRedo } = useEditState();
   // Keybindings are scoped to the editor only — D / M / Esc / Delete should
   // never fire while the user is on the landing screen, since the reducer
   // would silently transition `mode` while no scene is mounted to react.
   useKeybindings(state, dispatch, state.importedScene !== null);
+  // Cmd+Z / Cmd+Shift+Z / Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y. Same enabled gate
+  // as useKeybindings so the shortcut is inert on the import-landing screen.
+  useUndoRedoHotkeys(undo, redo, state.importedScene !== null);
 
   const [tab, setTab] = useState<WorkspaceTab>("3d");
   const [vis, setVis] = useState<VisState>(ALL_VISIBLE);
@@ -155,8 +159,10 @@ function AppShell() {
             terrainPhase={terrainPhase}
             onShowSite={handleShowSite}
             onImport={handleOpenMapPicker}
-            onUndo={() => {}}
-            onRedo={() => {}}
+            onUndo={undo}
+            onRedo={redo}
+            canUndo={canUndo}
+            canRedo={canRedo}
           />
           {/*
             All three workspaces stay mounted; the inactive ones go to
