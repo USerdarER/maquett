@@ -24,6 +24,42 @@ export type ActiveTool =
   | "help"
   | "settings";
 
+export type ToolId = NonNullable<ActiveTool>;
+
+// Long-form labels used by IconRail tooltips. Mirrors the prototype's
+// "Draw volume" / "Terrain sculpt" / "Controls & keys" wording.
+export const TOOL_LABELS: Record<ToolId, string> = {
+  select: "Select",
+  draw: "Draw volume",
+  extrude: "Extrude",
+  reshape: "Reshape",
+  roof: "Roof",
+  paint: "Paint",
+  terrain: "Terrain sculpt",
+  annotate: "Annotate",
+  measure: "Measure",
+  section: "Section cut",
+  help: "Controls & keys",
+  settings: "Preferences",
+};
+
+// Short-form labels used in the right-panel tab strip — tabs have less
+// horizontal room than rail tooltips, so shorten the multi-word ones.
+export const TOOL_TAB_LABELS: Record<ToolId, string> = {
+  select: "Select",
+  draw: "Draw",
+  extrude: "Extrude",
+  reshape: "Reshape",
+  roof: "Roof",
+  paint: "Paint",
+  terrain: "Terrain",
+  annotate: "Annotate",
+  measure: "Measure",
+  section: "Section",
+  help: "Help",
+  settings: "Settings",
+};
+
 export function useActiveTool(): {
   tool: ActiveTool;
   setTool: (t: ActiveTool) => void;

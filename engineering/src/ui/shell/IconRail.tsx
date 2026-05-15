@@ -18,37 +18,37 @@
 
 import type { ReactNode } from "react";
 import { Icons } from "../icons";
-import type { ActiveTool } from "../toolMode";
+import { TOOL_LABELS } from "../toolMode";
+import type { ActiveTool, ToolId } from "../toolMode";
 
 type RailTool = {
-  id: Exclude<ActiveTool, null>;
+  id: ToolId;
   icon: ReactNode;
-  label: string;
   kbd: string;
 };
 type RailItem = RailTool | { divider: true };
 
 const RAIL_TOOLS: readonly RailItem[] = [
-  { id: "select", icon: <Icons.Cursor size={16} />, label: "Select", kbd: "V" },
+  { id: "select", icon: <Icons.Cursor size={16} />, kbd: "V" },
   { divider: true },
-  { id: "draw", icon: <Icons.Rect size={16} />, label: "Draw volume", kbd: "B" },
-  { id: "extrude", icon: <Icons.Extrude size={16} />, label: "Extrude", kbd: "E" },
-  { id: "reshape", icon: <Icons.Reshape size={16} />, label: "Reshape", kbd: "R" },
-  { id: "roof", icon: <Icons.Roof size={16} />, label: "Roof", kbd: "F" },
+  { id: "draw", icon: <Icons.Rect size={16} />, kbd: "B" },
+  { id: "extrude", icon: <Icons.Extrude size={16} />, kbd: "E" },
+  { id: "reshape", icon: <Icons.Reshape size={16} />, kbd: "R" },
+  { id: "roof", icon: <Icons.Roof size={16} />, kbd: "F" },
   { divider: true },
-  { id: "paint", icon: <Icons.Paint size={16} />, label: "Paint", kbd: "P" },
-  { id: "terrain", icon: <Icons.Terrain size={16} />, label: "Terrain sculpt", kbd: "T" },
+  { id: "paint", icon: <Icons.Paint size={16} />, kbd: "P" },
+  { id: "terrain", icon: <Icons.Terrain size={16} />, kbd: "T" },
   { divider: true },
-  { id: "annotate", icon: <Icons.Annotate size={16} />, label: "Annotate", kbd: "A" },
-  { id: "measure", icon: <Icons.Measure size={16} />, label: "Measure", kbd: "L" },
-  { id: "section", icon: <Icons.Section size={16} />, label: "Section cut", kbd: "S" },
+  { id: "annotate", icon: <Icons.Annotate size={16} />, kbd: "A" },
+  { id: "measure", icon: <Icons.Measure size={16} />, kbd: "L" },
+  { id: "section", icon: <Icons.Section size={16} />, kbd: "S" },
 ];
 
 // Help reuses the magnifying-glass icon as the prototype does — engineering's
 // icons module has no dedicated Help glyph, and "find controls" reads cleanly.
 const FOOTER_TOOLS: readonly RailTool[] = [
-  { id: "help", icon: <Icons.Search size={16} />, label: "Controls & keys", kbd: "?" },
-  { id: "settings", icon: <Icons.Settings size={16} />, label: "Preferences", kbd: "," },
+  { id: "help", icon: <Icons.Search size={16} />, kbd: "?" },
+  { id: "settings", icon: <Icons.Settings size={16} />, kbd: "," },
 ];
 
 type IconRailProps = {
@@ -93,13 +93,14 @@ function RailButton({
   active: boolean;
   onClick: () => void;
 }) {
+  const label = TOOL_LABELS[item.id];
   return (
     <div className="group relative">
       <button
         type="button"
         onClick={onClick}
         aria-pressed={active}
-        aria-label={item.label}
+        aria-label={label}
         className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border transition-all duration-100 ${
           active
             ? "border-warm-edge bg-warm-soft text-hi"
@@ -112,7 +113,7 @@ function RailButton({
         <span className="pointer-events-none absolute bottom-2 left-[-1px] top-2 w-[2px] rounded-[1px] bg-warm" />
       )}
       <div className="pointer-events-none absolute left-11 top-2 z-[100] flex items-center gap-2 whitespace-nowrap rounded border border-stroke bg-panel px-2.5 py-1.5 opacity-0 shadow-[0_4px_14px_rgba(0,0,0,0.4)] transition-opacity duration-100 group-hover:opacity-100">
-        <span className="font-sans text-[11px] text-hi">{item.label}</span>
+        <span className="font-sans text-[11px] text-hi">{label}</span>
         <span className="inline-block min-w-4 rounded-[3px] border border-stroke bg-surface-raised px-1.5 py-px text-center font-mono text-[9px] text-accent">
           {item.kbd}
         </span>

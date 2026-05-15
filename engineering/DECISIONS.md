@@ -1389,3 +1389,67 @@ A TS module would be warranted if any JS code needed to read the dimensions (e.g
 
 **Status:** Accepted. 2026-05-15.
 
+## ADR-048 — Right panel becomes Site + Tool tabs (PanelShell context-suppressed for nested calls)
+
+**Decision:** Replace the four-way exclusive panel swap in [`Workspace3D`](engineering/src/ui/workspaces/Workspace3D.tsx) (Default → Selection → Tool → Help) with a tab-based shell when no building is selected. A new [`TabbedRightPanel`](engineering/src/ui/panels/TabbedRightPanel.tsx) owns the outer 296 px aside and renders two tabs: **Site** (always present — the renamed Site / Layers content with sun controls, layers list, environment toggles) and an optional **Tool** tab (label = active tool, content = the tool's existing per-tool panel) that appears whenever a non-`select` icon is active on the rail. Building selection (`selectedId != null` with no tool active) still does a full-panel swap to [`SelectionPanel`](engineering/src/ui/panels/SelectionPanel.tsx) — the tabs do not apply to that path. Tool-wins-over-selection precedence is preserved: with a tool active, tabs render even if a building is also selected.
+
+To avoid refactoring 12 leaf panel components (DefaultPanel + 11 tool panels), each of which renders its own `<PanelShell title=... subtitle=...>` wrapper, [`PanelShell`](engineering/src/ui/panels/PanelShell.tsx) gains a React context (`PanelShellContext`). When `bare === true` (set by `<PanelShellProvider bare={true}>` inside `TabbedRightPanel`), `PanelShell` renders only its `children` — no aside, no header, no scroll container. The leaf panels stay untouched; their inner `PanelShell` wrappers collapse to transparent passthroughs whenever they're nested inside a tab. The outer `TabbedRightPanel` provides the single shell and scroll container.
+
+Tool labels move to a shared [`toolMode.ts`](engineering/src/ui/toolMode.ts) source: `TOOL_LABELS` (long form, used by [`IconRail`](engineering/src/ui/shell/IconRail.tsx) tooltips) + `TOOL_TAB_LABELS` (short form, used by the tab strip — "Help" instead of "Controls & keys", "Settings" instead of "Preferences", etc.). The location-info subtitle (`bboxLabel · WxHm · area m²`) extracts from `DefaultPanel` to a `formatSiteSubtitle(scene)` helper in [`ui/format.ts`](engineering/src/ui/format.ts) so `TabbedRightPanel` can render it on the Site tab without re-importing the leaf panel's internals.
+
+Active-tab state is local to `TabbedRightPanel` (`useState<"site" | "tool">`). Auto-focus on tool transition uses the React-recommended render-time state-adjustment pattern (track `prevTool`, compare against current `activeTool`, call `setActiveTab` during render if they differ) instead of a `useEffect` — sidesteps the `react-hooks/set-state-in-effect` lint rule and the cascading-render warning. Manual tab clicks via the strip are honored between transitions; the user can open Site while a tool is active without losing the tool's scene side-effects (Draw mode, Measure mode all stay live).
+
+**Why:** Selecting a rail tool today *replaces* the entire Site / Layers panel — a Draw or Measure session loses visibility of the layer toggles and the time / season sliders. Architecture students iterating on a massing model often want to dim a layer or shift the sun while a tool is mid-use; today they have to deactivate the tool, do the layer/sun adjustment, then reactivate. Tabs keep both panels reachable in one click.
+
+**Why context suppression instead of refactoring leaf panels:** The alternative — strip `<PanelShell>` from each of the 12 leaf panels and push wrapping into callers — would touch every tool panel for a structural change unrelated to its content. Context-based suppression touches only `PanelShell` itself + the new container; the leaf panels remain a one-line change away from being usable in either tabbed or standalone contexts (e.g. SelectionPanel still calls `PanelShell` directly and gets the full chrome). The "magic" is contained in one file with documentation in the header comment.
+
+**Why a render-time state-adjustment for auto-focus:** A `useEffect(() => setActiveTab(...), [activeTool])` triggers the [`react-hooks/set-state-in-effect`](https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes) lint rule and produces a brief visible state where the tab strip has updated but content hasn't. Tracking `prevTool` in state and re-syncing during render runs in the same React commit — no double render, no lint disable. Pattern lifted directly from React docs.
+
+**Why short labels for tabs:** The rail's tooltip can be three words ("Draw volume", "Terrain sculpt", "Controls & keys"); a tab strip in a 296 px panel cannot. `TOOL_TAB_LABELS` provides one-word equivalents that fit the strip without truncation. Two parallel maps is preferable to a single label that's awkwardly long for tabs or awkwardly terse for tooltips.
+
+**Why building selection stays a full swap:** SelectionPanel surfaces building-specific edit controls (rename, floor count, material) — content that doesn't compete with site-level information. The user picked the building to act on it, so promoting it to full panel space matches intent. A future ADR can revisit promoting selection to a third tab if multi-context editing surfaces a need; v1 keeps the existing behavior intact.
+
+**Alternatives considered:**
+
+- *Refactor every leaf panel to be body-only, push `PanelShell` wrapping to callers.* Rejected for scope: 12 file edits for a structural cleanup that the context approach gets for free. If a future panel grows a custom shell shape, the refactor becomes worth doing — but not today.
+
+- *Make tabs always show (Site + Layers as separate tabs by default, Tool as third).* Considered during planning. Rejected after asking the user — they preferred a single Site tab containing the full SITE/LAYERS content (location, sun, layers, environment) with the Tool tab as the only conditional addition. Two parallel "always present" tabs would split content the user already navigates as one.
+
+- *Keep ToolPanel rendering Tool's own `PanelShell` and stack it visually below tabs.* Would skip the context plumbing but produces double headers (tab strip + tool panel's own title bar). Confusing visual hierarchy.
+
+- *Use `useEffect` with `eslint-disable react-hooks/set-state-in-effect`.* The codebase has one prior precedent ([`Workspace3D` siteRequest effect](engineering/src/ui/workspaces/Workspace3D.tsx)) so the pattern isn't novel. Rejected because the render-time alternative is the React-documented "you might not need an effect" pattern and avoids both the lint disable and the cascading-render warning.
+
+- *Promote SelectionPanel to a third tab too, so selection never swaps the panel.* Rejected for v1 — adds tab complexity without a confirmed user need. The current swap reads as a clear "you're acting on a building now" affordance; tabs would dilute that signal.
+
+**Consequences:**
+
+- New [ui/widgets/Tabs.tsx](engineering/src/ui/widgets/Tabs.tsx) — controlled tab-strip primitive. Mono-cap labels matching `SectionLabel`'s typography (`font-mono text-[10px] uppercase tracking-[2px]`); active tab gets `text-hi` + `border-warm-edge` underline; inactive `text-dim` with hover transition to `text-accent`. Reuses existing tokens — no new design tokens or Tailwind config.
+
+- New [ui/panels/TabbedRightPanel.tsx](engineering/src/ui/panels/TabbedRightPanel.tsx) — owns the outer `PanelShell` + `Tabs` strip + active-tab state. Reads `activeTool` (the `ActiveTool` minus `null` and `"select"`) and the existing prop bundles for `DefaultPanel` and `ToolPanel`. The `effectiveTab` derivation clamps `"tool"` back to `"site"` if `activeTool` is null (defensive — handles the one-frame window where a tool was just deactivated but render hasn't re-fired).
+
+- [ui/panels/PanelShell.tsx](engineering/src/ui/panels/PanelShell.tsx) — `PanelShellContext` + `PanelShellProvider` exported alongside the existing `PanelShell`. Three new optional props on `PanelShell`: `tabs`, `activeTab`, `onTabChange`. When `tabs` is non-empty, the header renders the `<Tabs>` strip in place of the title text. When the context's `bare === true`, the component returns its `children` directly — no aside, no header, no scroll container.
+
+- [ui/toolMode.ts](engineering/src/ui/toolMode.ts) — new exported `ToolId = NonNullable<ActiveTool>` type alias, `TOOL_LABELS` (long form), `TOOL_TAB_LABELS` (short form). Both maps are `Record<ToolId, string>` — adding a new tool to the `ActiveTool` union forces a TS error in both maps until labels exist.
+
+- [ui/shell/IconRail.tsx](engineering/src/ui/shell/IconRail.tsx) — `RailTool.label` field deleted; `RailButton` reads `TOOL_LABELS[item.id]` instead. Behavior unchanged; eliminates one source of label drift.
+
+- [ui/format.ts](engineering/src/ui/format.ts) — new `formatSiteSubtitle(scene)` helper takes the location-string composition out of `DefaultPanel`. Imports `ImportedScene` from `geo/types`. Self-contained pure function.
+
+- [ui/panels/DefaultPanel.tsx](engineering/src/ui/panels/DefaultPanel.tsx) — uses the helper instead of inline composition. The component still calls `<PanelShell title="Site / Layers" subtitle={subtitle}>...</PanelShell>` because the context suppresses that wrapper when nested inside `TabbedRightPanel`. The literal title `"Site / Layers"` is no longer surfaced to the user — the tab label "Site" supersedes it — but the prop is kept for any standalone-rendering path (none today).
+
+- [ui/workspaces/Workspace3D.tsx](engineering/src/ui/workspaces/Workspace3D.tsx) — the four-branch ternary panel router collapses to a two-branch one: `selectedId != null && toolForTab == null` → `SelectionPanel` (full swap); else → `TabbedRightPanel`. `DefaultPanel` and `ToolPanel` direct imports drop in favor of `TabbedRightPanel`. Routing comment updated.
+
+- All 11 per-tool panel files (`tools/DrawPanel.tsx` … `tools/SettingsPanel.tsx`) — **untouched**. Their inner `PanelShell` calls now collapse to passthroughs when rendered inside the Tool tab.
+
+- `SelectionPanel.tsx` — **untouched**. Building-selection flow unchanged.
+
+- **Type-check / lint / build all clean.** The render-time state-adjustment pattern passed `react-hooks/set-state-in-effect`. `formatSiteSubtitle` lives in `format.ts` (not `DefaultPanel.tsx`) to satisfy `react-refresh/only-export-components` — files in the components folder must export only components.
+
+- **A11y:** tab buttons get `aria-pressed={active}`, the rail's pre-existing `aria-label` flow continues. No new ARIA roles needed (`role="tablist"` / `role="tab"` would require also implementing keyboard arrow-navigation per the WAI-ARIA tabs pattern; current pressed-button strip works for v1, can graduate to a full ARIA tabs widget in a follow-up if needed).
+
+- **Verification flow** (manual, via dev server + sample import): single Site tab on cold load → click Draw rail icon → "Draw" tab appears + auto-focuses with warm underline → click Site tab → switches view, Draw rail icon stays highlighted, sun controls still work → click Draw icon to deselect → tab disappears, Site reactivates → click Measure → "Measure" replaces previous Tool tab content/label → click Help → tab labelled "Help" (shortened from "Controls & keys"). All checks pass.
+
+- **Rollback** is mechanical: revert the six modified files, delete `Tabs.tsx` + `TabbedRightPanel.tsx`. No data or state migration involved.
+
+**Status:** Accepted. 2026-05-15.
+
