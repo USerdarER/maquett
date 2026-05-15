@@ -1325,3 +1325,67 @@ A TS module would be warranted if any JS code needed to read the dimensions (e.g
 
 **Status:** Accepted. 2026-05-14.
 
+---
+
+## ADR-047 — Sun position from (time + date + location), not (azimuth + elevation)
+
+**Decision:** Replace the two raw [`Slider`](engineering/src/ui/widgets/Slider.tsx) rows (Azimuth 0–360°, Elevation 5–85°) in [`DefaultPanel`](engineering/src/ui/panels/DefaultPanel.tsx) with the Time-of-Day + Season bars in [`SunControls`](engineering/src/ui/widgets/SunControls.tsx) (visual placeholder shipped in ADR-undocumented PRs [#233](https://github.com/USerdarER/maquett/pull/233) / [#235](https://github.com/USerdarER/maquett/pull/235), wired up here). App-level state `SunState = { az, el }` retires in favour of `SunInput = { timeOfDay: number; dayOfYear: number }`; the cartesian `(az, el)` becomes a derivation owned by [`Workspace3D`](engineering/src/ui/workspaces/Workspace3D.tsx), computed inside a `useMemo` from `(sun, importedScene.bbox)` via a new pure module [`scene/sunPosition.ts`](engineering/src/scene/sunPosition.ts) that wraps the `suncalc` npm package. [`scene/lighting.ts::updateSun`](engineering/src/scene/lighting.ts) keeps its `(azDeg, elDeg)` API unchanged.
+
+`SunControls` becomes a controlled component (`{ timeOfDay, dayOfYear, onTimeChange, onDayChange }`). Each `TickBar` overlays a transparent, full-extent `<input type="range">` on top of the existing visual track + thumb so keyboard, touch, screen-reader, and pointer drag all work through the native input; the vermilion thumb is `pointer-events-none` and reads its position from the controlled value.
+
+**Why:** Architects think *"what does the shadow look like at 3 PM in winter on this site"*, not *"what azimuth + elevation pair is that"*. The Phase 3 panel surfaced the raw spherical inputs because the lighting code consumed them directly; the bars in PR #233 / #235 surfaced the right mental model but stayed inert. This ADR finishes the conversion — the bars are now the input, lighting math reads derived values from `(site lat/lng, calendar date, local mean time)`, and the user never sees a degree number for the sun again. Defaults match the post-#235 placeholder (`timeOfDay: 720` = noon LMT, `dayOfYear: 0` = 1 Dec), so the panel boots in the same visual state it did inert.
+
+**Why a library** (suncalc, ~5 KB MIT) rather than inline NOAA algorithm: getting the SPA / equation-of-time math right is non-trivial, the library is single-file and battle-tested across architectural-shadow tools, and the cost is a single dep with its own DefinitelyTyped definitions. The dependency boundary is fully contained — only `scene/sunPosition.ts` imports `suncalc`; the rest of the codebase sees a pure `computeSunPosition(input, lat, lng) → { az, el }` function.
+
+**Why Local Mean Time, not civil clock time:** LMT means "12:00 = solar noon at this longitude" — the sun is roughly south at noon in the Northern Hemisphere regardless of which timezone the site sits in or whether it's currently on DST. Civil time would require shipping IANA timezone data + DST rules and resolving `(lat, lng) → tz`, which is ~50 KB of dependency for accuracy that shadow studies don't need. The plan question asked the user to confirm LMT; they did.
+
+**Why a fixed reference year (anchor: 1 December 2024):** PR #235 anchored the Season bar at December so each visual quarter maps to a meteorological season. `dayOfYear = 0` therefore means "1 Dec" and we anchor at `Date.UTC(2024, 11, 1)`, rolling forward via `setUTCDate(1 + dayOfYear)`. Year fixed means the same `(timeOfDay, dayOfYear)` always produces the same sun position — shadow studies are reproducible. `setUTCDate` handles the crossing into 2025 transparently for `dayOfYear ≥ 31`.
+
+**Why derive in `Workspace3D`, not `App.tsx`:** [`App.tsx`](engineering/src/App.tsx) is a layout component — it owns `vis` / `sun` / `locked` because all three need to flow into `Workspace3D`. App never *consumes* `(az, el)`. Putting the derivation in App would force the layout component to import scene math, which is the wrong direction of dependency. [`Workspace3D`](engineering/src/ui/workspaces/Workspace3D.tsx) is the only consumer (it forwards to `TopoModel.lightAngle` / `lightElevation`); co-locating the derivation with the consumer also means a hypothetical Workspace2D shadow preview could derive differently from the same `SunInput` without forcing App to know.
+
+**Azimuth convention conversion** (load-bearing detail, written down so it survives a future refactor): SunCalc's README defines `getPosition` azimuth as *radians from south, measured westward* (south = 0, west = π/2, north = π, east = 3π/2). [`lighting.ts::updateSun`](engineering/src/scene/lighting.ts) uses *degrees from north, measured eastward* (north = 0, east = 90, south = 180, west = 270). Both sweep clockwise on a standard top-down compass — they just start from opposite cardinals — so the correct mapping is `azLighting = (suncalcAzDeg + 180) mod 360`. The original plan claimed `(180 − suncalcAzDeg)`; that's wrong, and the morning-sun unit test (London 06:00 22 Jun ⇒ `az < 90°`) caught it on the first run before the dev server saw the bug. Pinned by [`sunPosition.test.ts`](engineering/src/scene/sunPosition.test.ts): future sign flips fail there first.
+
+**Why a transparent native range input overlaid on the visual track:** Native `<input type="range">` gives keyboard arrows / Home / End / Page Up-Down / Tab focus / `aria-label` / VoiceOver / TalkBack / touch drag for free. Re-implementing those by hand on the existing `<div>`-based `TickBar` would be a lot of code that the platform already ships. The visible thumb stays as-is (pointer-events-none div, position driven by the controlled value); the input sits underneath at `opacity-0 absolute inset-0` and absorbs all interaction. Touch hit zone is 12 px tall — borderline for tablet (iOS recommends ≥44 px); flagged as a polish follow-up but not blocking for desktop.
+
+**Why clamp `el` at 0° (no proper night handling yet):** Below-horizon sun would make the directional light's vector cross the ground plane, producing weird upward shadows. Hiding the light entirely at night is a bigger change (renderer goes flat-ambient) and easy to get wrong in a hurry. Clamping at the horizon preserves a valid `(az, el)` pair, makes shadows go very long at dawn/dusk (which is pedagogically correct), and the old slider's `min=5°` floor means the panel literally cannot reach a regression case. A `// TODO` in `sunPosition.ts` marks where proper night handling will land.
+
+**Alternatives considered:**
+
+- *Inline solar-position algorithm (no dependency).* ~60 lines of trig (NOAA SPA / Reda-Andreas). Rejected: single-purpose dep is small, the math is non-obvious, and one library upgrade is cheaper to audit than locally-maintained astronomy code.
+
+- *Keep `SunState = { az, el }` and only swap the UI.* Would force a one-shot conversion at the panel boundary or two parallel pieces of state. Cleaner to make `SunInput` the new source of truth and treat `(az, el)` as purely derived — the lighting layer never gains a "where did this come from" coupling.
+
+- *Civil clock time with IANA timezone lookup* (e.g. `tz-lookup`). Rejected for the dependency cost + the DST complexity (a Mar / Nov "12:00" doesn't actually shift the sun's position; only the user's wall clock). Architects do shadow studies in solar time anyway.
+
+- *Year drifts with `new Date()` (current year as anchor).* Rejected: today's June 22 ≠ next year's June 22 (leap years; the sun is in *almost* the same place, but the bar value → render mapping would silently change across years). Pin the year, document why, move on.
+
+- *Derive `(az, el)` in `App.tsx` instead of `Workspace3D`.* Considered briefly so the App-level prop staying called `sun` could keep its computed shape. Rejected per the dependency-direction argument above.
+
+- *Persist `SunInput` in [`useEditState`](engineering/src/editing/useEditState.ts) so undo/redo includes time-of-day changes.* Rejected for v1: sun is *view state* (like the camera position or active tab), not *scene state*. Persisting it would put a slider drag onto the undo stack, which is not the affordance users expect from undo. Worth revisiting if "compare two suns" becomes a feature.
+
+**Consequences:**
+
+- [package.json](engineering/package.json) gains `suncalc: ^1.9.0` (runtime) and `@types/suncalc: ^1.9.2` (devDependencies). Single new transitive: none — suncalc has zero deps.
+
+- New [scene/sunPosition.ts](engineering/src/scene/sunPosition.ts) — ~60 lines. Exports `SunInput`, `DEFAULT_SUN_INPUT`, `computeSunPosition`. Single dependency on `suncalc`; pure function, no React.
+
+- New [scene/sunPosition.test.ts](engineering/src/scene/sunPosition.test.ts) — 3 convention-pinning cases. London noon June 22 (sun south + high, anchors the conversion sign), London noon Dec 21 (low elevation, anchors seasonal swing), London 06:00 June 22 (sun east, anchors morning direction). Tolerance ±3° — shadow study, not navigation.
+
+- [ui/widgets/SunControls.tsx](engineering/src/ui/widgets/SunControls.tsx) — `TIME` / `SEASON` constants removed; component takes `{ timeOfDay, dayOfYear, onTimeChange, onDayChange }`. Inner `TickBar` grows `{ value, min, max, step, onChange, ariaLabel }` and renders a transparent `<input type="range" className="absolute inset-0 opacity-0">` underneath the visual thumb. The 5-tick / split-icons structure from PR #235 is preserved as-is.
+
+- [ui/panels/DefaultPanel.tsx](engineering/src/ui/panels/DefaultPanel.tsx) — `Slider` import dropped; `SunState` type export dropped (replaced by re-using `SunInput` from `scene/sunPosition`). The `<SectionLabel>Sun Position</SectionLabel>` plus both `<Slider>` rows are gone; `<SunControls />` is wired with the four props. The divider between Sun and Layers stays.
+
+- [ui/workspaces/Workspace3D.tsx](engineering/src/ui/workspaces/Workspace3D.tsx) — imports `computeSunPosition` and `SunInput` from `scene/sunPosition`. A new `useMemo` reads `state.importedScene?.bbox`, computes the centre, calls `computeSunPosition`, and feeds the result to `TopoModel.lightAngle` / `lightElevation`. Memo dependencies: `[sun, bbox]` (object identity; bbox is a stable reference for the lifetime of the import). The fallback `{ az: 0, el: 45 }` is unreachable in practice — Workspace3D only mounts when `state.importedScene !== null` — but keeps the type honest.
+
+- [App.tsx](engineering/src/App.tsx) — imports `DEFAULT_SUN_INPUT` + `SunInput` from `scene/sunPosition`; `useState<SunInput>(DEFAULT_SUN_INPUT)` replaces the `{ az: 45, el: 55 }` literal. State comment block updated.
+
+- [scene/lighting.ts](engineering/src/scene/lighting.ts), [scene/TopoModel.tsx](engineering/src/scene/TopoModel.tsx) — **untouched**. `updateSun(light, azDeg, elDeg)` continues to be the single conversion from spherical to cartesian; `TopoModel`'s `lightAngle` / `lightElevation` props keep the same shape.
+
+- **No migration / persistence concerns.** Nothing on disk or in URL params held the old `{ az, el }`. The state lives only in `useState`, so a hard reload re-initialises from `DEFAULT_SUN_INPUT` cleanly.
+
+- **A11y:** the hidden range inputs receive `aria-label="Time of day"` / `aria-label="Day of year"`, take focus, and respond to arrow keys, Home / End, Page Up / Down. VoiceOver and TalkBack announce the value with the label. Touch hit zone (12 px tall) is sub-optimal for tablet — flagged as polish.
+
+- **Rollback** is mechanical: revert the six modified files, drop `sunPosition.ts` + its test, `npm uninstall suncalc @types/suncalc`. No data is in flight.
+
+**Status:** Accepted. 2026-05-15.
+

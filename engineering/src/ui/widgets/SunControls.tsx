@@ -1,10 +1,14 @@
 // Time of Day + Season bars from the design handoff at
-// ~/Downloads/design_handoff_time_season_sliders/. Phase 3 visual
-// placeholder per issue #233: the bars render the full visual (label
-// row, symbol row, thin track with ticks, vermilion thumb) but are
-// inert — no <input type="range">, no state, fixed display values
-// (12:00 PM, 1 DEC). Wire-up to a sun-position calculation is a
-// follow-up issue.
+// ~/Downloads/design_handoff_time_season_sliders/. Controlled component:
+// the parent owns timeOfDay (minutes 0–1439) and dayOfYear (0–364) and
+// receives change callbacks; this widget renders the visual track +
+// tick row + vermilion thumb, and overlays an invisible native
+// <input type="range"> per bar so keyboard, touch, and screen-reader
+// users get drag for free. The visible thumb is pointer-events-none
+// and reads its position from the controlled value.
+//
+// Season is anchored to December (dayOfYear = 0 ⇒ 1 Dec, 364 ⇒ 30 Nov)
+// so each visual quarter maps to a meteorological season. See PR #235.
 //
 // Tokens map to Maquett's existing dark + light theme via Tailwind
 // utilities (text-dim, text-hi, text-warm, font-mono) and direct
@@ -27,15 +31,28 @@ function edgePos(p: number): CSSProperties {
   return { left: `${p}%`, transform: "translate(-50%, -50%)" };
 }
 
-function TickBar({
-  pct,
-  ticks,
-  icons,
-}: {
-  pct: number;
+type TickBarProps = {
   ticks: Tick[];
   icons?: IconMark[];
-}) {
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (n: number) => void;
+  ariaLabel: string;
+};
+
+function TickBar({
+  ticks,
+  icons,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+  ariaLabel,
+}: TickBarProps) {
+  const pct = ((value - min) / (max - min)) * 100;
   return (
     <div className="mb-1">
       {icons && icons.length > 0 && (
@@ -75,7 +92,9 @@ function TickBar({
         ))}
         {/* Thumb nudge: (50 - pct) * 0.12px keeps the 12px circle
             inside the bar at the extremes (±6px at edges, 0px at
-            center) — mimics the native <input type="range"> thumb. */}
+            center) — mimics the native <input type="range"> thumb.
+            pointer-events-none so the native input underneath
+            receives the click/drag. */}
         <div
           className="pointer-events-none absolute rounded-full"
           style={{
@@ -87,6 +106,23 @@ function TickBar({
             background: "var(--color-warm)",
             border: "2px solid var(--color-bg)",
           }}
+        />
+        {/* Transparent native range input overlaid on the full bar
+            extent. Drives the value; the visual thumb above just
+            reflects it. opacity-0 hides the default UA chrome; the
+            element still receives focus, keyboard input, and pointer
+            drags. Touch hit area is 12px tall — borderline; if this
+            ever ships to tablet, grow the parent to h-[24px] without
+            touching the visual. */}
+        <input
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+          className="absolute inset-0 h-full w-full cursor-pointer appearance-none bg-transparent opacity-0"
+          aria-label={ariaLabel}
         />
       </div>
     </div>
@@ -145,16 +181,21 @@ function BarHeader({
   );
 }
 
-// Phase 3 placeholder — values are fixed. Wire-up to a sun-position
-// calculation is a follow-up issue.
-const TIME = 720; // 12:00 PM noon
-const SEASON = 0; // 1 DEC — first day of December anchor
+type Props = {
+  timeOfDay: number;
+  dayOfYear: number;
+  onTimeChange: (n: number) => void;
+  onDayChange: (n: number) => void;
+};
 
-export function SunControls() {
-  const t = formatTimeOfDay(TIME);
-  const d = formatDayOfYear(SEASON);
-  const timePct = (TIME / 1439) * 100;
-  const seasonPct = (SEASON / 364) * 100;
+export function SunControls({
+  timeOfDay,
+  dayOfYear,
+  onTimeChange,
+  onDayChange,
+}: Props) {
+  const t = formatTimeOfDay(timeOfDay);
+  const d = formatDayOfYear(dayOfYear);
 
   return (
     <div className="mb-4">
@@ -165,7 +206,12 @@ export function SunControls() {
         icon={<Icons.Clock size={11} />}
       />
       <TickBar
-        pct={timePct}
+        value={timeOfDay}
+        min={0}
+        max={1439}
+        step={5}
+        onChange={onTimeChange}
+        ariaLabel="Time of day"
         ticks={[
           { pct: 0 },
           { pct: 25 },
@@ -189,7 +235,12 @@ export function SunControls() {
         icon={<Icons.Calendar size={11} />}
       />
       <TickBar
-        pct={seasonPct}
+        value={dayOfYear}
+        min={0}
+        max={364}
+        step={1}
+        onChange={onDayChange}
+        ariaLabel="Day of year"
         ticks={[
           { pct: 0 },
           { pct: 25 },
