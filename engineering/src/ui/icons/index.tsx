@@ -162,6 +162,48 @@ export const Icons = {
     </Icon>
   ),
 
+  // time + season — SunControls placeholder bars (issue #233). Ported
+  // from design_handoff_time_season_sliders/source/icons.jsx; Sun
+  // above is reused for the noon position.
+  Moon: (props: IconProps) => (
+    <Icon {...props}>
+      <path d="M12.5 9.5 C 11.5 11.5, 9.5 13, 7 13 C 4 13, 2 11, 2 8 C 2 5.5, 3.5 3.5, 5.5 2.5 C 5 4, 5 6.5, 6.5 8 C 8 9.5, 10.5 9.8, 12.5 9.5 Z" />
+    </Icon>
+  ),
+  // Filled disc + short straight rays. MUST stay visually distinct
+  // from the outlined Sun above so the noon-of-day and mid-summer
+  // markers don't collide.
+  SunFilled: (props: IconProps) => (
+    <Icon {...props}>
+      <circle cx="8" cy="8" r="3" fill="currentColor" stroke="none" />
+      <path d="M8 1.5 L8 3 M8 13 L8 14.5 M1.5 8 L3 8 M13 8 L14.5 8 M3.2 3.2 L4.3 4.3 M11.7 11.7 L12.8 12.8 M3.2 12.8 L4.3 11.7 M11.7 4.3 L12.8 3.2" />
+    </Icon>
+  ),
+  Clock: (props: IconProps) => (
+    <Icon {...props}>
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 4.5 L8 8 L10.5 9.5" />
+    </Icon>
+  ),
+  Calendar: (props: IconProps) => (
+    <Icon {...props}>
+      <rect x="2.5" y="3.5" width="11" height="10" rx="0.5" />
+      <path d="M2.5 6.5 L13.5 6.5 M5.5 2 L5.5 5 M10.5 2 L10.5 5" />
+    </Icon>
+  ),
+  Snow: (props: IconProps) => (
+    <Icon {...props}>
+      <path d="M8 1.5 L8 14.5 M2 8 L14 8 M3.5 3.5 L12.5 12.5 M12.5 3.5 L3.5 12.5" />
+      <path d="M6 2.5 L8 1 L10 2.5 M6 13.5 L8 15 L10 13.5 M2.5 6 L1 8 L2.5 10 M13.5 6 L15 8 L13.5 10" />
+    </Icon>
+  ),
+  Leaf: (props: IconProps) => (
+    <Icon {...props}>
+      <path d="M3 13 C 3 8, 6 3.5, 13 3 C 12.5 10, 8 13, 3 13 Z" />
+      <path d="M3 13 L9 7" />
+    </Icon>
+  ),
+
   // glyphs
   Plus: (props: IconProps) => (
     <Icon {...props}>
