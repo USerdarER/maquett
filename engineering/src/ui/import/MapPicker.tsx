@@ -2,11 +2,13 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
 import {
   DEFAULT_DETAIL_FLAGS,
+  DEFAULT_ELEVATION_PROVIDER,
   DEFAULT_GENERATION_MODE,
   DETAIL_FLAGS,
+  ELEVATION_PROVIDERS,
   GENERATION_MODES,
 } from "../../geo/types";
-import type { BBox, DetailFlags, GenerationMode } from "../../geo/types";
+import type { BBox, DetailFlags, ElevationProvider, GenerationMode } from "../../geo/types";
 import { bboxMetres } from "../../geo/coordinateConvert";
 import { fetchWithTimeout, isTimeoutError } from "../../geo/httpClient";
 
@@ -19,7 +21,12 @@ import { fetchWithTimeout, isTimeoutError } from "../../geo/httpClient";
 // ---------------------------------------------------------------------------
 
 type Props = {
-  onConfirm: (bbox: BBox, mode: GenerationMode, detail: DetailFlags) => void;
+  onConfirm: (
+    bbox: BBox,
+    mode: GenerationMode,
+    detail: DetailFlags,
+    elevationProvider: ElevationProvider,
+  ) => void;
   onCancel?: () => void;
   /**
    * When true, the Import button is disabled and labelled "IMPORTING…".
@@ -120,6 +127,15 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   // currently ignores them. Re-mounting MapPicker resets to defaults — same
   // no-persistence contract as `genMode` above.
   const [detail, setDetail] = useState<DetailFlags>(DEFAULT_DETAIL_FLAGS);
+
+  // Elevation source — picks which DEM populates the height grid. Plumbed
+  // through onConfirm → importFromBbox → ELEVATION_FETCHERS in the
+  // orchestrator. Same no-persistence contract: re-mounting resets to default
+  // (Open-Meteo). The control hides entirely in Flat mode since flat imports
+  // short-circuit elevation regardless of provider.
+  const [elevationProvider, setElevationProvider] = useState<ElevationProvider>(
+    DEFAULT_ELEVATION_PROVIDER,
+  );
 
   // Active gesture (set on mousedown, cleared on mouseup). mousemove can't
   // reliably read e.button across browsers, so we capture the dispatch here.
@@ -528,8 +544,8 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   // ---------------------------------------------------------------------------
   const handleConfirm = useCallback(() => {
     if (!bbox || bboxOverHardCap) return;
-    onConfirm(bbox, genMode, detail);
-  }, [bbox, bboxOverHardCap, onConfirm, genMode, detail]);
+    onConfirm(bbox, genMode, detail, elevationProvider);
+  }, [bbox, bboxOverHardCap, onConfirm, genMode, detail, elevationProvider]);
 
   // ---------------------------------------------------------------------------
   // Render
@@ -620,6 +636,49 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
             })}
           </div>
         </div>
+
+        {/* Elevation source — Open-Meteo vs AWS Terrain Tiles. Hidden in Flat
+            mode since flat imports skip elevation entirely (orchestrator
+            short-circuits to a 2×2 zero grid). Adding a future provider:
+            one entry in ELEVATION_PROVIDERS + one fetcher module + one entry
+            in importOrchestrator's ELEVATION_FETCHERS — this control picks
+            it up automatically. */}
+        {genMode !== "flat" && (
+          <div>
+            <p
+              id="elev-provider-label"
+              className="font-mono text-[10px] tracking-[1px] text-dim mb-1.5"
+            >
+              ELEVATION SOURCE
+            </p>
+            <div
+              role="radiogroup"
+              aria-labelledby="elev-provider-label"
+              className="grid grid-cols-2 gap-1.5"
+            >
+              {ELEVATION_PROVIDERS.map((p) => {
+                const active = elevationProvider === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    title={p.description}
+                    onClick={() => setElevationProvider(p.id)}
+                    className={`py-2 rounded-md font-mono text-[11px] transition-colors cursor-pointer border ${
+                      active
+                        ? "bg-warm/10 border-warm text-hi"
+                        : "bg-panel border-stroke text-accent hover:text-hi hover:border-accent"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Detail toggles — per-feature dimensions of the import. Phase A
             (ADR-036): rendered + plumbed through onConfirm, but the
@@ -716,9 +775,30 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
           </div>
         )}
 
-        {/* Attribution */}
+        {/* Attribution. The basemap line (MapLibre / OpenFreeMap / CARTO /
+            OpenStreetMap) is provider-independent; the trailing source
+            depends on the active elevation provider. Once we add a Credits
+            modal to the app shell (see follow-up issue), this inline string
+            can be reduced — for now it carries the obligation on its own
+            during the import dialog. */}
         <p className="text-[9px] text-dim font-mono mt-auto">
-          © MapLibre · OpenFreeMap · CARTO · OpenStreetMap contributors · Open-Meteo · Copernicus DEM
+          © MapLibre · OpenFreeMap · CARTO · OpenStreetMap contributors ·{" "}
+          {elevationProvider === "aws-terrain-tiles" ? (
+            <>
+              AWS Terrain Tiles (Mapzen / Joerd —{" "}
+              <a
+                href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
+                target="_blank"
+                rel="noreferrer"
+                className="underline hover:text-hi"
+              >
+                see attribution
+              </a>
+              )
+            </>
+          ) : (
+            <>Open-Meteo · Copernicus DEM</>
+          )}
         </p>
 
         {/* Actions */}

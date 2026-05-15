@@ -1,4 +1,5 @@
 import { bboxToProjection } from "./coordinateConvert";
+import { fetchAwsTerrainElevationGrid } from "./awsTerrainImport";
 import { fetchElevationGrid, flatElevationGrid } from "./elevationImport";
 import { isTimeoutError } from "./httpClient";
 import {
@@ -12,10 +13,33 @@ import {
 } from "./osmImport";
 import {
   DEFAULT_DETAIL_FLAGS,
+  DEFAULT_ELEVATION_PROVIDER,
   DEFAULT_GENERATION_MODE,
   ImportError,
 } from "./types";
-import type { BBox, DetailFlags, ElevationGrid, GenerationMode, ImportedScene } from "./types";
+import type {
+  BBox,
+  DetailFlags,
+  ElevationGrid,
+  ElevationProvider,
+  GenerationMode,
+  ImportedScene,
+} from "./types";
+
+/**
+ * Dispatcher table — `elevationProvider` → fetcher. Adding a future provider
+ * is a one-line entry here plus one new module under `./geo/` returning the
+ * same `ElevationGrid` shape. The `Record<ElevationProvider, …>` constraint
+ * forces TypeScript to flag a missing branch the moment a new id lands in
+ * `ELEVATION_PROVIDERS` (see types.ts).
+ */
+const ELEVATION_FETCHERS: Record<
+  ElevationProvider,
+  (bbox: BBox) => Promise<ElevationGrid>
+> = {
+  "open-meteo": fetchElevationGrid,
+  "aws-terrain-tiles": fetchAwsTerrainElevationGrid,
+};
 
 /**
  * Coarse progress phase reported back to the UI while an import is running.
@@ -50,6 +74,16 @@ export type ImportFromBboxOptions = {
    * without having to construct a record by hand.
    */
   detail?: DetailFlags;
+  /**
+   * Which DEM the elevation grid is fetched from. Routes through the
+   * `ELEVATION_FETCHERS` dispatcher above. Defaults to
+   * `DEFAULT_ELEVATION_PROVIDER` (Open-Meteo) — the AWS Terrain Tiles path is
+   * an opt-in for users hitting Open-Meteo's quota or weighing commercial use.
+   *
+   * Flat-mode imports skip elevation entirely; this option is ignored when
+   * `mode === "flat"`.
+   */
+  elevationProvider?: ElevationProvider;
 };
 
 /**
@@ -57,10 +91,12 @@ export type ImportFromBboxOptions = {
  * ImportedScene ready to dispatch into the editor state.
  *
  * Fetch plan:
- *   - elevationGrid → 4 GET requests to Open-Meteo (10×10 grid, 25 pts/request)
+ *   - elevationGrid → routed through ELEVATION_FETCHERS by `elevationProvider`:
+ *                      • "open-meteo"        — 4 GET requests (10×10 grid, 25 pts/request)
+ *                      • "aws-terrain-tiles" — parallel PNG tile fetches (≤ ~9 tiles at the 2 km bbox cap)
  *   - osmData       → one POST to Overpass API
- *   The two are independent and run in parallel via Promise.all, cutting
- *   wall-clock by ~30-50% versus the previous sequential awaits.
+ *   The elevation and OSM fetches are independent and run in parallel via
+ *   Promise.all, cutting wall-clock by ~30-50% versus sequential awaits.
  *
  * A single Projection is derived from the bbox and shared with all converters
  * so coordinate mapping is consistent throughout.
@@ -80,6 +116,7 @@ export async function importFromBbox(
     onProgress,
     mode = DEFAULT_GENERATION_MODE,
     detail = DEFAULT_DETAIL_FLAGS,
+    elevationProvider = DEFAULT_ELEVATION_PROVIDER,
   } = options;
   const tTotal = performance.now();
   const proj = bboxToProjection(bbox);
@@ -99,7 +136,7 @@ export async function importFromBbox(
   const elevationPromise: Promise<ElevationGrid> =
     mode === "flat"
       ? Promise.resolve(flatElevationGrid(bbox))
-      : fetchElevationGrid(bbox).catch((err) => {
+      : ELEVATION_FETCHERS[elevationProvider](bbox).catch((err) => {
           throw new ImportError(
             isTimeoutError(err)
               ? "Elevation request timed out. Try a smaller area or try again later."

@@ -117,6 +117,63 @@ describe("importFromBbox — success paths", () => {
     expect(steps).toEqual(["elevation", "osm", "building"]);
   });
 
+  it("elevationProvider='aws-terrain-tiles' routes through AWS S3 instead of Open-Meteo", async () => {
+    // The AWS path decodes terrarium PNGs via createImageBitmap +
+    // OffscreenCanvas — both browser-only APIs that jsdom lacks. Stub them so
+    // the decode step short-circuits to an all-zero tile; pixel correctness is
+    // covered by awsTerrainImport.test.ts. This test only verifies *routing*.
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => ({ width: 256, height: 256, close: () => {} })),
+    );
+    class StubOffscreenCanvas {
+      width: number;
+      height: number;
+      constructor(width: number, height: number) {
+        this.width = width;
+        this.height = height;
+      }
+      getContext(): {
+        drawImage: () => void;
+        getImageData: () => { data: Uint8ClampedArray };
+      } {
+        return {
+          drawImage: () => {},
+          getImageData: () => ({ data: new Uint8ClampedArray(256 * 256 * 4) }),
+        };
+      }
+    }
+    vi.stubGlobal("OffscreenCanvas", StubOffscreenCanvas);
+
+    // Per-URL router: AWS PNG GETs respond with an empty body (the stubbed
+    // decoder ignores it); Overpass gets the canonical empty-elements response.
+    // Any other URL — including Open-Meteo — explodes the test loudly.
+    const mock = vi.fn(async (url: string) => {
+      if (url.includes("elevation-tiles-prod")) {
+        return new Response(new Uint8Array(0), { status: 200 });
+      }
+      if (url.includes("overpass")) {
+        return overpassResponse([]);
+      }
+      throw new Error(`fetch router: unexpected URL ${url}`);
+    });
+    vi.stubGlobal("fetch", mock);
+
+    const scene = await importFromBbox(BBOX, {
+      elevationProvider: "aws-terrain-tiles",
+    });
+
+    // Grid shape stays identical regardless of provider — that's the load-
+    // bearing contract.
+    expect(scene.elevationGrid.width).toBe(10);
+    expect(scene.elevationGrid.height).toBe(10);
+    expect(scene.elevationGrid.data.length).toBe(100);
+
+    const urls = mock.mock.calls.map((c) => c[0] as string);
+    expect(urls.some((u) => u.includes("elevation-tiles-prod/terrarium/12/"))).toBe(true);
+    expect(urls.some((u) => u.includes("open-meteo"))).toBe(false);
+  });
+
   it("detail.walls=true keeps walls in the converter path; default detail leaves walls empty for empty OSM", async () => {
     // Both runs use the same empty Overpass response, so walls.length must be
     // 0 either way — but the `detail.walls ? … : []` branch on line 163 of

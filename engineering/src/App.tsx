@@ -32,8 +32,17 @@ import { WorkspaceExport } from "./ui/workspaces/WorkspaceExport";
 import type { VisState } from "./ui/panels/DefaultPanel";
 import { DEFAULT_SUN_INPUT, type SunInput } from "./scene/sunPosition";
 import type { ImportStep } from "./geo/importOrchestrator";
-import { DEFAULT_DETAIL_FLAGS, ImportError } from "./geo/types";
-import type { BBox, DetailFlags, GenerationMode } from "./geo/types";
+import {
+  DEFAULT_DETAIL_FLAGS,
+  DEFAULT_ELEVATION_PROVIDER,
+  ImportError,
+} from "./geo/types";
+import type {
+  BBox,
+  DetailFlags,
+  ElevationProvider,
+  GenerationMode,
+} from "./geo/types";
 import type { SceneExportHandle } from "./export/types";
 import type { TerrainBuildPhase } from "./scene/terrainMesh";
 // MapPicker is now the cold-start landing — eager-imported so the first
@@ -107,10 +116,15 @@ function AppShell() {
 
   const handleConfirmBbox = useCallback(
     // `detail` defaults to `DEFAULT_DETAIL_FLAGS` so legacy two-arg callers
-    // (none currently — both MapPicker and ImportLanding pass three) still
-    // type-check cleanly. Phase A: the orchestrator ignores `detail`; Phase
-    // B will gate Overpass query segments + converters on each flag.
-    async (bbox: BBox, mode: GenerationMode, detail: DetailFlags = DEFAULT_DETAIL_FLAGS) => {
+    // (none currently — both MapPicker and ImportLanding pass four) still
+    // type-check cleanly. `elevationProvider` defaults to Open-Meteo for the
+    // same reason (issue #189).
+    async (
+      bbox: BBox,
+      mode: GenerationMode,
+      detail: DetailFlags = DEFAULT_DETAIL_FLAGS,
+      elevationProvider: ElevationProvider = DEFAULT_ELEVATION_PROVIDER,
+    ) => {
       setShowMapPicker(false);
       setImportError(null);
       setImportStep(null);
@@ -127,6 +141,7 @@ function AppShell() {
           onProgress: setImportStep,
           mode,
           detail,
+          elevationProvider,
         });
         dispatch({ type: "importScene", scene });
       } catch (err) {
