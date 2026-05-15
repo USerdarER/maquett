@@ -1,8 +1,9 @@
 // Default right panel (3D workspace) — shown when nothing is selected and
-// no tool is active. Three sections inside PanelShell: Sun position (Azimuth
-// + Elevation sliders), Layers (9 rows with eye + lock toggles), and
-// Environment (Ground grid + Shadows row toggles, both stub). Sun sits at
-// the top per issue #219 — it's a quick scene-wide adjustment, so it reads
+// no tool is active. Three sections inside PanelShell: Sun position
+// (Time-of-day + Season bars per issue #233, then Azimuth + Elevation
+// sliders), Layers (9 rows with eye + lock toggles), and Environment
+// (Ground grid + Shadows row toggles, both stub). Sun sits at the top
+// per issue #219 — it's a quick scene-wide adjustment, so it reads
 // better above the longer Layers list.
 //
 // Visual reference: design/handoff/editorPrototype/project/src/panel-properties.jsx
@@ -19,13 +20,17 @@
 // follow-up fix (issue #96); Greenery (parks) / Water through their
 // own landscape subgroups. All 7 lock toggles remain stubs in this
 // phase. Ground grid + Shadows render hardcoded — they look like
-// toggles but onClick is a no-op (mirrors the prototype).
+// toggles but onClick is a no-op (mirrors the prototype). Time +
+// Season bars (SunControls, issue #233) are a visual-only placeholder
+// — no input element, fixed display values (noon + 22 Jun). Wire-up
+// to a sun-position calculation is a follow-up.
 
 import type { ReactNode } from "react";
 import { Icons } from "../icons";
 import { Slider } from "../widgets/Slider";
 import { SectionLabel } from "../widgets/SectionLabel";
 import { RowToggle } from "../widgets/RowToggle";
+import { SunControls } from "../widgets/SunControls";
 import { PanelShell } from "./PanelShell";
 import { useEditState } from "../../editing/useEditState";
 import { formatBboxCenter } from "../format";
@@ -139,6 +144,7 @@ export function DefaultPanel({
 
   return (
     <PanelShell title="Site / Layers" subtitle={subtitle}>
+      <SunControls />
       <SectionLabel>Sun Position</SectionLabel>
       <Slider
         label="Azimuth"
