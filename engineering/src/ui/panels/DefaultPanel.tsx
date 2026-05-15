@@ -1,7 +1,6 @@
 // Default right panel (3D workspace) — shown when nothing is selected and
-// no tool is active. Three sections inside PanelShell: Sun position
-// (Time-of-day + Season bars per issue #233, then Azimuth + Elevation
-// sliders), Layers (9 rows with eye + lock toggles), and Environment
+// no tool is active. Three sections inside PanelShell: Sun (Time-of-day +
+// Season bars), Layers (9 rows with eye + lock toggles), and Environment
 // (Ground grid + Shadows row toggles, both stub). Sun sits at the top
 // per issue #219 — it's a quick scene-wide adjustment, so it reads
 // better above the longer Layers list.
@@ -10,30 +9,31 @@
 // (DefaultPanel, lines 75–109; LayerRow 42–72) and primitives.jsx
 // (SectionLabel 3–14, RowToggle 22–44).
 //
-// Non-breaking addition per ADR-019: nothing in App.tsx imports this yet.
-// Step 11 lifts vis / locked / sun state from App.tsx and wires the panel
-// into Workspace3D. The panel is purely presentational — every toggle
-// dispatches a fresh record to setVis / setLocked, every slider patches sun.
+// Sun input flow: SunControls is a controlled widget. It receives
+// `sun.timeOfDay` + `sun.dayOfYear` from this panel and dispatches
+// change callbacks that patch the App-level SunInput state. Workspace3D
+// derives `(az, el)` from that input plus the imported site's centre
+// lat/lng via `scene/sunPosition.ts::computeSunPosition` and feeds the
+// derived pair to TopoModel. The legacy Azimuth/Elevation sliders were
+// removed once the time-and-season pair could express the same range
+// of shadow studies.
 //
 // Real-vs-stub note: all 7 layer eyes are wired to scene groups —
 // Buildings / Roads / Contours at Step 11; Terrain / Trees in the
 // follow-up fix (issue #96); Greenery (parks) / Water through their
 // own landscape subgroups. All 7 lock toggles remain stubs in this
 // phase. Ground grid + Shadows render hardcoded — they look like
-// toggles but onClick is a no-op (mirrors the prototype). Time +
-// Season bars (SunControls, issue #233) are a visual-only placeholder
-// — no input element, fixed display values (noon + 22 Jun). Wire-up
-// to a sun-position calculation is a follow-up.
+// toggles but onClick is a no-op (mirrors the prototype).
 
 import type { ReactNode } from "react";
 import { Icons } from "../icons";
-import { Slider } from "../widgets/Slider";
 import { SectionLabel } from "../widgets/SectionLabel";
 import { RowToggle } from "../widgets/RowToggle";
 import { SunControls } from "../widgets/SunControls";
 import { PanelShell } from "./PanelShell";
 import { useEditState } from "../../editing/useEditState";
 import { formatBboxCenter } from "../format";
+import type { SunInput } from "../../scene/sunPosition";
 
 // ADR-040: Landmarks and Monuments fold back into the Buildings layer; only
 // Walls and Plazas remain promoted to first-class layer rows. The remaining
@@ -53,15 +53,14 @@ export type LayerId =
   | "water";
 export type VisState = Record<LayerId, boolean>;
 export type LockState = Record<LayerId, boolean>;
-export type SunState = { az: number; el: number };
 
 type DefaultPanelProps = {
   vis: VisState;
   setVis: (next: VisState) => void;
   locked: LockState;
   setLocked: (next: LockState) => void;
-  sun: SunState;
-  setSun: (next: SunState) => void;
+  sun: SunInput;
+  setSun: (next: SunInput) => void;
 };
 
 // Order: structural cluster first (buildings → walls), then transport
@@ -144,23 +143,11 @@ export function DefaultPanel({
 
   return (
     <PanelShell title="Site / Layers" subtitle={subtitle}>
-      <SunControls />
-      <SectionLabel>Sun Position</SectionLabel>
-      <Slider
-        label="Azimuth"
-        value={sun.az}
-        min={0}
-        max={360}
-        unit="°"
-        onChange={(v) => setSun({ ...sun, az: v })}
-      />
-      <Slider
-        label="Elevation"
-        value={sun.el}
-        min={5}
-        max={85}
-        unit="°"
-        onChange={(v) => setSun({ ...sun, el: v })}
+      <SunControls
+        timeOfDay={sun.timeOfDay}
+        dayOfYear={sun.dayOfYear}
+        onTimeChange={(n) => setSun({ ...sun, timeOfDay: n })}
+        onDayChange={(n) => setSun({ ...sun, dayOfYear: n })}
       />
 
       <div className="my-4 h-px bg-stroke" />

@@ -18,12 +18,13 @@
 // mount (siteRequest === 0) is guarded so first paint doesn't spuriously
 // clear.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useEditState } from "../../editing/useEditState";
 import { useToolHotkeys } from "../../editing/toolHotkeys";
 import { TopoModel, type WorkspaceCameraHandle } from "../../scene/TopoModel";
 import type { TerrainBuildPhase } from "../../scene/terrainMesh";
 import type { SceneExportHandle } from "../../export/types";
+import { computeSunPosition, type SunInput } from "../../scene/sunPosition";
 import { IconRail } from "../shell/IconRail";
 import {
   ViewportControls,
@@ -34,7 +35,6 @@ import { ContextHint } from "../shell/ContextHint";
 import {
   DefaultPanel,
   type LockState,
-  type SunState,
   type VisState,
 } from "../panels/DefaultPanel";
 import { SelectionPanel } from "../panels/SelectionPanel";
@@ -45,8 +45,8 @@ import { INITIAL_SECTION, type SectionState } from "../../scene/sectionPlane";
 type Props = {
   vis: VisState;
   setVis: (next: VisState) => void;
-  sun: SunState;
-  setSun: (next: SunState) => void;
+  sun: SunInput;
+  setSun: (next: SunInput) => void;
   /**
    * Counter prop bumped by App.tsx's brand button. Each increment clears the
    * active tool; the deselect happens at App level (where dispatch is in
@@ -84,6 +84,21 @@ const INITIAL_LOCKED: LockState = {
 
 export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, previewMode, onTogglePreview, onSceneReady, onTerrainPhase }: Props) {
   const { state, dispatch } = useEditState();
+  // Derive (azimuth, elevation) from the user's SunInput (time-of-day +
+  // day-of-year bars) and the imported site's centre lat/lng. Workspace3D
+  // is the only consumer of az/el (it forwards to TopoModel), so keep the
+  // derivation co-located with the consumer rather than pushing it up
+  // into App.tsx. `state.importedScene` is non-null whenever this
+  // component is mounted (App.tsx gates on it), but bbox is treated as
+  // optional defensively — the fallback (0°, 45°) is unreachable in
+  // practice but keeps the type honest.
+  const bbox = state.importedScene?.bbox;
+  const derivedSun = useMemo(() => {
+    if (!bbox) return { az: 0, el: 45 };
+    const lat = (bbox.north + bbox.south) / 2;
+    const lng = (bbox.east + bbox.west) / 2;
+    return computeSunPosition(sun, lat, lng);
+  }, [sun, bbox]);
   const [tool, setTool] = useState<ActiveTool>(null);
   const [locked, setLocked] = useState<LockState>(INITIAL_LOCKED);
   const [controls, setControls] = useState<WorkspaceCameraHandle | null>(null);
@@ -208,8 +223,8 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, previewMode
         showTrees={vis.trees}
         showParks={vis.parks}
         showWater={vis.water}
-        lightAngle={sun.az}
-        lightElevation={sun.el}
+        lightAngle={derivedSun.az}
+        lightElevation={derivedSun.el}
         section={tool === "section" ? section : null}
         previewMode={previewMode}
         onControlsReady={setControls}

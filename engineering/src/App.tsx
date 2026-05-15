@@ -9,8 +9,10 @@
 // - `vis`         : 7-key Record<LayerId, boolean>. Every key reaches
 //                   TopoModel — Buildings/Roads/Contours/Terrain/Trees/
 //                   Parks/Water all bind to scene groups.
-// - `sun`         : { az, el }. Replaces today's `lightAngle`/`lightElevation`
-//                   scalars without changing the numerics.
+// - `sun`         : { timeOfDay, dayOfYear }. The SunControls bars edit
+//                   this; Workspace3D derives (az, el) from it + the
+//                   imported site's centre lat/lng before forwarding to
+//                   TopoModel. See scene/sunPosition.ts.
 // - `siteRequest` : counter prop bumped by the brand button; flows into
 //                   Workspace3D so an effect can clear the active tool.
 // - import flow   : showMapPicker, importError — global overlays, sibling of
@@ -27,7 +29,8 @@ import type { WorkspaceTab } from "./ui/shell/workspaceTab";
 import { Workspace3D } from "./ui/workspaces/Workspace3D";
 import { Workspace2D } from "./ui/workspaces/Workspace2D";
 import { WorkspaceExport } from "./ui/workspaces/WorkspaceExport";
-import type { VisState, SunState } from "./ui/panels/DefaultPanel";
+import type { VisState } from "./ui/panels/DefaultPanel";
+import { DEFAULT_SUN_INPUT, type SunInput } from "./scene/sunPosition";
 import type { ImportStep } from "./geo/importOrchestrator";
 import { DEFAULT_DETAIL_FLAGS, ImportError } from "./geo/types";
 import type { BBox, DetailFlags, GenerationMode } from "./geo/types";
@@ -56,7 +59,7 @@ function AppShell() {
 
   const [tab, setTab] = useState<WorkspaceTab>("3d");
   const [vis, setVis] = useState<VisState>(ALL_VISIBLE);
-  const [sun, setSun] = useState<SunState>({ az: 45, el: 55 });
+  const [sun, setSun] = useState<SunInput>(DEFAULT_SUN_INPUT);
   const [siteRequest, setSiteRequest] = useState(0);
   // Preview mode slides all editor chrome (TopChrome / IconRail / panel /
   // StatusBar) off-screen and fades the ViewportControls + ContextHint.
