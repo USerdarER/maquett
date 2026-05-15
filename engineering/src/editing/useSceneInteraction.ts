@@ -22,6 +22,16 @@ export type SceneInteractionRefs = {
   measureGroup: MutableRefObject<THREE.Group | null>;
 };
 
+// A gesture only counts as a "click" if the cursor moved less than this
+// distance (CSS px) between mousedown and mouseup. Above the threshold we
+// treat it as a drag and skip the select/draw/measure dispatch — the
+// browser still fires `click` after a drag, and its `clientX/Y` are the
+// release position, which would otherwise raycast and (de)select whatever
+// building happens to be under the cursor when the user lets go of an
+// orbit/pan drag (cameraControls.ts:148-185).
+const DRAG_THRESHOLD_PX = 5;
+const DRAG_THRESHOLD_SQ = DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX;
+
 export function useSceneInteraction(
   refs: SceneInteractionRefs,
   ready: boolean,
@@ -37,8 +47,10 @@ export function useSceneInteraction(
     latestStateRef.current = state;
   });
 
-  // Effect 1 — listener attach. Mounts click + mousemove once per
-  // ready/refs/dispatch change, never tears down on draw/measure mousemove.
+  // Effect 1 — listener attach. Mounts mousedown / mouseup / mousemove once
+  // per ready/refs/dispatch change, never tears down on draw/measure
+  // mousemove. The mousedown/mouseup pair (instead of `click`) lets us
+  // discriminate a true click from a drag — see DRAG_THRESHOLD_PX above.
   //
   // Scene refs (camera, scene, buildingGroups, terrainMesh) are read lazily
   // inside the handlers, not captured at attach time. Reason: in 3D import
@@ -52,8 +64,29 @@ export function useSceneInteraction(
     const domElement = refs.domElement.current;
     if (!domElement) return;
 
-    const onClick = (ev: MouseEvent) => {
+    // mousedown/mouseup instead of `click` so we can discriminate a true
+    // click from a drag. `downValid` only becomes true on a left mousedown
+    // over the canvas, so a mouseup whose corresponding mousedown happened
+    // off-canvas (e.g. on a panel) is silently ignored.
+    let downX = 0;
+    let downY = 0;
+    let downValid = false;
+
+    const onMouseDown = (ev: MouseEvent) => {
       if (ev.button !== 0) return;
+      downX = ev.clientX;
+      downY = ev.clientY;
+      downValid = true;
+    };
+
+    const onMouseUp = (ev: MouseEvent) => {
+      if (ev.button !== 0) return;
+      if (!downValid) return;
+      downValid = false;
+      const dx = ev.clientX - downX;
+      const dy = ev.clientY - downY;
+      if (dx * dx + dy * dy > DRAG_THRESHOLD_SQ) return;
+
       const camera = refs.camera.current;
       const buildingGroups = refs.buildingGroups.current;
       if (!camera || !buildingGroups) return;
@@ -108,10 +141,12 @@ export function useSceneInteraction(
       }
     };
 
-    domElement.addEventListener("click", onClick);
+    domElement.addEventListener("mousedown", onMouseDown);
+    domElement.addEventListener("mouseup", onMouseUp);
     domElement.addEventListener("mousemove", onMouseMove);
     return () => {
-      domElement.removeEventListener("click", onClick);
+      domElement.removeEventListener("mousedown", onMouseDown);
+      domElement.removeEventListener("mouseup", onMouseUp);
       domElement.removeEventListener("mousemove", onMouseMove);
     };
   }, [refs, ready, dispatch]);
