@@ -33,7 +33,6 @@ import {
 } from "../shell/ViewportControls";
 import { ContextHint } from "../shell/ContextHint";
 import { type LockState, type VisState } from "../panels/DefaultPanel";
-import { SelectionPanel } from "../panels/SelectionPanel";
 import { TabbedRightPanel } from "../panels/TabbedRightPanel";
 import { applyToolTransition, type ActiveTool } from "../toolMode";
 import { INITIAL_SECTION, type SectionState } from "../../scene/sectionPlane";
@@ -147,29 +146,20 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, previewMode
     controls.frameAll();
   };
 
-  // Right-panel routing: SelectionPanel still does a full swap when a
-  // building is clicked AND no rail tool is active — preserves today's
-  // behavior (the tabs only apply to the Site / Tool case). Otherwise the
-  // panel becomes a TabbedRightPanel holding Site (always) plus the active
-  // tool's panel (when one is selected on the rail). The "tool wins over
-  // selection" precedence from SPEC §Step 4 is preserved: when a tool is
-  // active, tabs render even if a building is also selected.
-  //
-  // Select is the one tool that doesn't get its own tab — it exists to
-  // *produce* selections that drive SelectionPanel, so `toolForTab` filters
-  // it out and the routing falls through.
-  const toolForTab = tool != null && tool !== "select" ? tool : null;
-  const selectedId = state.selectedId;
-  const panel =
-    selectedId != null && toolForTab == null ? (
-      <SelectionPanel key={selectedId} id={selectedId} />
-    ) : (
-      <TabbedRightPanel
-        activeTool={toolForTab}
-        defaultPanelProps={{ vis, setVis, locked, setLocked, sun, setSun }}
-        toolPanelProps={{ section, setSection }}
-      />
-    );
+  // Right-panel routing: always TabbedRightPanel. The Site tab is always
+  // present; the second tab appears whenever a rail tool is active. Select
+  // gets its own tab whose body swaps internally between empty-state
+  // controls and the SelectionPanel when a building is picked
+  // (see panels/tools/SelectPanel.tsx). Selection only exists while
+  // mode === "select" (useSceneInteraction.ts:64), so there is no
+  // "selectedId without active tool" branch to handle here.
+  const panel = (
+    <TabbedRightPanel
+      activeTool={tool}
+      defaultPanelProps={{ vis, setVis, locked, setLocked, sun, setSun }}
+      toolPanelProps={{ section, setSection }}
+    />
+  );
 
   // Preview-mode layout (revision 3): the TopoModel canvas fills the entire
   // Workspace3D as a base layer (`absolute inset-0`), and IconRail + the right

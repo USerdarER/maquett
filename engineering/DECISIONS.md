@@ -1453,3 +1453,49 @@ Active-tab state is local to `TabbedRightPanel` (`useState<"site" | "tool">`). A
 
 **Status:** Accepted. 2026-05-15.
 
+## ADR-049 — Select tool gets its own tab; SelectPanel switches between cheat-sheet and SelectionPanel
+
+**Decision:** [`select`](engineering/src/ui/toolMode.ts) joins the other rail tools as a fully-tabbed mode. The `toolForTab = tool != null && tool !== "select" ? tool : null` filter from [ADR-048](#adr-048--right-panel-becomes-site--tool-tabs-panelshell-context-suppressed-for-nested-calls) drops; [`Workspace3D`](engineering/src/ui/workspaces/Workspace3D.tsx) now passes the raw `tool` to [`TabbedRightPanel`](engineering/src/ui/panels/TabbedRightPanel.tsx). A new [`SelectPanel`](engineering/src/ui/panels/tools/SelectPanel.tsx) takes the Select tab body and switches on `state.selectedId`:
+
+- `selectedId === null` → renders a cheat-sheet card (`Select building [Click]`, `Clear selection [Esc]`, `Delete selected [Del]`) using the existing [`KeybindingCard`](engineering/src/ui/widgets/KeybindingCard.tsx) widget.
+- `selectedId !== null` → delegates to [`SelectionPanel`](engineering/src/ui/panels/SelectionPanel.tsx) (`<SelectionPanel key={selectedId} id={selectedId} />`), which keeps its `key`-on-id re-mount semantics so its stub `useState` fields (roof picker, material picker, window-ratio slider) re-init when the user picks a different building.
+
+The full-panel `SelectionPanel` swap branch in `Workspace3D` (`selectedId != null && toolForTab == null`) deletes — under the new routing it is unreachable. Selection only exists while `mode === "select"` ([`useSceneInteraction.ts:64`](engineering/src/editing/useSceneInteraction.ts#L64)), and `mode === "select"` only becomes true under the `select` tool, which now always routes through `TabbedRightPanel → SelectPanel`.
+
+**Why:** ADR-048 made every rail tool open a tab so the user keeps the Site / Layers panel reachable mid-action — except `select`, which kept the legacy "click a building → entire panel becomes SelectionPanel" full-swap. That gap was confusing for two reasons: (1) activating Select with no building yet picked left the panel in Site mode with no signal that a tool was even live, and (2) once a building was picked, the Site tab vanished — the very lossy-context problem ADR-048 fixed for every other tool. Both states now live inside the Select tab; the Site tab stays reachable in either.
+
+The empty-state cheat-sheet is the affordance the prototype already used in [`HelpPanel`](engineering/src/ui/panels/tools/HelpPanel.tsx) (`SELECTION_KEYS`); pulling it into the Select tab gives the user an inline "what does this tool do" hint without forcing a trip to Help.
+
+**Why one tab body that switches, not a third tab for the selected building:** A "Select" tab plus a separate "Building" tab would force an extra click to reach building info after picking and would lose the selection's tight coupling to the tool itself. The user is in Select mode *because* they want to pick something — making the picked-result body share the slot keeps the flow one-step.
+
+**Why delegate to `SelectionPanel` rather than inline its content:** `SelectionPanel` already handles the full geometry / roof / material / façade / footer surface with its `useState` stubs and `useEditState` dispatch wiring. Re-rendering it under the bare `PanelShellProvider` (ADR-048) collapses its internal `<PanelShell>` to a passthrough — same context-suppression mechanism that lets the other tool panels nest cleanly. Zero changes to `SelectionPanel.tsx`.
+
+**Why drop the `Workspace3D` fallback rather than keep it as defensive dead code:** Dead branches read as live ones to future readers and grow stale. The invariant ("selection ⇒ select mode") is enforced by [`useSceneInteraction`](engineering/src/editing/useSceneInteraction.ts#L64) and the `enterSelectMode` / `cancelSelect` reducer cases — if a future change ever broke that invariant, an explicit fallback would mask the regression instead of surfacing it. Better to let the unreachable case crash loud than to hide it.
+
+**Alternatives considered:**
+
+- *Keep the full-panel `SelectionPanel` swap when a building is selected; only show the cheat-sheet inside the Select tab when nothing is picked.* Rejected — it would re-introduce the "tabs vanish mid-edit" lossy-context problem ADR-048 fixed for every other tool. The user explicitly described the swap as the desired behavior in the request ("when something is selected it should show the info about it" — inside the Select tab).
+
+- *Promote SelectionPanel to its own third tab* ("Site / Select / Building"). Rejected for adding tab-strip width pressure and a redundant click. The Selection tab already exists for the act of selecting; the picked building belongs there.
+
+- *Inline the SELECTION rows in `SelectPanel` directly.* Worked, but `KeybindingCard` is the existing primitive for exactly this pattern (used by HelpPanel + every other tool's bottom-of-panel cheat sheet). Reusing it keeps typography and spacing in lockstep with the rest of the UI.
+
+- *De-duplicate `SELECTION_KEYS` between [`HelpPanel`](engineering/src/ui/panels/tools/HelpPanel.tsx) and `SelectPanel`.* Considered — they're literal duplicates of three rows. Rejected because exporting the array from `HelpPanel` would trip `react-refresh/only-export-components` (component files must export only components), and a shared constants file for three lines is more indirection than the duplication. If a third caller appears, promote then.
+
+**Consequences:**
+
+- New [ui/panels/tools/SelectPanel.tsx](engineering/src/ui/panels/tools/SelectPanel.tsx) — under 30 lines including the header comment. Reads `state.selectedId` via `useEditState`; renders either `KeybindingCard rows={SELECTION_KEYS}` under a `SectionLabel` "Selection" or `<SelectionPanel key={selectedId} id={selectedId} />`. Wraps in `<PanelShell title="Selection">` for parity with the other tool panels (the wrapper collapses to a passthrough under the bare context).
+
+- [ui/panels/ToolPanel.tsx](engineering/src/ui/panels/ToolPanel.tsx) — `case "select": return <SelectPanel />;` added at the top of the switch. Header comment trimmed: the legacy "Step 11 mounts via Default → Selection routing" callout is replaced by a one-line note that Select has its own panel which switches internally. No prop changes — `SelectPanel` reads selection via `useEditState`, no plumbing through `ToolPanel`.
+
+- [ui/workspaces/Workspace3D.tsx](engineering/src/ui/workspaces/Workspace3D.tsx) — `toolForTab` derivation deletes; the panel becomes a single expression `<TabbedRightPanel activeTool={tool} ... />`. The `selectedId != null && toolForTab == null` branch and the `SelectionPanel` import drop. Routing comment rewritten to match: Site tab always; second tab whenever a tool is active; Select swaps internally.
+
+- `SelectionPanel.tsx`, `TabbedRightPanel.tsx`, `PanelShell.tsx`, all 10 other tool panels — **untouched**. Same context-suppression mechanism as ADR-048; no new wiring.
+
+- **Type-check / lint / build all clean.** `SelectPanel` lives under `panels/tools/` so `react-refresh/only-export-components` is satisfied (only the component is exported).
+
+- **Verification flow** (end-to-end on a Beyoğlu import via the dev server): activate Select → Site + Select tabs appear, Select auto-focused, body shows "SELECTION" `SectionLabel` + cheat-sheet card with Click / Esc / Del rows. Click a building (raycast lands on Building #204) → tabs stay (Site + Select), body swaps to the full SelectionPanel surface (name input, GEOMETRY with Floors / Height / Footprint / Volume / Vertices, ROOF, MATERIAL, FAÇADE, DELETE / DUPLICATE). Site tab still reachable in both states. All checks pass; production build clean.
+
+- **Rollback** is mechanical: delete `SelectPanel.tsx`, revert `ToolPanel.tsx` (drop the `case "select"`), restore the `toolForTab` filter + `SelectionPanel` fallback in `Workspace3D.tsx`. No state, persistence, or reducer changes involved.
+
+**Status:** Accepted. 2026-05-15. Extends [ADR-048](#adr-048--right-panel-becomes-site--tool-tabs-panelshell-context-suppressed-for-nested-calls).
