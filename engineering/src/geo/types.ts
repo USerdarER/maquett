@@ -98,6 +98,47 @@ export const DEFAULT_DETAIL_FLAGS: DetailFlags = Object.fromEntries(
   DETAIL_FLAGS.map((f) => [f.id, f.defaultValue]),
 ) as DetailFlags;
 
+export type ElevationProviderMeta = {
+  // Typed as `string` (not `ElevationProvider`) to avoid a circular dependency:
+  // ElevationProvider is derived from this registry's `id` literals below.
+  // `as const satisfies` on the array keeps the literal types intact.
+  id: string;
+  label: string;       // shown on the segmented control
+  description: string; // tooltip / accessible hint
+};
+
+/**
+ * Single source of truth for the elevation data sources MapPicker exposes.
+ * Each entry pairs an id with a fetcher branch in `importOrchestrator.ts` —
+ * adding a future provider = one entry here + one fetcher module + one entry
+ * in the orchestrator's dispatcher table.
+ *
+ *   - "open-meteo"        — Copernicus DEM GLO-30 via Open-Meteo's point API.
+ *                           ~30 m vertical accuracy. Free tier capped at 10k
+ *                           requests/day per IP and ToS-restricted to
+ *                           non-commercial use.
+ *   - "aws-terrain-tiles" — Mapzen / Joerd mosaic hosted on AWS Open Data
+ *                           (terrarium PNG tiles). Lower / variable resolution
+ *                           but no quota, no API key, commercial-OK forever.
+ *
+ * `ElevationProvider` derives from this list (see below) — there is no
+ * separate union to keep in sync.
+ */
+export const ELEVATION_PROVIDERS = [
+  { id: "open-meteo",        label: "Open-Meteo", description: "Copernicus DEM GLO-30 (~30 m). Non-commercial; 10k requests/day per IP." },
+  { id: "aws-terrain-tiles", label: "AWS Tiles",  description: "Mapzen / Joerd mosaic on AWS Open Data. Lower resolution; no quota; commercial-OK." },
+] as const satisfies readonly ElevationProviderMeta[];
+
+/**
+ * Which DEM the import pipeline pulls elevation from. Plumbed from MapPicker
+ * → App → `importFromBbox` → `importOrchestrator`'s dispatcher. The choice is
+ * per-import (no persistence) — re-mounting MapPicker resets to the default,
+ * mirroring `GenerationMode` behaviour.
+ */
+export type ElevationProvider = typeof ELEVATION_PROVIDERS[number]["id"];
+
+export const DEFAULT_ELEVATION_PROVIDER: ElevationProvider = "open-meteo";
+
 /**
  * Pre-computed linear projection from WGS84 bbox → world XZ in metres,
  * with the origin at the bbox NW corner. World units == metres.

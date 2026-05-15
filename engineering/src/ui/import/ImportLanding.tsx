@@ -8,13 +8,23 @@
 // MapPicker overlay path in App.tsx, NOT through this component.
 
 import { MapPicker } from "./MapPicker";
-import type { BBox, DetailFlags, GenerationMode } from "../../geo/types";
+import type {
+  BBox,
+  DetailFlags,
+  ElevationProvider,
+  GenerationMode,
+} from "../../geo/types";
 
 type Props = {
   // Mirrors MapPicker's onConfirm signature so the cold-start landing and
   // the modal re-import path share an identical contract; App.tsx forwards
   // the same handler to both.
-  onConfirm: (bbox: BBox, mode: GenerationMode, detail: DetailFlags) => void;
+  onConfirm: (
+    bbox: BBox,
+    mode: GenerationMode,
+    detail: DetailFlags,
+    elevationProvider: ElevationProvider,
+  ) => void;
   importError: string | null;
   onDismissError: () => void;
   isImporting: boolean;
