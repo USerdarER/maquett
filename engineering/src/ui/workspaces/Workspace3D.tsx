@@ -32,13 +32,9 @@ import {
   type ViewPreset,
 } from "../shell/ViewportControls";
 import { ContextHint } from "../shell/ContextHint";
-import {
-  DefaultPanel,
-  type LockState,
-  type VisState,
-} from "../panels/DefaultPanel";
+import { type LockState, type VisState } from "../panels/DefaultPanel";
 import { SelectionPanel } from "../panels/SelectionPanel";
-import { ToolPanel } from "../panels/ToolPanel";
+import { TabbedRightPanel } from "../panels/TabbedRightPanel";
 import { applyToolTransition, type ActiveTool } from "../toolMode";
 import { INITIAL_SECTION, type SectionState } from "../../scene/sectionPlane";
 
@@ -151,30 +147,27 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, previewMode
     controls.frameAll();
   };
 
-  // Right-panel routing: help → tool → selection → default. Help is split
-  // out of the `tool != null` branch to make precedence explicit (Help wins
-  // over Selection per SPEC §Step 4 adapter rule). `key={state.selectedId}`
-  // re-mounts SelectionPanel on selection change so its stub useState resets
-  // (Step 7 contract).
+  // Right-panel routing: SelectionPanel still does a full swap when a
+  // building is clicked AND no rail tool is active — preserves today's
+  // behavior (the tabs only apply to the Site / Tool case). Otherwise the
+  // panel becomes a TabbedRightPanel holding Site (always) plus the active
+  // tool's panel (when one is selected on the rail). The "tool wins over
+  // selection" precedence from SPEC §Step 4 is preserved: when a tool is
+  // active, tabs render even if a building is also selected.
   //
-  // Select is the one tool that doesn't have its own ToolPanel — it exists
-  // to *produce* selections that drive SelectionPanel/DefaultPanel, so it
-  // falls through to the selection/default branches.
+  // Select is the one tool that doesn't get its own tab — it exists to
+  // *produce* selections that drive SelectionPanel, so `toolForTab` filters
+  // it out and the routing falls through.
+  const toolForTab = tool != null && tool !== "select" ? tool : null;
+  const selectedId = state.selectedId;
   const panel =
-    tool === "help" ? (
-      <ToolPanel tool="help" />
-    ) : tool != null && tool !== "select" ? (
-      <ToolPanel tool={tool} section={section} setSection={setSection} />
-    ) : state.selectedId != null ? (
-      <SelectionPanel key={state.selectedId} id={state.selectedId} />
+    selectedId != null && toolForTab == null ? (
+      <SelectionPanel key={selectedId} id={selectedId} />
     ) : (
-      <DefaultPanel
-        vis={vis}
-        setVis={setVis}
-        locked={locked}
-        setLocked={setLocked}
-        sun={sun}
-        setSun={setSun}
+      <TabbedRightPanel
+        activeTool={toolForTab}
+        defaultPanelProps={{ vis, setVis, locked, setLocked, sun, setSun }}
+        toolPanelProps={{ section, setSection }}
       />
     );
 

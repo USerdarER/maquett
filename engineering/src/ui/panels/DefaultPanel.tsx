@@ -32,7 +32,7 @@ import { RowToggle } from "../widgets/RowToggle";
 import { SunControls } from "../widgets/SunControls";
 import { PanelShell } from "./PanelShell";
 import { useEditState } from "../../editing/useEditState";
-import { formatBboxCenter } from "../format";
+import { formatSiteSubtitle } from "../format";
 import type { SunInput } from "../../scene/sunPosition";
 
 // ADR-040: Landmarks and Monuments fold back into the Buildings layer; only
@@ -117,11 +117,7 @@ export function DefaultPanel({
   const scene = state.importedScene;
   if (!scene) return null;
 
-  const sideW = scene.worldWidth;
-  const sideH = scene.worldHeight;
-  const area = sideW * sideH;
-  const bboxLabel = formatBboxCenter(scene.bbox);
-  const subtitle = `${bboxLabel} · ${sideW.toFixed(0)}m × ${sideH.toFixed(0)}m · ${area.toLocaleString()} m²`;
+  const subtitle = formatSiteSubtitle(scene);
 
   // ADR-040: every imported building (generic / historic / religious /
   // landmark / tower) plus standalone monument markers (memorials, obelisks)
