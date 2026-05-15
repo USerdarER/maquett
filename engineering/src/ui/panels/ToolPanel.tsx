@@ -1,23 +1,21 @@
 // Right panel router — picks the correct per-tool panel based on activeTool.
-// Returns `null` when no tool is active (Step 11's parent will fall through
-// to SelectionPanel or DefaultPanel by then).
+// Returns `null` when no tool is active.
 //
 // React unmounts/remounts each branch naturally as `tool` changes, which
 // resets the per-panel useState (stub picker selections, slider values, etc.).
 // No `key={tool}` is needed because the switch returns a different component
 // type per tool — React already treats them as distinct subtrees.
 //
-// Non-breaking addition per ADR-019: nothing in App.tsx imports this yet.
-// Step 11 adds the right-panel routing rule:
-//   showHelp     → <HelpPanel/>
-//   activeTool   → <ToolPanel tool={tool}/>
-//   selectedId   → <SelectionPanel id={selectedId}/>
-//   default      → <DefaultPanel .../>
+// Mounted by TabbedRightPanel as the body of the second tab when a rail
+// tool is active. Select gets its own panel (SelectPanel) which swaps
+// internally between empty-state controls and the SelectionPanel when a
+// building is selected.
 //
 // Switch order mirrors the ActiveTool union declaration in ui/toolMode.ts.
 
 import type { ActiveTool } from "../toolMode";
 import type { SectionState } from "../../scene/sectionPlane";
+import { SelectPanel } from "./tools/SelectPanel";
 import { DrawPanel } from "./tools/DrawPanel";
 import { ExtrudePanel } from "./tools/ExtrudePanel";
 import { ReshapePanel } from "./tools/ReshapePanel";
@@ -38,6 +36,8 @@ type ToolPanelProps = {
 
 export function ToolPanel({ tool, section, setSection }: ToolPanelProps) {
   switch (tool) {
+    case "select":
+      return <SelectPanel />;
     case "draw":
       return <DrawPanel />;
     case "extrude":
