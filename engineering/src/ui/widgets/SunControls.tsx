@@ -3,7 +3,7 @@
 // placeholder per issue #233: the bars render the full visual (label
 // row, symbol row, thin track with ticks, vermilion thumb) but are
 // inert — no <input type="range">, no state, fixed display values
-// (12:00 PM, 22 JUN). Wire-up to a sun-position calculation is a
+// (12:00 PM, 1 DEC). Wire-up to a sun-position calculation is a
 // follow-up issue.
 //
 // Tokens map to Maquett's existing dark + light theme via Tailwind
@@ -14,7 +14,8 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Icons } from "../icons";
 
-type Tick = { pct: number; icon?: ReactNode; accent?: boolean };
+type Tick = { pct: number; accent?: boolean };
+type IconMark = { pct: number; node: ReactNode; accent?: boolean };
 
 // Edge-clamp ticks/icons at the bar's endpoints so the slider's total
 // horizontal extent matches a native range input — without this, half
@@ -26,23 +27,28 @@ function edgePos(p: number): CSSProperties {
   return { left: `${p}%`, transform: "translate(-50%, -50%)" };
 }
 
-function TickBar({ pct, ticks }: { pct: number; ticks: Tick[] }) {
-  const hasIcons = ticks.some((t) => t.icon);
+function TickBar({
+  pct,
+  ticks,
+  icons,
+}: {
+  pct: number;
+  ticks: Tick[];
+  icons?: IconMark[];
+}) {
   return (
     <div className="mb-1">
-      {hasIcons && (
+      {icons && icons.length > 0 && (
         <div className="relative mb-1 h-[14px]">
-          {ticks.map((t, i) =>
-            t.icon ? (
-              <span
-                key={i}
-                className={`absolute inline-flex ${t.accent ? "text-warm" : "text-dim"}`}
-                style={{ top: "50%", ...edgePos(t.pct) }}
-              >
-                {t.icon}
-              </span>
-            ) : null,
-          )}
+          {icons.map((m, i) => (
+            <span
+              key={i}
+              className={`absolute inline-flex ${m.accent ? "text-warm" : "text-dim"}`}
+              style={{ top: "50%", ...edgePos(m.pct) }}
+            >
+              {m.node}
+            </span>
+          ))}
         </div>
       )}
       <div className="relative h-[12px]">
@@ -87,11 +93,14 @@ function TickBar({ pct, ticks }: { pct: number; ticks: Tick[] }) {
   );
 }
 
+// Year anchored to December — bar day 0 = Dec 1, bar day 364 = Nov 30.
+// This aligns each visual quarter with a meteorological season
+// (winter Dec–Feb, spring Mar–May, summer Jun–Aug, autumn Sep–Nov).
 const MONTHS = [
-  "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-  "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
+  "DEC", "JAN", "FEB", "MAR", "APR", "MAY",
+  "JUN", "JUL", "AUG", "SEP", "OCT", "NOV",
 ] as const;
-const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const DAYS_IN_MONTH = [31, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30];
 
 function formatTimeOfDay(mins: number) {
   const m = ((mins % 1440) + 1440) % 1440;
@@ -139,7 +148,7 @@ function BarHeader({
 // Phase 3 placeholder — values are fixed. Wire-up to a sun-position
 // calculation is a follow-up issue.
 const TIME = 720; // 12:00 PM noon
-const SEASON = 172; // 22 JUN summer solstice
+const SEASON = 0; // 1 DEC — first day of December anchor
 
 export function SunControls() {
   const t = formatTimeOfDay(TIME);
@@ -158,11 +167,16 @@ export function SunControls() {
       <TickBar
         pct={timePct}
         ticks={[
-          { pct: 0, icon: <Icons.Moon size={11} /> },
+          { pct: 0 },
           { pct: 25 },
-          { pct: 50, icon: <Icons.Sun size={12} />, accent: true },
+          { pct: 50, accent: true },
           { pct: 75 },
-          { pct: 100, icon: <Icons.Moon size={11} /> },
+          { pct: 100 },
+        ]}
+        icons={[
+          { pct: 0, node: <Icons.Moon size={11} /> },
+          { pct: 50, node: <Icons.Sun size={12} />, accent: true },
+          { pct: 100, node: <Icons.Moon size={11} /> },
         ]}
       />
 
@@ -177,10 +191,17 @@ export function SunControls() {
       <TickBar
         pct={seasonPct}
         ticks={[
-          { pct: 0, icon: <Icons.Snow size={11} /> },
-          { pct: 33, icon: <Icons.Leaf size={11} /> },
-          { pct: 66, icon: <Icons.SunFilled size={14} /> },
-          { pct: 100, icon: <Icons.Leaf size={11} /> },
+          { pct: 0 },
+          { pct: 25 },
+          { pct: 50 },
+          { pct: 75 },
+          { pct: 100 },
+        ]}
+        icons={[
+          { pct: 12.5, node: <Icons.Snow size={11} /> },
+          { pct: 37.5, node: <Icons.Leaf size={11} /> },
+          { pct: 62.5, node: <Icons.SunFilled size={14} /> },
+          { pct: 87.5, node: <Icons.Leaf size={11} /> },
         ]}
       />
     </div>
