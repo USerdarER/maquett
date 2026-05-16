@@ -32,6 +32,7 @@ export function StatusBar({ tab }: StatusBarProps) {
   const bboxLabel = formatBboxCenter(scene.bbox);
   const sideW = scene.worldWidth;
   const sideH = scene.worldHeight;
+  const area = sideW * sideH;
   const buildingCount = state.buildings.length;
   const roadCount = scene.roadPaths.length;
   const treeCount = scene.trees?.length ?? 0;
@@ -50,6 +51,8 @@ export function StatusBar({ tab }: StatusBarProps) {
       </span>
       <div className="h-4 w-px bg-stroke" />
       <span>{`${sideW.toFixed(0)}m × ${sideH.toFixed(0)}m site`}</span>
+      <div className="h-4 w-px bg-stroke" />
+      <span>{`${Math.round(area).toLocaleString()} m²`}</span>
       <div className="h-4 w-px bg-stroke" />
       <span>{`${buildingCount} buildings · ${roadCount} roads · ${treeCount} trees · 1m contours`}</span>
       <div className="flex-1" />

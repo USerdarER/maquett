@@ -135,15 +135,24 @@ function AppShell() {
         // coordinate convert) on first import so it stays out of the cold
         // bundle. The chunk downloads in parallel with whatever the user
         // does on the map picker, so by the time they confirm a bbox it's
-        // typically already cached. See #33.
-        const { importFromBbox } = await import("./geo/importOrchestrator");
+        // typically already cached. See #33. The reverse-geocoder rides the
+        // same lazy boundary.
+        const [{ importFromBbox }, { reverseGeocodeName }] = await Promise.all([
+          import("./geo/importOrchestrator"),
+          import("./geo/reverseGeocode"),
+        ]);
+        // Best-effort site name — kicked off before the import await so the
+        // Nominatim round-trip overlaps the OSM/elevation fetches instead of
+        // adding wall-clock. Never blocks or fails the import.
+        const namePromise = reverseGeocodeName(bbox).catch(() => undefined);
         const scene = await importFromBbox(bbox, {
           onProgress: setImportStep,
           mode,
           detail,
           elevationProvider,
         });
-        dispatch({ type: "importScene", scene });
+        const name = await namePromise;
+        dispatch({ type: "importScene", scene: { ...scene, name } });
       } catch (err) {
         dispatch({ type: "cancelImport" });
         setImportError(

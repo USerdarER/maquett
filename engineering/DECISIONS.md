@@ -1499,3 +1499,41 @@ The empty-state cheat-sheet is the affordance the prototype already used in [`He
 - **Rollback** is mechanical: delete `SelectPanel.tsx`, revert `ToolPanel.tsx` (drop the `case "select"`), restore the `toolForTab` filter + `SelectionPanel` fallback in `Workspace3D.tsx`. No state, persistence, or reducer changes involved.
 
 **Status:** Accepted. 2026-05-15. Extends [ADR-048](#adr-048--right-panel-becomes-site--tool-tabs-panelshell-context-suppressed-for-nested-calls).
+
+---
+
+## ADR-050 — Site panel header shows a reverse-geocoded place name; raw coords / dimensions / area live only in the status bar
+
+**Decision:** The right-panel **Site** tab subtitle stops echoing `coords · W×H` and instead shows a human place name. The bottom [`StatusBar`](engineering/src/ui/shell/StatusBar.tsx) becomes the single home for raw site metadata: the total area `m²` that used to trail `formatSiteSubtitle` moves into the status bar (a new segment immediately after `…m × …m site`), and `formatSiteSubtitle` is deleted entirely ([`formatBboxCenter`](engineering/src/ui/format.ts) stays — the status bar still uses it). The name is obtained by reverse-geocoding the bbox centre on import via a new best-effort module [`geo/reverseGeocode.ts`](engineering/src/geo/reverseGeocode.ts), called from [`App.tsx`](engineering/src/App.tsx)'s `handleConfirmBbox` in parallel with the OSM/elevation fetches and merged onto the dispatched `ImportedScene` (new optional `name?: string` in [`geo/types.ts`](engineering/src/geo/types.ts)). [`TabbedRightPanel`](engineering/src/ui/panels/TabbedRightPanel.tsx) renders `scene.name ?? "Untitled Site"`; [`DefaultPanel`](engineering/src/ui/panels/DefaultPanel.tsx)'s now-orphaned `subtitle` (already suppressed by ADR-048's bare `PanelShell`) is removed.
+
+**Why:** The status bar already carries `● <coords>` and `<W>m × <H>m site`, so repeating them in the panel header is dead pixels. Consolidating *all* raw figures (coords, dimensions, total m²) into the status bar lets the panel header carry the one thing it didn't before — *where this site actually is* — which is the question a user looking at a massing model actually has.
+
+**Why reverse-geocode (not the map-picker search text, an editable field, or the project name):** The user chose this when asked. The Nominatim search text is discarded at import (`onConfirm` never carried it) and can be stale relative to a hand-drawn bbox; an editable name is a different UX (and "show the name" reads as display, not data entry); the project name is a hardcoded, project-level concept shown in TopChrome. Reverse-geocoding the actual drawn centre is always accurate to the imported area regardless of how the user got there.
+
+**Why granularity scales with the imported area:** First implementation always took the *narrowest* address key, so a ~1.9 km central-Istanbul import was labelled `Cankurtaran Mahallesi` — a single neighbourhood, misleading for an area spanning many. Imports cap at 2 km × 2 km, so the label must coarsen with size. We keep the full Nominatim `address` breadcrumb (default reverse zoom returns the whole hierarchy up to country) and pick the level matching the bbox's larger side: **≤ 500 m** → neighbourhood, **≤ 1 km** → suburb, **> 1 km** → district / city. The reported case now reads `Fatih, Türkiye`. Choosing the tier ourselves from the full response (rather than tuning Nominatim's `zoom` param) keeps the logic pure, deterministic, and unit-testable without a network round-trip.
+
+**Why run it in `App.tsx` in parallel, not inside `importFromBbox`:** [`importOrchestrator.test.ts`](engineering/src/geo/importOrchestrator.test.ts) installs a strict `globalThis.fetch` router that throws on any unrouted URL — adding the geocode fetch inside the orchestrator would destabilise that well-tested module and force test churn. `handleConfirmBbox` is the single production call site (both the cold-start `ImportLanding` and the modal `MapPicker` route through it), so doing it there covers every path. The lookup is kicked off *before* the import `await` so the Nominatim round-trip overlaps the OSM/elevation fetches — ~zero added wall-clock.
+
+**Why best-effort with a neutral fallback:** Geocoding is purely cosmetic; the import must never block or fail on it. Every failure path (non-OK response, Nominatim `"unable to geocode"`, parse error, timeout, abort) resolves to `undefined`; `reverseGeocodeName` never throws, and the header falls back to `"Untitled Site"` (mirrors the app's existing "Untitled Project" wording — deliberately *not* coords, since removing the redundant coords is the whole point).
+
+**Alternatives considered:**
+
+- *Keep coords/dims in the panel and just append the name.* Rejected — the redundancy with the status bar is exactly what the user flagged; the panel header has little vertical room and a long breadcrumb already risks wrapping.
+- *Reverse-geocode inside `importFromBbox`.* Conceptually cleaner (scene "complete" from the orchestrator) but breaks the strict fetch-router tests and adds orchestrator test churn for a cosmetic field. Not worth it.
+- *Drive granularity via Nominatim's `zoom` parameter.* Works, but the returned `address` content then varies by request and the behaviour can't be unit-tested without mocking the network per tier. Self-selecting from the full breadcrumb is deterministic and covered by pure tests.
+- *Searched-place-name / editable-name / project-name sources.* See "Why reverse-geocode" above.
+
+**Consequences:**
+
+- New [`geo/reverseGeocode.ts`](engineering/src/geo/reverseGeocode.ts) — `reverseGeocodeName(bbox)` + pure, exported `estimateMaxSideMeters` / `pickPlaceName`. Reuses [`httpClient`](engineering/src/geo/httpClient.ts)'s `fetchWithTimeout` + `MAQUETT_USER_AGENT`, matching the OSM/elevation fetchers.
+- New [`geo/reverseGeocode.test.ts`](engineering/src/geo/reverseGeocode.test.ts) — 15 vitest cases pinning the size→tier selection (incl. the exact reported Istanbul case → `Fatih, Türkiye`), region/dedupe/`display_name` fallbacks, and the never-throws contract (non-OK / network error / `error` payload via stubbed `fetch`).
+- [`geo/types.ts`](engineering/src/geo/types.ts) `ImportedScene` gains optional `name?: string` (same "optional — older scenes lack it" convention as `landscape?`/`trees?`/`walls?`). No reducer change — the name is spread onto the scene before `importScene` dispatches.
+- [`App.tsx`](engineering/src/App.tsx) lazy-imports `reverseGeocode` alongside `importOrchestrator` on the same dynamic-import boundary; geocode promise started pre-`await`, merged post-`await`.
+- [`StatusBar`](engineering/src/ui/shell/StatusBar.tsx) gains `area = sideW * sideH` and a `Math.round(area).toLocaleString()` `m²` segment after the site-dimensions span (rounded — the old subtitle showed an ugly float; matches the adjacent `.toFixed(0)` dimensions).
+- [`ui/format.ts`](engineering/src/ui/format.ts) — `formatSiteSubtitle` and its now-unused `ImportedScene` import deleted; `formatBboxCenter` untouched.
+- [`TabbedRightPanel`](engineering/src/ui/panels/TabbedRightPanel.tsx) / [`DefaultPanel`](engineering/src/ui/panels/DefaultPanel.tsx) — `formatSiteSubtitle` imports removed; the only behavioural change is the subtitle string.
+- **Type-check / lint clean; full vitest suite 336 green (27 files; +1 file, +15 tests).** The geo suite incl. `importOrchestrator.test.ts` stays untouched and green — the design's explicit goal.
+- **Verification limit:** the preview sandbox (fixed 384×414 viewport, ~84 px map, live map-draw + OSM/elevation/Nominatim round-trip) can't be driven here, so the size→granularity behaviour is verified by the new deterministic unit tests rather than an in-preview screenshot. End-to-end manual check: `npm run dev` → import a large area → header reads district/city, status bar carries coords + dims + m².
+- **Rollback** is mechanical: delete `reverseGeocode.ts` + its test, drop `name?` from `ImportedScene`, revert the `App.tsx` import block, restore `formatSiteSubtitle` + its two call sites, drop the status-bar `m²` segment.
+
+**Status:** Accepted. 2026-05-16. Builds on [ADR-048](#adr-048--right-panel-becomes-site--tool-tabs-panelshell-context-suppressed-for-nested-calls) (the visible subtitle is `TabbedRightPanel`'s; `DefaultPanel`'s is bare-suppressed).
