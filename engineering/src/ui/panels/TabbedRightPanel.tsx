@@ -83,24 +83,30 @@ export function TabbedRightPanel({
 
   // Place name (reverse-geocoded on import). Coords + dimensions deliberately
   // live only in the status bar now, so this is the one non-redundant thing
-  // the Site header can carry. Falls back to a neutral label when geocoding
-  // failed or the scene predates the name field.
-  const subtitle =
-    effectiveTab === SITE_TAB_ID && scene
-      ? scene.name ?? "Untitled Site"
-      : undefined;
+  // the Site view can carry. Falls back to a neutral label when geocoding
+  // failed or the scene predates the name field. Rendered at the top of the
+  // scrollable body (below the header border) rather than as a header
+  // subtitle, so it scrolls with the content instead of staying pinned and
+  // the Site header matches the Tool/Settings tabs (tab strip + border only).
+  const placeName = scene ? scene.name ?? "Untitled Site" : null;
 
   return (
     <PanelShell
       title="Site"
-      subtitle={subtitle}
       tabs={tabs}
       activeTab={effectiveTab}
       onTabChange={setActiveTab}
     >
       <PanelShellProvider bare={true}>
         {effectiveTab === SITE_TAB_ID ? (
-          <DefaultPanel {...defaultPanelProps} />
+          <>
+            {placeName && (
+              <div className="mb-4 font-mono text-[9px] tracking-[1px] text-dim">
+                {placeName}
+              </div>
+            )}
+            <DefaultPanel {...defaultPanelProps} />
+          </>
         ) : (
           <ToolPanel
             tool={activeTool}
