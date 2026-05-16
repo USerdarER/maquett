@@ -270,6 +270,10 @@ export type ImportedScene = {
   bbox: BBox;
   /** Render mode chosen in MapPicker before import (ADR-034). */
   mode: GenerationMode;
+  /** Human-readable place name, reverse-geocoded from the bbox centre on
+   *  import. Optional — best-effort; absent when geocoding fails or for
+   *  older scenes. */
+  name?: string;
 };
 
 export class ImportError extends Error {

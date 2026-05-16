@@ -12,7 +12,6 @@
 
 import { useState } from "react";
 import { useEditState } from "../../editing/useEditState";
-import { formatSiteSubtitle } from "../format";
 import { TOOL_TAB_LABELS } from "../toolMode";
 import type { ToolId } from "../toolMode";
 import { PanelShell, PanelShellProvider } from "./PanelShell";
@@ -82,9 +81,13 @@ export function TabbedRightPanel({
   const effectiveTab =
     activeTab === TOOL_TAB_ID && activeTool == null ? SITE_TAB_ID : activeTab;
 
+  // Place name (reverse-geocoded on import). Coords + dimensions deliberately
+  // live only in the status bar now, so this is the one non-redundant thing
+  // the Site header can carry. Falls back to a neutral label when geocoding
+  // failed or the scene predates the name field.
   const subtitle =
     effectiveTab === SITE_TAB_ID && scene
-      ? formatSiteSubtitle(scene)
+      ? scene.name ?? "Untitled Site"
       : undefined;
 
   return (
