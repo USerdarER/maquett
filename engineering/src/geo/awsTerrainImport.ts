@@ -16,9 +16,11 @@ const AWS_TERRAIN_TILES_URL = "https://s3.amazonaws.com/elevation-tiles-prod/ter
 const TILE_SIZE = 256;
 
 // z=12 hits ~30 m ground resolution at mid-latitudes per Joerd's ground-res
-// table, matching the ~20-30 m spacing of our 10×10 grid samples over a 200 m
-// site. At the 2 km × 2 km bbox hard cap, the worst case is ≤ ~6×6 tiles even
-// at high latitudes — bounded memory (~9 MB transient).
+// table — i.e. the DEM's true source resolution. The adaptive grid
+// (`adaptiveGridSize`, ~30 m target) samples at that density, so the full-res
+// mosaic is preserved rather than downsampled to a token 10×10. At the 2 km ×
+// 2 km bbox hard cap, the worst case is ≤ ~6×6 tiles even at high latitudes —
+// bounded memory (~9 MB transient).
 const ZOOM = 12;
 
 // ---------------------------------------------------------------------------
@@ -223,11 +225,13 @@ async function fetchMosaic(
  * Fetch an AWS Terrain Tiles mosaic for `bbox` and resample to a regular
  * cols × rows `ElevationGrid` matching the Open-Meteo path's output shape.
  *
- * Row 0 sits at bbox.north so the layout matches the
- * `getHeightFromGrid` north-first convention (see
- * elevationImport.ts:25-30). Defaults to 10 × 10 = 100 points so downstream
- * consumers (terrain mesh, water carving, contours) see an identical grid
- * regardless of which provider populated it.
+ * Row 0 sits at bbox.north so the layout matches the `getHeightFromGrid`
+ * north-first convention (see elevationImport.ts). The `cols`/`rows` defaults
+ * (10 × 10) only apply to direct/unit-test callers — the orchestrator passes
+ * adaptive dimensions from `adaptiveGridSize` so spacing tracks the ~30 m
+ * source resolution. The full-res mosaic is already in memory, so a larger
+ * grid is free here (unlike the Open-Meteo serial-GET path). Output shape
+ * still matches the Open-Meteo path's `ElevationGrid` exactly.
  */
 export async function fetchAwsTerrainElevationGrid(
   bbox: BBox,

@@ -130,9 +130,9 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
 
   // Elevation source — picks which DEM populates the height grid. Plumbed
   // through onConfirm → importFromBbox → ELEVATION_FETCHERS in the
-  // orchestrator. Same no-persistence contract: re-mounting resets to default
-  // (Open-Meteo). The control hides entirely in Flat mode since flat imports
-  // short-circuit elevation regardless of provider.
+  // orchestrator. Same no-persistence contract: re-mounting resets to
+  // `DEFAULT_ELEVATION_PROVIDER`. The control hides entirely in Flat mode
+  // since flat imports short-circuit elevation regardless of provider.
   const [elevationProvider, setElevationProvider] = useState<ElevationProvider>(
     DEFAULT_ELEVATION_PROVIDER,
   );

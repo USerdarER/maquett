@@ -1,9 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { importFromBbox, type ImportStep } from "./importOrchestrator";
+import { adaptiveGridSize, OPEN_METEO_MAX_GRID } from "./elevationImport";
 import { ImportError } from "./types";
 import type { BBox } from "./types";
 
+// ~100 m × ~76 m near Istanbul — small enough that `adaptiveGridSize` clamps
+// to MIN_GRID (10) on both axes, so legacy 10×10/100 assertions still hold.
 const BBOX: BBox = { north: 41.0009, south: 41.0, west: 28.9, east: 28.9009 };
+
+// ~2 km × ~2 km — exercises the adaptive grid: well past the ~30 m spacing
+// threshold so it scales up (AWS) / hits OPEN_METEO_MAX_GRID (Open-Meteo).
+const LARGE_BBOX: BBox = {
+  north: 41.018088,
+  south: 41.0,
+  west: 28.9,
+  east: 28.923806,
+};
 
 // Open-Meteo elevation responses are an `{ elevation: [...] }` shape.
 function elevationResponse(values: number[]): Response {
@@ -57,6 +69,51 @@ function installFetchRouter(
   return mock;
 }
 
+// AWS decodes terrarium PNGs via createImageBitmap + OffscreenCanvas (browser-
+// only; jsdom lacks both). Stub them so the decode yields an all-zero tile —
+// pixel correctness lives in awsTerrainImport.test.ts; here we only assert
+// routing + grid dimensions.
+function stubAwsDecode(): void {
+  vi.stubGlobal(
+    "createImageBitmap",
+    vi.fn(async () => ({ width: 256, height: 256, close: () => {} })),
+  );
+  class StubOffscreenCanvas {
+    width: number;
+    height: number;
+    constructor(width: number, height: number) {
+      this.width = width;
+      this.height = height;
+    }
+    getContext(): {
+      drawImage: () => void;
+      getImageData: () => { data: Uint8ClampedArray };
+    } {
+      return {
+        drawImage: () => {},
+        getImageData: () => ({ data: new Uint8ClampedArray(256 * 256 * 4) }),
+      };
+    }
+  }
+  vi.stubGlobal("OffscreenCanvas", StubOffscreenCanvas);
+}
+
+// Routes AWS terrarium tile GETs to an empty body (the stubbed decoder ignores
+// it) and Overpass to empty elements. Any other URL throws loudly.
+function installAwsFetchRouter(): ReturnType<typeof vi.fn> {
+  const mock = vi.fn(async (url: string) => {
+    if (url.includes("elevation-tiles-prod")) {
+      return new Response(new Uint8Array(0), { status: 200 });
+    }
+    if (url.includes("overpass")) {
+      return overpassResponse([]);
+    }
+    throw new Error(`fetch router: unexpected URL ${url}`);
+  });
+  vi.stubGlobal("fetch", mock);
+  return mock;
+}
+
 describe("importFromBbox — success paths", () => {
   beforeEach(() => {
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -70,7 +127,9 @@ describe("importFromBbox — success paths", () => {
   it("3D mode: fetches elevation + OSM and returns a fully-shaped ImportedScene", async () => {
     installFetchRouter(defaultElevationBatches(), [overpassResponse([])]);
 
-    const scene = await importFromBbox(BBOX);
+    // Explicit Open-Meteo: the default is now AWS (which this router doesn't
+    // mock). BBOX clamps to MIN_GRID so the 10×10/100 contract still holds.
+    const scene = await importFromBbox(BBOX, { elevationProvider: "open-meteo" });
 
     expect(scene.bbox).toEqual(BBOX);
     expect(scene.mode).toBe("3d");
@@ -90,9 +149,9 @@ describe("importFromBbox — success paths", () => {
     expect(scene.worldHeight).toBeGreaterThan(0);
   });
 
-  it("Flat mode: skips the Open-Meteo fetch entirely (synthesises a 2x2 zero grid)", async () => {
-    // Queue ONLY the Overpass response — if the orchestrator tried Open-Meteo
-    // the router would throw "queue empty for …" and the test would fail.
+  it("Flat mode: skips the elevation fetch entirely (synthesises a 2x2 zero grid)", async () => {
+    // Queue ONLY the Overpass response — if the orchestrator tried any
+    // elevation provider the router would throw and the test would fail.
     const mock = installFetchRouter([], [overpassResponse([])]);
 
     const scene = await importFromBbox(BBOX, { mode: "flat" });
@@ -101,9 +160,10 @@ describe("importFromBbox — success paths", () => {
     expect(scene.elevationGrid.width).toBe(2);
     expect(scene.elevationGrid.height).toBe(2);
     expect(Array.from(scene.elevationGrid.data)).toEqual([0, 0, 0, 0]);
-    // Confirm via the mock's calls that no Open-Meteo URL was ever hit.
+    // No elevation URL of any provider was hit (default is now AWS).
     const urls = mock.mock.calls.map((c) => c[0] as string);
     expect(urls.some((u) => u.includes("open-meteo"))).toBe(false);
+    expect(urls.some((u) => u.includes("elevation-tiles-prod"))).toBe(false);
     expect(urls.some((u) => u.includes("overpass"))).toBe(true);
   });
 
@@ -112,7 +172,7 @@ describe("importFromBbox — success paths", () => {
     const steps: ImportStep[] = [];
     const onProgress = vi.fn((step: ImportStep) => steps.push(step));
 
-    await importFromBbox(BBOX, { onProgress });
+    await importFromBbox(BBOX, { onProgress, elevationProvider: "open-meteo" });
 
     expect(steps).toEqual(["elevation", "osm", "building"]);
   });
@@ -163,8 +223,9 @@ describe("importFromBbox — success paths", () => {
       elevationProvider: "aws-terrain-tiles",
     });
 
-    // Grid shape stays identical regardless of provider — that's the load-
-    // bearing contract.
+    // BBOX is tiny so adaptiveGridSize clamps to MIN_GRID for AWS too — the
+    // grid shape is provider-independent only at this size (large bboxes
+    // diverge: AWS scales up, Open-Meteo caps at OPEN_METEO_MAX_GRID).
     expect(scene.elevationGrid.width).toBe(10);
     expect(scene.elevationGrid.height).toBe(10);
     expect(scene.elevationGrid.data.length).toBe(100);
@@ -180,6 +241,7 @@ describe("importFromBbox — success paths", () => {
     // the orchestrator is exercised on both sides.
     installFetchRouter(defaultElevationBatches(), [overpassResponse([])]);
     const sceneA = await importFromBbox(BBOX, {
+      elevationProvider: "open-meteo",
       detail: {
         walls: true,
         plazas: false,
@@ -190,6 +252,7 @@ describe("importFromBbox — success paths", () => {
 
     installFetchRouter(defaultElevationBatches(), [overpassResponse([])]);
     const sceneB = await importFromBbox(BBOX, {
+      elevationProvider: "open-meteo",
       detail: {
         walls: false,
         plazas: false,
@@ -197,6 +260,68 @@ describe("importFromBbox — success paths", () => {
       },
     });
     expect(sceneB.walls).toEqual([]);
+  });
+
+  it("default provider is now AWS Terrain Tiles (no explicit elevationProvider)", async () => {
+    stubAwsDecode();
+    const mock = installAwsFetchRouter();
+
+    const scene = await importFromBbox(BBOX);
+
+    const urls = mock.mock.calls.map((c) => c[0] as string);
+    expect(urls.some((u) => u.includes("elevation-tiles-prod/terrarium/12/"))).toBe(true);
+    expect(urls.some((u) => u.includes("open-meteo"))).toBe(false);
+    // Tiny bbox → adaptiveGridSize still clamps to MIN_GRID for AWS too.
+    expect(scene.elevationGrid.width).toBe(10);
+    expect(scene.elevationGrid.height).toBe(10);
+  });
+
+  it("AWS: adaptive grid scales up for a large (~2 km) bbox", async () => {
+    stubAwsDecode();
+    installAwsFetchRouter();
+
+    const scene = await importFromBbox(LARGE_BBOX, {
+      elevationProvider: "aws-terrain-tiles",
+    });
+
+    // Grid dimensions track the bbox's real-world size (~30 m spacing) — far
+    // denser than the legacy fixed 10×10, and free for AWS (mosaic already
+    // fetched). Asserted against the helper so it survives constant tuning.
+    expect(scene.elevationGrid.width).toBe(adaptiveGridSize(scene.worldWidth));
+    expect(scene.elevationGrid.height).toBe(adaptiveGridSize(scene.worldHeight));
+    expect(scene.elevationGrid.width).toBeGreaterThan(10);
+    expect(scene.elevationGrid.data.length).toBe(
+      scene.elevationGrid.width * scene.elevationGrid.height,
+    );
+  });
+
+  it("Open-Meteo: a large bbox is capped at OPEN_METEO_MAX_GRID", async () => {
+    // Worst case is OPEN_METEO_MAX_GRID² points in 25-pt batches; queue an
+    // upper bound of responses (extras are never shifted, so harmless).
+    const maxBatches = Math.ceil(
+      (OPEN_METEO_MAX_GRID * OPEN_METEO_MAX_GRID) / 25,
+    );
+    const elevation = Array.from({ length: maxBatches + 2 }, () =>
+      elevationResponse(Array.from({ length: 25 }, () => 0)),
+    );
+    const mock = installFetchRouter(elevation, [overpassResponse([])]);
+
+    const scene = await importFromBbox(LARGE_BBOX, {
+      elevationProvider: "open-meteo",
+    });
+
+    // Both axes are ~2 km, well past the cap threshold, so each clamps to
+    // OPEN_METEO_MAX_GRID rather than the full ~30 m density.
+    expect(scene.elevationGrid.width).toBe(OPEN_METEO_MAX_GRID);
+    expect(scene.elevationGrid.height).toBe(OPEN_METEO_MAX_GRID);
+    const getCount = mock.mock.calls.filter((c) =>
+      (c[0] as string).includes("open-meteo"),
+    ).length;
+    expect(getCount).toBe(
+      Math.ceil(
+        (scene.elevationGrid.width * scene.elevationGrid.height) / 25,
+      ),
+    );
   });
 });
 
@@ -220,7 +345,9 @@ describe("importFromBbox — error wrapping", () => {
       [overpassResponse([])],
     );
 
-    const err = await importFromBbox(BBOX).catch((e) => e);
+    const err = await importFromBbox(BBOX, {
+      elevationProvider: "open-meteo",
+    }).catch((e) => e);
     expect(err).toBeInstanceOf(ImportError);
     expect((err as ImportError).message).toMatch(/Could not fetch elevation data/);
     // cause is preserved for diagnostics.
@@ -236,7 +363,9 @@ describe("importFromBbox — error wrapping", () => {
       [overpassResponse([])],
     );
 
-    const err = await importFromBbox(BBOX).catch((e) => e);
+    const err = await importFromBbox(BBOX, {
+      elevationProvider: "open-meteo",
+    }).catch((e) => e);
     expect(err).toBeInstanceOf(ImportError);
     expect((err as ImportError).message).toMatch(/Elevation request timed out/);
     expect((err as ImportError).cause).toBe(timeout);
@@ -248,7 +377,9 @@ describe("importFromBbox — error wrapping", () => {
     const networkErr = new TypeError("Failed to fetch");
     installFetchRouter(defaultElevationBatches(), [networkErr, networkErr]);
 
-    const err = await importFromBbox(BBOX).catch((e) => e);
+    const err = await importFromBbox(BBOX, {
+      elevationProvider: "open-meteo",
+    }).catch((e) => e);
     expect(err).toBeInstanceOf(ImportError);
     expect((err as ImportError).message).toMatch(/Could not fetch map data/);
   });
@@ -264,7 +395,9 @@ describe("importFromBbox — error wrapping", () => {
     // Attach the catch handler synchronously, BEFORE draining timers — the
     // rejection lands during `runAllTimersAsync`, and a late `.catch` would
     // surface as an unhandled rejection in vitest.
-    const errPromise = importFromBbox(BBOX).catch((e: unknown) => e);
+    const errPromise = importFromBbox(BBOX, {
+      elevationProvider: "open-meteo",
+    }).catch((e: unknown) => e);
     // `await runAllTimersAsync` drains both 3 s sleeps without wall-clock cost.
     await vi.runAllTimersAsync();
     const err = await errPromise;

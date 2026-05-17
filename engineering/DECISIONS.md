@@ -1537,3 +1537,38 @@ The empty-state cheat-sheet is the affordance the prototype already used in [`He
 - **Rollback** is mechanical: delete `reverseGeocode.ts` + its test, drop `name?` from `ImportedScene`, revert the `App.tsx` import block, restore `formatSiteSubtitle` + its two call sites, drop the status-bar `m²` segment.
 
 **Status:** Accepted. 2026-05-16. Builds on [ADR-048](#adr-048--right-panel-becomes-site--tool-tabs-panelshell-context-suppressed-for-nested-calls) (the visible subtitle is `TabbedRightPanel`'s; `DefaultPanel`'s is bare-suppressed).
+
+---
+
+## ADR-051 — Elevation grid density is adaptive (~30 m spacing) instead of a fixed 10×10; AWS Terrain Tiles becomes the default provider
+
+**Decision:** The elevation grid is no longer a fixed 10×10. [`importFromBbox`](engineering/src/geo/importOrchestrator.ts) computes `cols`/`rows` from the bbox's real-world metres (the already-derived `proj.worldWidth`/`worldHeight`) via a new pure helper [`adaptiveGridSize`](engineering/src/geo/elevationImport.ts) so sample spacing tracks `TARGET_SPACING_M = 30` m regardless of area, clamped to `[MIN_GRID = 10, MAX_GRID = 70]`. The `ELEVATION_FETCHERS` dispatcher signature changes from `(bbox)` to `(bbox, cols, rows)`. [`DEFAULT_ELEVATION_PROVIDER`](engineering/src/geo/types.ts) flips from `"open-meteo"` to `"aws-terrain-tiles"`, and Open-Meteo's grid is capped lower (`OPEN_METEO_MAX_GRID = 25`). Flat mode is untouched (still a 2×2 zero grid). The terrain mesh `cellSize`/`TERRAIN_RES` are deliberately **not** changed. Full rationale and verification in [`adaptiveElevationGridSpec.md`](engineering/docs/adaptiveElevationGridSpec.md).
+
+**Why:** A fixed 10×10 under-samples large imports badly — ~220 m spacing at the 2 km `BBOX_HARD_CAP_METRES` ceiling, smoothing real ridgelines/valleys flat. The source DEM is ~30 m globally, so a large site genuinely *has* that detail and the old grid threw it away. Sizing from the bbox keeps spacing ≈ the source resolution at any area; small sites are unchanged because `MIN_GRID` matches the historical grid.
+
+**Why ~30 m and not finer:** The DEM has no real data below ~30 m (Copernicus GLO-30 / Joerd zoom-12 mosaic). A denser grid is pure interpolation at extra memory and `cdt2d` cost — fake detail. User-confirmed.
+
+**Why AWS becomes the default:** [`fetchAwsTerrainElevationGrid`](engineering/src/geo/awsTerrainImport.ts) already downloads the full-res mosaic and discarded ~99.7% of it resampling to 10×10 — scaling the output grid is free, keyless, no quota, commercial-OK. It is the only provider that can deliver true full resolution cheaply, so it should be what users get by default. User-confirmed.
+
+**Why Open-Meteo stays but is grid-capped:** Open-Meteo is a serial GET API capped at 25 coords/request. A ~30 m grid on a 2 km site is ~180 sequential requests (~30 s, rate-limit abuse). `OPEN_METEO_MAX_GRID = 25` → 25 serial GETs (a few seconds) — still ~3× finer than the old fixed 10×10 on a 2 km site. Parallelising Open-Meteo was rejected as out of scope (it stays the fallback, not the default).
+
+**Why the mesh is left alone:** The rendered mesh tessellates at `cellSize = max(longest / 200, 8)` — 10 m at the 2 km cap, already finer than the new ~30 m grid, so the added grid detail is fully expressed. The 8 m floor is a deliberate cdt2d-perf decision ([`terrainCellSizeFloorSpec.md`](engineering/docs/terrainCellSizeFloorSpec.md)); scaling it would add triangles for zero real detail. The mesh-fidelity question was explicitly checked, not skipped.
+
+**Alternatives considered:**
+
+- *Keep the fixed grid, just raise the constant (e.g. 25×25).* Rejected — still wrong at both ends (wasteful on tiny sites, coarse on huge ones); spacing should track area, not be a single magic number.
+- *Adaptive grid for both providers; parallelise Open-Meteo.* More code and retained rate-limit risk for a non-default provider. AWS already delivers the goal for free, so Open-Meteo only needs to stay usable, not optimal.
+- *Sample finer than 30 m for a smoother look.* Rejected — no real data there; it only inflates `cdt2d` input and memory.
+- *Scale the mesh `cellSize` too.* Unnecessary (mesh is already finer than the grid) and would regress the audited cdt2d perf budget.
+
+**Consequences:**
+
+- New exported pure `adaptiveGridSize` + constants (`TARGET_SPACING_M`, `MIN_GRID`, `MAX_GRID`, `OPEN_METEO_MAX_GRID`) in [`geo/elevationImport.ts`](engineering/src/geo/elevationImport.ts); both fetchers keep their `cols/rows` defaults for direct/unit-test callers.
+- `ELEVATION_FETCHERS` dispatcher type widened to `(bbox, cols, rows)`; the call site threads the per-provider-capped dimensions. `type-check` enforces the new signature at every call site.
+- [`geo/types.ts`](engineering/src/geo/types.ts) default provider flipped; `ELEVATION_PROVIDERS` copy and the provider doc-block de-staled (AWS no longer "lower resolution"; Open-Meteo noted as coarser on large areas). [`App.tsx`](engineering/src/App.tsx) and [`MapPicker.tsx`](engineering/src/ui/import/MapPicker.tsx) auto-flip via the constant — only now-stale comments were corrected; no new UI control (adaptive sizing is automatic).
+- Stale "10×10 / ~99.7% thrown away" doc comments in [`geo/awsTerrainImport.ts`](engineering/src/geo/awsTerrainImport.ts) corrected.
+- [`importOrchestrator.test.ts`](engineering/src/geo/importOrchestrator.test.ts): the default swap reroutes no-explicit-provider calls to AWS (unmocked by the Open-Meteo/Overpass router), so `elevationProvider: "open-meteo"` was added to the 8 legacy call sites that exercise the Open-Meteo mock (the flat-mode test is safe — it short-circuits elevation). Added shared `stubAwsDecode`/`installAwsFetchRouter` helpers and 3 new tests: AWS-is-default routing, AWS adaptive scale-up on a ~2 km bbox, and Open-Meteo capped at `OPEN_METEO_MAX_GRID`. New `adaptiveGridSize` suite in [`elevationImport.test.ts`](engineering/src/geo/elevationImport.test.ts) (clamps, ~30 m spacing, per-provider cap). Existing `fetchElevationGrid`/`fetchAwsTerrainElevationGrid` tests pass explicit dimensions → unchanged.
+- New [`adaptiveElevationGridSpec.md`](engineering/docs/adaptiveElevationGridSpec.md).
+- **Rollback** is mechanical: restore `DEFAULT_ELEVATION_PROVIDER = "open-meteo"`, revert the dispatcher signature to `(bbox)`, drop the helper + constants and the orchestrator sizing block, revert the test edits.
+
+**Status:** Accepted. 2026-05-17. Mesh-side rationale builds on [ADR-035](#adr-035) (CDT terrain worker) and [`terrainCellSizeFloorSpec.md`](engineering/docs/terrainCellSizeFloorSpec.md).

@@ -117,8 +117,8 @@ function AppShell() {
   const handleConfirmBbox = useCallback(
     // `detail` defaults to `DEFAULT_DETAIL_FLAGS` so legacy two-arg callers
     // (none currently — both MapPicker and ImportLanding pass four) still
-    // type-check cleanly. `elevationProvider` defaults to Open-Meteo for the
-    // same reason (issue #189).
+    // type-check cleanly. `elevationProvider` defaults to
+    // `DEFAULT_ELEVATION_PROVIDER` for the same reason (issue #189).
     async (
       bbox: BBox,
       mode: GenerationMode,
