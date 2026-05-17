@@ -32,6 +32,7 @@ import { RowToggle } from "../widgets/RowToggle";
 import { SunControls } from "../widgets/SunControls";
 import { PanelShell } from "./PanelShell";
 import { useEditState } from "../../editing/useEditState";
+import { theme, themeHex } from "../../theme";
 import type { SunInput } from "../../scene/sunPosition";
 
 // ADR-040: Landmarks and Monuments fold back into the Buildings layer; only
@@ -100,6 +101,24 @@ const LAYER_LABELS: Record<LayerId, string> = {
   trees: "Trees",
   parks: "Greenery",
   water: "Water",
+};
+
+// Swatch colour per layer — the actual scene-material colour, not a UI
+// token, so the panel reflects what the geometry renders with. Sources:
+// buildings/walls materialCache, roads roads.ts, plazas/parks/water/trees
+// landscape.ts, terrain/contours terrain.ts. Trees use the foliage tint
+// (the dominant mass); the trunk is a minor accent. Color *editing* is a
+// separate feature — see follow-up issue.
+const LAYER_COLORS: Record<LayerId, number> = {
+  buildings: theme.building,
+  walls: theme.wallBase,
+  roads: theme.road,
+  plazas: theme.plazaSurface,
+  terrain: theme.terrain,
+  contours: theme.contour,
+  trees: theme.tree,
+  parks: theme.park,
+  water: theme.water,
 };
 
 export function DefaultPanel({
@@ -207,6 +226,7 @@ function LayerRow({
   onToggleVis: () => void;
   onToggleLock: () => void;
 }) {
+  const colorHex = themeHex(LAYER_COLORS[id]);
   return (
     <div className="flex items-center gap-2 rounded px-2 py-[7px]">
       <span className="text-dim">{LAYER_ICONS[id]}</span>
@@ -218,6 +238,11 @@ function LayerRow({
       <span className="min-w-[18px] text-right font-mono text-[9px] text-dim">
         {count}
       </span>
+      <span
+        className={`h-3 w-3 shrink-0 rounded-[3px] border border-stroke ${visible ? "" : "opacity-40"}`}
+        style={{ background: colorHex }}
+        title={colorHex}
+      />
       <button
         type="button"
         onClick={onToggleLock}
