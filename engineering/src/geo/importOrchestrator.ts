@@ -1,6 +1,12 @@
 import { bboxToProjection } from "./coordinateConvert";
 import { fetchAwsTerrainElevationGrid } from "./awsTerrainImport";
-import { fetchElevationGrid, flatElevationGrid } from "./elevationImport";
+import {
+  adaptiveGridSize,
+  fetchElevationGrid,
+  flatElevationGrid,
+  MAX_GRID,
+  OPEN_METEO_MAX_GRID,
+} from "./elevationImport";
 import { isTimeoutError } from "./httpClient";
 import {
   fetchOsmData,
@@ -35,7 +41,7 @@ import type {
  */
 const ELEVATION_FETCHERS: Record<
   ElevationProvider,
-  (bbox: BBox) => Promise<ElevationGrid>
+  (bbox: BBox, cols: number, rows: number) => Promise<ElevationGrid>
 > = {
   "open-meteo": fetchElevationGrid,
   "aws-terrain-tiles": fetchAwsTerrainElevationGrid,
@@ -77,8 +83,10 @@ export type ImportFromBboxOptions = {
   /**
    * Which DEM the elevation grid is fetched from. Routes through the
    * `ELEVATION_FETCHERS` dispatcher above. Defaults to
-   * `DEFAULT_ELEVATION_PROVIDER` (Open-Meteo) — the AWS Terrain Tiles path is
-   * an opt-in for users hitting Open-Meteo's quota or weighing commercial use.
+   * `DEFAULT_ELEVATION_PROVIDER` (AWS Terrain Tiles) — it already downloads the
+   * full-resolution mosaic, so the adaptive grid (below) scales for free with
+   * no quota or key. Open-Meteo is the opt-in fallback; its serial GET API
+   * caps the grid at `OPEN_METEO_MAX_GRID` so a large area stays responsive.
    *
    * Flat-mode imports skip elevation entirely; this option is ignored when
    * `mode === "flat"`.
@@ -91,9 +99,11 @@ export type ImportFromBboxOptions = {
  * ImportedScene ready to dispatch into the editor state.
  *
  * Fetch plan:
- *   - elevationGrid → routed through ELEVATION_FETCHERS by `elevationProvider`:
- *                      • "open-meteo"        — 4 GET requests (10×10 grid, 25 pts/request)
- *                      • "aws-terrain-tiles" — parallel PNG tile fetches (≤ ~9 tiles at the 2 km bbox cap)
+ *   - elevationGrid → routed through ELEVATION_FETCHERS by `elevationProvider`.
+ *                      Grid dimensions are adaptive: `adaptiveGridSize` keeps
+ *                      sample spacing ~TARGET_SPACING_M (~30 m) regardless of
+ *                      bbox size, clamped to [MIN_GRID, MAX_GRID] for AWS and
+ *                      the lower OPEN_METEO_MAX_GRID for Open-Meteo's serial API.
  *   - osmData       → one POST to Overpass API
  *   The elevation and OSM fetches are independent and run in parallel via
  *   Promise.all, cutting wall-clock by ~30-50% versus sequential awaits.
@@ -121,6 +131,16 @@ export async function importFromBbox(
   const tTotal = performance.now();
   const proj = bboxToProjection(bbox);
 
+  // Size the elevation grid from the bbox's real-world metres so sample
+  // spacing stays ~TARGET_SPACING_M regardless of area (vs. the old fixed
+  // 10×10 that under-sampled large imports). Open-Meteo's serial GET API gets
+  // a lower cap so a big area doesn't fan out into ~180 sequential requests;
+  // AWS already has the full-res mosaic in memory so the full grid is free.
+  const maxGrid =
+    elevationProvider === "open-meteo" ? OPEN_METEO_MAX_GRID : MAX_GRID;
+  const elevCols = adaptiveGridSize(proj.worldWidth, maxGrid);
+  const elevRows = adaptiveGridSize(proj.worldHeight, maxGrid);
+
   onProgress?.("elevation");
 
   // Each fetch carries its own catch → ImportError transform so whichever
@@ -136,7 +156,7 @@ export async function importFromBbox(
   const elevationPromise: Promise<ElevationGrid> =
     mode === "flat"
       ? Promise.resolve(flatElevationGrid(bbox))
-      : ELEVATION_FETCHERS[elevationProvider](bbox).catch((err) => {
+      : ELEVATION_FETCHERS[elevationProvider](bbox, elevCols, elevRows).catch((err) => {
           throw new ImportError(
             isTimeoutError(err)
               ? "Elevation request timed out. Try a smaller area or try again later."

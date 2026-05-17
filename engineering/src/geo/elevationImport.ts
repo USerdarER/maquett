@@ -8,6 +8,32 @@ const OPEN_METEO_ELEVATION_URL = "https://api.open-meteo.com/v1/elevation";
 const BATCH_SIZE = 25;
 
 // ---------------------------------------------------------------------------
+// Adaptive grid sizing
+// ---------------------------------------------------------------------------
+//
+// The source DEM is ~30 m globally (Copernicus GLO-30 via Open-Meteo; the Joerd
+// mosaic at zoom 12 via AWS Terrain Tiles). Sampling finer than that is pure
+// interpolation, not real terrain. So instead of a fixed 10×10 grid — which
+// under-samples large imports badly (~220 m spacing at the 2 km bbox cap) — the
+// orchestrator sizes the grid so spacing stays ~TARGET_SPACING_M regardless of
+// area, clamped to keep small sites unchanged and large sites within the
+// downstream-safe vertex budget.
+
+/** Source DEM native ground resolution, metres. Finer is interpolation only. */
+export const TARGET_SPACING_M = 30;
+/** Floor — preserves the historical small-site grid (≤ ~300 m bboxes). */
+export const MIN_GRID = 10;
+/** Ceiling — 2 km / 30 ≈ 67 → 70 (≈4900 pts, within the safe downstream budget). */
+export const MAX_GRID = 70;
+/**
+ * Open-Meteo is a serial GET API capped at BATCH_SIZE coords/request, so its
+ * grid is clamped lower: 25×25 = 625 pts → ⌈625/25⌉ = 25 serial GETs (a few
+ * seconds worst case) instead of ~180 at the full MAX_GRID. Still ~3× finer
+ * than the old fixed 10×10 on a 2 km site.
+ */
+export const OPEN_METEO_MAX_GRID = 25;
+
+// ---------------------------------------------------------------------------
 // Grid sampling
 // ---------------------------------------------------------------------------
 
@@ -32,6 +58,23 @@ function buildSampleGrid(bbox: BBox, cols: number, rows: number): LatLon[] {
     }
   }
   return points;
+}
+
+/**
+ * Number of grid points along one bbox axis so sample spacing stays
+ * ~TARGET_SPACING_M, clamped to [MIN_GRID, maxGrid].
+ *
+ * `n` points span `n - 1` intervals — `buildSampleGrid` above and the AWS
+ * resample loop both divide by `cols - 1` — so `+1` makes the realised spacing
+ * `sideMetres / (n - 1) ≈ TARGET_SPACING_M`. Pure + exported for unit tests and
+ * for the orchestrator (which passes a lower `maxGrid` for Open-Meteo).
+ */
+export function adaptiveGridSize(
+  sideMetres: number,
+  maxGrid: number = MAX_GRID,
+): number {
+  const n = Math.ceil(sideMetres / TARGET_SPACING_M) + 1;
+  return Math.max(MIN_GRID, Math.min(maxGrid, n));
 }
 
 // ---------------------------------------------------------------------------

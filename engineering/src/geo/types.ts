@@ -113,20 +113,23 @@ export type ElevationProviderMeta = {
  * adding a future provider = one entry here + one fetcher module + one entry
  * in the orchestrator's dispatcher table.
  *
- *   - "open-meteo"        — Copernicus DEM GLO-30 via Open-Meteo's point API.
- *                           ~30 m vertical accuracy. Free tier capped at 10k
- *                           requests/day per IP and ToS-restricted to
- *                           non-commercial use.
  *   - "aws-terrain-tiles" — Mapzen / Joerd mosaic hosted on AWS Open Data
- *                           (terrarium PNG tiles). Lower / variable resolution
- *                           but no quota, no API key, commercial-OK forever.
+ *                           (terrarium PNG tiles, ~30 m). The default: it
+ *                           downloads the full-res mosaic anyway, so the
+ *                           adaptive grid scales to the source resolution for
+ *                           free with no quota, no API key, commercial-OK.
+ *   - "open-meteo"        — Copernicus DEM GLO-30 via Open-Meteo's point API.
+ *                           ~30 m. Free tier capped at 10k requests/day per IP
+ *                           and ToS-restricted to non-commercial use; its
+ *                           serial GET API also caps grid density on large
+ *                           areas (see OPEN_METEO_MAX_GRID).
  *
  * `ElevationProvider` derives from this list (see below) — there is no
  * separate union to keep in sync.
  */
 export const ELEVATION_PROVIDERS = [
-  { id: "open-meteo",        label: "Open-Meteo", description: "Copernicus DEM GLO-30 (~30 m). Non-commercial; 10k requests/day per IP." },
-  { id: "aws-terrain-tiles", label: "AWS Tiles",  description: "Mapzen / Joerd mosaic on AWS Open Data. Lower resolution; no quota; commercial-OK." },
+  { id: "open-meteo",        label: "Open-Meteo", description: "Copernicus DEM GLO-30 (~30 m). Non-commercial; 10k req/day per IP; coarser on large areas." },
+  { id: "aws-terrain-tiles", label: "AWS Tiles",  description: "Mapzen / Joerd mosaic on AWS Open Data (~30 m). Full resolution; no quota; commercial-OK." },
 ] as const satisfies readonly ElevationProviderMeta[];
 
 /**
@@ -137,7 +140,11 @@ export const ELEVATION_PROVIDERS = [
  */
 export type ElevationProvider = typeof ELEVATION_PROVIDERS[number]["id"];
 
-export const DEFAULT_ELEVATION_PROVIDER: ElevationProvider = "open-meteo";
+// AWS Terrain Tiles is the default: it downloads the full-res mosaic anyway,
+// so the adaptive grid (see importOrchestrator) scales to the ~30 m source
+// resolution for free — no quota, no key. Open-Meteo stays selectable but is
+// grid-capped on large areas because its serial point API can't scale cheaply.
+export const DEFAULT_ELEVATION_PROVIDER: ElevationProvider = "aws-terrain-tiles";
 
 /**
  * Pre-computed linear projection from WGS84 bbox → world XZ in metres,

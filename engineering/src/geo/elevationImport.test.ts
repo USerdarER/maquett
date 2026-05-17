@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  adaptiveGridSize,
   fetchElevationGrid,
   flatElevationGrid,
   makeGetHeightFromGrid,
+  MAX_GRID,
+  MIN_GRID,
+  OPEN_METEO_MAX_GRID,
+  TARGET_SPACING_M,
 } from "./elevationImport";
 import type { BBox, ElevationGrid } from "./types";
 
@@ -25,6 +30,33 @@ describe("flatElevationGrid", () => {
     expect(grid.data.length).toBe(4);
     expect(Array.from(grid.data)).toEqual([0, 0, 0, 0]);
     expect(grid.bbox).toEqual(BBOX);
+  });
+});
+
+describe("adaptiveGridSize", () => {
+  it("clamps tiny sites to MIN_GRID (preserves the legacy ~10×10 small-site grid)", () => {
+    expect(adaptiveGridSize(50)).toBe(MIN_GRID);
+    // ~200 m — the historical "typical site"; must stay at the old fixed 10.
+    expect(adaptiveGridSize(200)).toBe(MIN_GRID);
+  });
+
+  it("clamps very large sites to MAX_GRID", () => {
+    expect(adaptiveGridSize(5000)).toBe(MAX_GRID);
+    // 2 km bbox cap → 68, just under MAX_GRID (not yet clamped).
+    expect(adaptiveGridSize(2000)).toBe(68);
+  });
+
+  it("keeps realised spacing ≈ TARGET_SPACING_M in the unclamped range", () => {
+    const n = adaptiveGridSize(900);
+    expect(n).toBe(31);
+    // n points span n-1 intervals — spacing = side / (n-1).
+    expect(900 / (n - 1)).toBeCloseTo(TARGET_SPACING_M, 5);
+  });
+
+  it("honours a lower per-provider cap (Open-Meteo)", () => {
+    expect(adaptiveGridSize(3000, OPEN_METEO_MAX_GRID)).toBe(OPEN_METEO_MAX_GRID);
+    // Below the cap it behaves identically to the default.
+    expect(adaptiveGridSize(300, OPEN_METEO_MAX_GRID)).toBe(adaptiveGridSize(300));
   });
 });
 
