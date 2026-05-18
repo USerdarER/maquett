@@ -16,7 +16,11 @@ import {
   writeCachedGrid,
 } from "./elevationCache";
 import { buildGlobaldemUrl, parseElevationQuery } from "./elevationQuery";
-import { fetchOvertureBuildings } from "./overtureSource";
+import {
+  fetchOvertureBuildings,
+  fetchOvertureRoads,
+  fetchOvertureBase,
+} from "./overtureSource";
 
 // `@cloudflare/workers-types` is global via tsconfig.functions.json, so
 // R2Bucket / KVNamespace are referenced unimported.
@@ -176,6 +180,75 @@ app.get("/buildings/overture", async (c) => {
       err,
     );
     return c.json({ error: "overture buildings failed" }, 502);
+  }
+});
+
+// GET /api/roads/overture?south&north&west&east
+// Backend Phase 5 — keyless: range-reads Overture's `transportation` PMTiles,
+// returns road centrelines + class. ANY failure → CLIENT falls back to the OSM
+// road stream (orchestrator fetches OSM in parallel; zero-cost). Same shape +
+// observability rule as /buildings/overture.
+app.get("/roads/overture", async (c) => {
+  const u = new URL(c.req.url);
+  const num = (k: string) => Number(u.searchParams.get(k));
+  const south = num("south");
+  const north = num("north");
+  const west = num("west");
+  const east = num("east");
+  if (![south, north, west, east].every((v) => Number.isFinite(v))) {
+    return c.json({ error: "bad bbox params" }, 400);
+  }
+  try {
+    const features = await fetchOvertureRoads({ south, north, west, east });
+    return c.json({
+      features,
+      count: features.length,
+      attribution: "Roads: Overture Maps, © OpenStreetMap contributors.",
+    });
+  } catch (err) {
+    console.error(
+      "[api/roads/overture] failed — client falls back to OSM",
+      err,
+    );
+    return c.json({ error: "overture roads failed" }, 502);
+  }
+});
+
+// GET /api/base/overture?south&north&west&east
+// Backend Phase 5 — keyless: ONE range-read pass over Overture's `base`
+// PMTiles yields both landscape (water + land_use parks/plazas) and walls
+// (infrastructure barriers) — archive-aligned endpoint (BACKEND_PHASE_5 SPEC).
+// ANY failure → CLIENT falls back to the OSM landscape + walls streams.
+app.get("/base/overture", async (c) => {
+  const u = new URL(c.req.url);
+  const num = (k: string) => Number(u.searchParams.get(k));
+  const south = num("south");
+  const north = num("north");
+  const west = num("west");
+  const east = num("east");
+  if (![south, north, west, east].every((v) => Number.isFinite(v))) {
+    return c.json({ error: "bad bbox params" }, 400);
+  }
+  try {
+    const { landscape, walls } = await fetchOvertureBase({
+      south,
+      north,
+      west,
+      east,
+    });
+    return c.json({
+      landscape,
+      walls,
+      count: landscape.length + walls.length,
+      attribution:
+        "Base (water/land/walls): Overture Maps, © OpenStreetMap contributors.",
+    });
+  } catch (err) {
+    console.error(
+      "[api/base/overture] failed — client falls back to OSM",
+      err,
+    );
+    return c.json({ error: "overture base failed" }, 502);
   }
 });
 

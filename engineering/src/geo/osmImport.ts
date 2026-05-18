@@ -718,7 +718,9 @@ function clipSegmentToBbox(
   };
 }
 
-function clipPolylineToBbox(coords: Pt[], W: number, H: number): Pt[][] {
+// Exported (additive — no behaviour change) so the Overture road converter
+// reuses the exact same bbox clip the OSM road converter uses (BACKEND_PHASE_5).
+export function clipPolylineToBbox(coords: Pt[], W: number, H: number): Pt[][] {
   const out: Pt[][] = [];
   let current: Pt[] = [];
   for (let i = 0; i < coords.length - 1; i++) {
@@ -804,11 +806,13 @@ const PARK_NATURAL = new Set(["wood", "scrub", "heath"]);
 const WATER_NATURAL = new Set(["water"]);
 const WATER_WATERWAY = new Set(["riverbank", "dock"]);
 
-const MIN_LANDSCAPE_AREA = 25; // m² — drop tiny slivers (pixel-noise OSM polys)
+// Exported (additive) so the Overture landscape converter applies the exact
+// same area floor + small/large-water threshold (BACKEND_PHASE_5).
+export const MIN_LANDSCAPE_AREA = 25; // m² — drop tiny slivers (pixel-noise OSM polys)
 // Water polygons smaller than this are classified as "small": they still render
 // as a flat slab, but they don't carve a basin into the terrain mesh. Tag-based
 // "always small" kinds (pools, fountains, reflecting pools) bypass this check.
-const SMALL_WATER_AREA_M2 = 500;
+export const SMALL_WATER_AREA_M2 = 500;
 
 function detectLandscapeKind(
   tags: Record<string, string>,
@@ -1286,11 +1290,13 @@ const WALL_BARRIER_VALUES = new Set([
   "retaining_wall",
 ]);
 
-function defaultWallHeight(kind: WallSegment["kind"]): number {
+// Exported (additive) so Overture barriers get byte-identical default
+// height/thickness per kind as OSM walls (BACKEND_PHASE_5).
+export function defaultWallHeight(kind: WallSegment["kind"]): number {
   return kind === "wall" || kind === "city_wall" ? 3.0 : 2.0;
 }
 
-function defaultWallThickness(kind: WallSegment["kind"]): number {
+export function defaultWallThickness(kind: WallSegment["kind"]): number {
   if (kind === "wall" || kind === "city_wall") return 0.4;
   if (kind === "retaining_wall") return 0.4;
   return 0.15; // fence

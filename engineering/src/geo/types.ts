@@ -152,48 +152,51 @@ export type ElevationProvider = typeof ELEVATION_PROVIDERS[number]["id"];
 // grid-capped on large areas because its serial point API can't scale cheaply.
 export const DEFAULT_ELEVATION_PROVIDER: ElevationProvider = "aws-terrain-tiles";
 
-export type BuildingProviderMeta = {
-  // Typed `string` (not BuildingProvider) for the same circular-dependency
-  // reason as ElevationProviderMeta; `as const satisfies` keeps the literal
-  // `id` types intact for the derived union below.
+export type MapSourceMeta = {
+  // Typed `string` (not MapSource) for the same circular-dependency reason as
+  // ElevationProviderMeta; `as const satisfies` keeps the literal `id` types
+  // intact for the derived union below.
   id: string;
   label: string;       // shown on the segmented control
   description: string; // tooltip / accessible hint
 };
 
 /**
- * Single source of truth for the building data sources MapPicker exposes
- * (Backend Phase 4, ADR-052). Mirrors ELEVATION_PROVIDERS exactly: one entry
- * here + one branch in `importOrchestrator.ts`'s buildings dispatch.
+ * Single source of truth for the map-data source MapPicker exposes (Backend
+ * Phase 4 introduced it for buildings; Phase 5 broadened it to the whole
+ * import — ADR-052). Mirrors ELEVATION_PROVIDERS exactly: one entry here +
+ * the per-layer dispatch in `importOrchestrator.ts`.
  *
  *   - "osm"      — OpenStreetMap via Overpass (today's path; the default).
- *                  Footprint coverage is patchy in under-mapped areas.
- *   - "overture" — Overture Maps buildings via a keyless server-side PMTiles
- *                  range-read (ADR-052). Merges OSM + Microsoft + Google +
- *                  Esri ML footprints — fuller coverage + consistent
- *                  num_floors. Replaces the OSM building stream for that
- *                  import; any failure silently falls back to OSM, so
- *                  behaviour degrades to today.
+ *                  Coverage is patchy in under-mapped areas.
+ *   - "overture" — Overture Maps via keyless server-side PMTiles range-reads
+ *                  (ADR-052). Supplies buildings + roads + water + parks +
+ *                  walls from Overture; trees + monuments stay OSM (Overture
+ *                  has no tree theme and only point monuments — user-locked,
+ *                  BACKEND_PHASE_5 SPEC). Each layer independently falls back
+ *                  to its OSM equivalent on any failure, so opting in is safe
+ *                  and degrades to today.
  *
- * `BuildingProvider` derives from this list — no separate union to keep in
- * sync.
+ * `MapSource` derives from this list — no separate union to keep in sync.
+ * (Renamed from BUILDING_PROVIDERS in Phase 5: the selector governs every
+ * Overture-supplyable layer now, not just buildings. Ids are stable.)
  */
-export const BUILDING_PROVIDERS = [
-  { id: "osm",      label: "OpenStreetMap", description: "Buildings from OSM via Overpass (default). Coverage is patchy in under-mapped areas." },
-  { id: "overture", label: "Overture",      description: "Overture Maps buildings (keyless, server-side). Fuller footprint coverage + consistent floors; auto-falls back to OSM if unavailable." },
-] as const satisfies readonly BuildingProviderMeta[];
+export const MAP_SOURCES = [
+  { id: "osm",      label: "OpenStreetMap", description: "All layers from OSM via Overpass (default)." },
+  { id: "overture", label: "Overture",      description: "Buildings, roads, water, parks & walls from Overture Maps (keyless, server-side); trees & monuments still from OSM. Auto-falls back to OSM per layer if unavailable." },
+] as const satisfies readonly MapSourceMeta[];
 
 /**
- * Which source the import pipeline pulls buildings from. Plumbed from
- * MapPicker → App → `importFromBbox` → `importOrchestrator`'s buildings
+ * Which source the import pipeline pulls map data from. Plumbed from
+ * MapPicker → App → `importFromBbox` → `importOrchestrator`'s per-layer
  * dispatch. Per-import (no persistence), mirroring `ElevationProvider` /
  * `GenerationMode`.
  */
-export type BuildingProvider = typeof BUILDING_PROVIDERS[number]["id"];
+export type MapSource = typeof MAP_SOURCES[number]["id"];
 
 // OSM stays the default — today's behaviour is byte-identical unless the user
-// opts into Overture (ADR-052 / Backend Phase 4).
-export const DEFAULT_BUILDING_PROVIDER: BuildingProvider = "osm";
+// opts into Overture (ADR-052 / Backend Phase 4–5).
+export const DEFAULT_MAP_SOURCE: MapSource = "osm";
 
 /**
  * Pre-computed linear projection from WGS84 bbox → world XZ in metres,

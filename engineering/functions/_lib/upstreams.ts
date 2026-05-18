@@ -46,5 +46,16 @@ export const OPENTOPOGRAPHY_DEFAULT_DEMTYPE = "COP30";
 // `wrangler pages dev` + curl runbook. URL pattern:
 //   https://overturemaps-tiles-us-west-2-beta.s3.amazonaws.com/<RELEASE>/<theme>.pmtiles
 export const OVERTURE_TILES_RELEASE = "2026-01-21";
+const OVERTURE_TILES_BASE_URL =
+  `https://overturemaps-tiles-us-west-2-beta.s3.amazonaws.com/${OVERTURE_TILES_RELEASE}`;
 export const OVERTURE_BUILDINGS_PMTILES_URL =
-  `https://overturemaps-tiles-us-west-2-beta.s3.amazonaws.com/${OVERTURE_TILES_RELEASE}/buildings.pmtiles`;
+  `${OVERTURE_TILES_BASE_URL}/buildings.pmtiles`;
+// Backend Phase 5 (ADR-052): Overture as a full import source. Same keyless
+// public S3 + shared pinned release — `transportation` supplies roads;
+// `base` supplies water + land_use (parks/plazas) + infrastructure barriers
+// (walls). Single version point: bump OVERTURE_TILES_RELEASE above and all
+// themes move together.
+export const OVERTURE_TRANSPORTATION_PMTILES_URL =
+  `${OVERTURE_TILES_BASE_URL}/transportation.pmtiles`;
+export const OVERTURE_BASE_PMTILES_URL =
+  `${OVERTURE_TILES_BASE_URL}/base.pmtiles`;
