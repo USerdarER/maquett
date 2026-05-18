@@ -103,12 +103,13 @@ export function pickPlaceName(
  */
 export async function reverseGeocodeName(
   bbox: BBox,
+  reverseUrl: string = NOMINATIM_REVERSE_URL,
 ): Promise<string | undefined> {
   const lat = (bbox.north + bbox.south) / 2;
   const lng = (bbox.east + bbox.west) / 2;
   try {
     const res = await fetchWithTimeout(
-      `${NOMINATIM_REVERSE_URL}?format=jsonv2&lat=${lat}&lon=${lng}`,
+      `${reverseUrl}?format=jsonv2&lat=${lat}&lon=${lng}`,
       { headers: { "User-Agent": MAQUETT_USER_AGENT, Accept: "application/json" } },
     );
     if (!res.ok) return undefined;

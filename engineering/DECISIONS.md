@@ -1572,3 +1572,41 @@ The empty-state cheat-sheet is the affordance the prototype already used in [`He
 - **Rollback** is mechanical: restore `DEFAULT_ELEVATION_PROVIDER = "open-meteo"`, revert the dispatcher signature to `(bbox)`, drop the helper + constants and the orchestrator sizing block, revert the test edits.
 
 **Status:** Accepted. 2026-05-17. Mesh-side rationale builds on [ADR-035](#adr-035) (CDT terrain worker) and [`terrainCellSizeFloorSpec.md`](engineering/docs/terrainCellSizeFloorSpec.md).
+
+---
+
+## ADR-052 — Introduce a serverless data-acquisition backend (Hono on Cloudflare Pages Functions)
+
+**Decision:** Add `engineering/functions/` — a TypeScript + [Hono](https://hono.dev) app deployed as **Cloudflare Pages Functions**, co-deployed by the existing `wrangler pages deploy` step (no CI change). All third-party geo traffic moves behind same-origin `/api/*` routes; the client `geo/` fetchers become thin `/api` callers behind a single base-URL constant, each **wrapped so a backend failure falls back to today's direct keyless call**. [`geo/types.ts`](engineering/src/geo/types.ts) becomes the shared client/server contract; [`importOrchestrator.ts`](engineering/src/geo/importOrchestrator.ts), every `scene/` converter, and [`coordinateConvert.ts`](engineering/src/geo/coordinateConvert.ts) are untouched — this is a data-acquisition layer only. The work is two phases on an **orthogonal "Backend track"** (not numbered product phases): **Backend Phase 1** — transparent proxy, zero behaviour change, key-ready ([`docs/BACKEND_PHASE_1/SPEC.md`](engineering/docs/BACKEND_PHASE_1/SPEC.md)); **Backend Phase 2** — keyed [OpenTopography](https://opentopography.org) high-accuracy elevation + R2/KV bbox cache, with graceful fallback to ADR-051's keyless adaptive AWS default ([`docs/BACKEND_PHASE_2/SPEC.md`](engineering/docs/BACKEND_PHASE_2/SPEC.md)).
+
+**Why:** Maquett's accuracy ceiling is structural: it is keyless, browser-only, free, ≤2 km. Every meaningful accuracy upgrade (LiDAR/keyed DEMs, bulk building datasets, large rasters) needs either a secret key the browser can't hold or server-side clipping the browser can't do. A small backend removes the ceiling while changing nothing about what makes Maquett itself — its only three jobs are: hide API keys, clip/preprocess big geo data, and cache. The 3D scene, editing, export, and projection stay fully client-side.
+
+**Why Cloudflare Pages Functions (not a standalone Worker, not Vercel):** the site already deploys to Cloudflare Pages via `wrangler pages deploy` in [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), with `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` already wired. A `functions/` directory is auto-discovered and co-deployed by that same command — zero new vendor, CI target, build pipeline, or domain. R2 + KV (Backend Phase 2's cache) live on the same account, and same-origin `/api/*` sidesteps CORS entirely.
+
+**Why Hono:** a tiny TS-first router that runs natively on the Pages Functions / Workers runtime and is host-portable, so a later move off Pages Functions re-points a deploy target rather than rewriting routes.
+
+**Why COG + `geotiff.js` (not a Python/GDAL container):** Backend Phase 2's only hard part is clipping DEM rasters. Cloud-Optimized GeoTIFFs read with `geotiff.js` HTTP range requests run in the Worker runtime in pure JS — no second language, no container, no separate deploy. The whole backend stays one TypeScript Pages-Functions artifact.
+
+**Why a separate backend track (not numbered Phase 7/8):** the product roadmap is a linear feature sequence (massing → import → tools → export); a data-acquisition backend is orthogonal infrastructure that progresses independently and must not renumber or block product phases. User-confirmed.
+
+**Why graceful degradation + no embedded secrets:** the OMC non-negotiable (no hardcoded secrets) plus the established best-effort precedent — [`reverseGeocode`](engineering/src/geo/reverseGeocode.ts) never blocks an import, Overpass mirror-fallback in [`osmImport.ts`](engineering/src/geo/osmImport.ts). The backend is optional by construction: if `/api` is unreachable or a key is unset, the client uses today's direct keyless path. The app must never hard-depend on the backend.
+
+**Alternatives considered:**
+
+- **Standalone Cloudflare Worker** — cleaner release isolation, but a second deploy target + CI plumbing for no current benefit. Pages Functions can be promoted to a dedicated Worker later if isolation is ever actually needed; deferring that cost is correct now.
+- **Vercel Functions** — a second vendor, second deploy, second dashboard when Cloudflare Pages already hosts the site. Rejected on operational surface area.
+- **Python + GDAL / `titiler` container** — best raster ecosystem, but drags in a container, a second runtime/language, and its own deploy. `geotiff.js` covers the actual need (bbox-clip a COG) without any of that.
+- **Fold into numbered Phase 7/8** — rejected; infra is orthogonal to the feature roadmap and would contend with / renumber product phases.
+
+**Consequences:**
+
+- New `engineering/functions/` (Hono, TS) + minimal Pages config (`wrangler.toml`, `tsconfig.functions.json`). **Implementation correction (2026-05-18, issue [#250](https://github.com/USerdarER/maquett/issues/250)):** the original "no `.github/workflows` change" claim was wrong — CI ran `wrangler pages deploy engineering/dist` from the repo root, which discovers `./functions` at the repo root, not `engineering/functions/`. Resolved with a scoped `deploy.yml` tweak (wrangler-action `workingDirectory: engineering` + `pages deploy dist`) so Functions are discovered without moving the backend out of the app package. Still same vendor / workflow file / no new CI target or domain.
+- Client fetchers ([`geo/osmImport.ts`](engineering/src/geo/osmImport.ts), [`geo/elevationImport.ts`](engineering/src/geo/elevationImport.ts), [`geo/awsTerrainImport.ts`](engineering/src/geo/awsTerrainImport.ts), [`geo/reverseGeocode.ts`](engineering/src/geo/reverseGeocode.ts), [`ui/import/MapPicker.tsx`](engineering/src/ui/import/MapPicker.tsx) search) re-pointed at `/api/*` behind one base-URL constant, each wrapped to fall back to the current direct call on backend failure. The OpenFreeMap basemap style (a MapLibre-internal fetch) is **not** proxied — out of scope.
+- [`geo/httpClient.ts`](engineering/src/geo/httpClient.ts) `fetchWithTimeout` + `MAQUETT_USER_AGENT` retained; the server reuses the same timeout + identifying-User-Agent discipline toward upstreams.
+- [`geo/types.ts`](engineering/src/geo/types.ts) becomes the shared client/server contract — no shape change in Backend Phase 1; Backend Phase 2 adds an additive `"opentopography"` `ElevationProvider`, mirroring [ADR-051](#adr-051)'s enum-extension precedent. [`importOrchestrator.ts`](engineering/src/geo/importOrchestrator.ts) + every `scene/` converter unchanged; no change to the scene, editing, export, or `coordinateConvert.ts`.
+- Backend Phase 2 adds R2 (object cache, rounded-bbox key) + KV (metadata) bindings on the existing Cloudflare account and an OpenTopography key as a Pages environment secret — never in the bundle.
+- Documentation only at this stage: ADR-052 + the two BACKEND_PHASE SPECs + an orthogonal ROADMAP "Backend track" + a PROGRESS entry. Implementation is gated on this ADR's acceptance and a tracking issue.
+- Type-check / lint / vitest stay green at every step — Backend Phase 1 is non-breaking until the base-URL flip, and the strictly-tested `importOrchestrator` fetch-router is untouched.
+- **Rollback** is mechanical: delete `engineering/functions/`, revert the client base-URL constant to the direct URLs, drop the R2/KV bindings + the OpenTopography secret. No data migration.
+
+**Status:** Accepted. 2026-05-18. Builds on [ADR-051](#adr-051) (Backend Phase 2 layers a keyed provider over the keyless adaptive AWS default; the keyless path stays the fallback).

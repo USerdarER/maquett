@@ -1,15 +1,17 @@
 import { bboxToProjection } from "./coordinateConvert";
-import { fetchAwsTerrainElevationGrid } from "./awsTerrainImport";
 import {
   adaptiveGridSize,
-  fetchElevationGrid,
   flatElevationGrid,
   MAX_GRID,
   OPEN_METEO_MAX_GRID,
 } from "./elevationImport";
+import {
+  fetchAwsTerrainElevationGridViaApi,
+  fetchElevationGridViaApi,
+  fetchOsmDataViaApi,
+} from "./apiClient";
 import { isTimeoutError } from "./httpClient";
 import {
-  fetchOsmData,
   osmFeaturesToBuildings,
   osmFeaturesToRoadPaths,
   osmFeaturesToLandscape,
@@ -43,8 +45,8 @@ const ELEVATION_FETCHERS: Record<
   ElevationProvider,
   (bbox: BBox, cols: number, rows: number) => Promise<ElevationGrid>
 > = {
-  "open-meteo": fetchElevationGrid,
-  "aws-terrain-tiles": fetchAwsTerrainElevationGrid,
+  "open-meteo": fetchElevationGridViaApi,
+  "aws-terrain-tiles": fetchAwsTerrainElevationGridViaApi,
 };
 
 /**
@@ -165,7 +167,7 @@ export async function importFromBbox(
           );
         });
   const tOsm = performance.now();
-  const osmPromise = fetchOsmData(bbox, detail).catch((err) => {
+  const osmPromise = fetchOsmDataViaApi(bbox, detail).catch((err) => {
     throw new ImportError(
       isTimeoutError(err)
         ? "OpenStreetMap request timed out. Try a smaller area or try again later."

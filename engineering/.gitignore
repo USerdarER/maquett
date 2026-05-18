@@ -13,6 +13,9 @@ dist-ssr
 coverage
 *.local
 
+# Cloudflare Wrangler local state / cache (Backend Phase 1, ADR-052)
+.wrangler/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
