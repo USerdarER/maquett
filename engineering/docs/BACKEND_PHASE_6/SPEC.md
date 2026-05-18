@@ -1,6 +1,6 @@
 # Backend Phase 6 — Overture `building_part` / Simple-3D assembly
 
-**Status:** in progress (2026-05-18).
+**Status:** shipped (#263/#264, 2026-05-18); **attribute-zoom fix follow-up** (#265) — see As-built.
 **Track:** Backend — orthogonal to the sequential product phase numbering.
 **Decision record:** ADR-052 in `engineering/DECISIONS.md`; builds on Backend Phase 4 (#256/#257), the release bump (#259/#260), and Phase 5 (#261/#262). No new ADR (stays within ADR-052's architecture — the design decisions are recorded in **Decisions** below, the established per-phase-SPEC pattern). The OSM Simple-3D parent/part mechanism this phase mirrors is ADR-043.
 **Issue:** [#263](https://github.com/USerdarER/maquett/issues/263).
@@ -200,6 +200,45 @@ Non-breaking until the final orchestrator cutover.
   `overtureImport.ts` (no OSM change).
 - **No cache (v1).** Each Overture import is cold range-reads; the part layer
   adds no extra reads (same tiles); cache is the documented fast-follow (#258).
+
+---
+
+## As-built / investigation (2026-05-18, issue [#265](https://github.com/USerdarER/maquett/issues/265))
+
+The runtime runbook handed with #264 was run **after** merge (it was explicitly
+"not a merge blocker"). It exposed a latent bug **inherited from Phase 4**, not
+introduced by Phase 6: `overtureSource.ts` read every archive at a hardcoded
+`OVERTURE_PROPS_ZOOM = 13`, but **Overture's tiled PMTiles carry full feature
+attributes only at the archive's own maxzoom** — every level below maxzoom is a
+generalization tile (geometry + `@*_source` tags, all real attributes
+stripped). Direct probe of `buildings.pmtiles` (maxzoom 14) at the Blue Mosque:
+
+| zoom | `building` | `building_part` |
+|---|---|---|
+| z13 (read pre-fix) | 1193 feats, 0 w/ height | 32 feats, 0 w/ height/min_height |
+| z14 (archive maxzoom) | 4857 feats, height present | 146 feats, 126 w/ `height`, 77 w/ `min_height`, + `roof_shape` |
+
+So Phase 6 parts arrived attribute-less → every part collapsed to the
+`DEFAULT_PART_HEIGHT = 6 m` flat slab (no dome cap, no drum lift) — the
+flat-blob landmarks. (This also retroactively corrects Phase 4's "Istanbul is
+height-sparse" framing — a zoom artifact, not the data; see
+`BACKEND_PHASE_4/SPEC.md` → As-built correction.)
+
+**Fix:** `readOvertureTiles` reads each archive at its **own
+`header.maxZoom`** (`pm.getHeader()`, memoised on the reused PMTiles instance;
+buildings/transportation/base may differ), with a safe fallback. Self-correcting
+across future Overture releases. A ≤2 km bbox at z14–16 stays a small bounded
+tile count (`bboxTileCover` cap 64).
+
+**Runtime-verified** (the step skipped at #264 merge) — Sultanahmet bbox via
+the fixed `fetchOvertureBuildings`: buildings 267→**906**, parts 30→**140**,
+parts-with-`height` ~0→**125 (89%)**, with-`min_height` 0→**77**, with
+-`roof_shape` 0→**88**. Real samples: `{height:54,roofShape:"pyramidal"}`
+(minaret cap), `{height:6.5,minHeight:5,roofShape:"dome"}` (dome on a 5 m
+drum) — exactly the Simple-3D massing overturemaps.org renders. Phase 6's
+extractor/assembly code was already correct; only the inherited zoom constant
+was wrong. No new ADR (ADR-052); mirrors the #259/#260 release-bump
+follow-up precedent.
 
 ---
 
