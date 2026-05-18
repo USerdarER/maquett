@@ -173,6 +173,33 @@ the vitest suite green. Non-breaking until the final orchestrator/MapPicker cuto
 
 ---
 
+## As-built (runtime-confirmed 2026-05-18)
+
+Verified under `wrangler pages dev` (the spike the phase hinged on — now retired):
+
+- **PMTiles + MVT decode runs in the Workers runtime.**
+  `GET /api/buildings/overture` for a ~1 km Istanbul bbox returned **HTTP 200
+  with ~123 KB of real building footprints** (many features, lon/lat rings) in
+  ~2.3 s. No `[api/buildings/overture] failed` and no `[import] Overture
+  buildings unavailable — using OSM` — it neither errored nor fell back.
+- **The pinned release + mapping are valid.** `OVERTURE_TILES_RELEASE =
+  "2024-08-20"` resolves (no 404) and the `building` layer + property reads
+  produce features. (Other releases / non-Istanbul coverage / `building_part`
+  remain documented future work.)
+- **Height sparsity confirms the honest framing.** Sampled returned features
+  carry `ring` but little/no `height`/`num_floors` — exactly as stated: the
+  reliable win is footprint completeness; height-less features render at the
+  default floor count (same as untagged OSM). Not a defect.
+- **~2.3 s cold read validates the "cache as fast-follow" call** — acceptable
+  for an opt-in ≤2 km path; the R2/KV cache stays a deferred mechanical follow.
+- **Incidental:** `GET /api/elevation/opentopography` also returned 200 with
+  the dev key in the same run, so **Phase 2's geotiff-in-Workers path is
+  runtime-confirmed too** (it was carried as unverified across Phases 2–4).
+
+The SPEC's "runtime-only / unverified" caveat is retired for the happy path.
+
+---
+
 ## Out of scope (deferred to later backend phases / fast-follows)
 
 - R2/KV bbox cache for the buildings payload (mechanical fast-follow; Phase 2/3 pattern).
