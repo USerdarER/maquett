@@ -38,11 +38,13 @@ export const OPENTOPOGRAPHY_DEFAULT_DEMTYPE = "COP30";
 // Overture buildings PMTiles (Backend Phase 4). Public S3, no credentials —
 // HTTP-range-read by the Worker (the geotiff.js-range-read analogue). The
 // release tag is a PINNED constant (mirrors OPENTOPOGRAPHY_DEFAULT_DEMTYPE):
-// `2024-08-20` is the value documented in Overture's PMTiles guide and known
-// to exist. Tiles releases lag data releases and use a date-only tag — the
-// runtime spike (`wrangler pages dev`) confirms the latest valid tiles release
-// and this constant is bumped to it. URL pattern:
+// `2026-01-21` is the newest release in the overturemaps-tiles-us-west-2-beta
+// bucket as of 2026-05-18, with `buildings.pmtiles` confirmed present. Tiles
+// releases lag data releases and use a date-only tag (the data minor version
+// trimmed) — to bump, check the live S3 listing for the newest release that
+// has `buildings.pmtiles`, then re-confirm the range-read via the Phase 4
+// `wrangler pages dev` + curl runbook. URL pattern:
 //   https://overturemaps-tiles-us-west-2-beta.s3.amazonaws.com/<RELEASE>/<theme>.pmtiles
-export const OVERTURE_TILES_RELEASE = "2024-08-20";
+export const OVERTURE_TILES_RELEASE = "2026-01-21";
 export const OVERTURE_BUILDINGS_PMTILES_URL =
   `https://overturemaps-tiles-us-west-2-beta.s3.amazonaws.com/${OVERTURE_TILES_RELEASE}/buildings.pmtiles`;

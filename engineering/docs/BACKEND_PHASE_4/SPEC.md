@@ -182,10 +182,17 @@ Verified under `wrangler pages dev` (the spike the phase hinged on — now retir
   with ~123 KB of real building footprints** (many features, lon/lat rings) in
   ~2.3 s. No `[api/buildings/overture] failed` and no `[import] Overture
   buildings unavailable — using OSM` — it neither errored nor fell back.
-- **The pinned release + mapping are valid.** `OVERTURE_TILES_RELEASE =
-  "2024-08-20"` resolves (no 404) and the `building` layer + property reads
-  produce features. (Other releases / non-Istanbul coverage / `building_part`
-  remain documented future work.)
+- **The pinned release + mapping are valid.** At spike time
+  `OVERTURE_TILES_RELEASE = "2024-08-20"` resolved (no 404) and the `building`
+  layer + property reads produced features. The pin was **subsequently bumped
+  to `2026-01-21`** (issue #259 / PR #260) — the newest release in
+  `overturemaps-tiles-us-west-2-beta` as of 2026-05-18 — and the live
+  range-read on the new tag was **then re-confirmed via the same runbook**
+  (2026-05-18: `GET /api/buildings/overture` for the Istanbul bbox returned
+  HTTP 200 with real lon/lat footprint rings, no error/fallback — same
+  footprint-rich/height-sparse shape as the `2024-08-20` confirmation). (Other
+  releases / non-Istanbul coverage / `building_part` remain documented future
+  work.)
 - **Height sparsity confirms the honest framing.** Sampled returned features
   carry `ring` but little/no `height`/`num_floors` — exactly as stated: the
   reliable win is footprint completeness; height-less features render at the
