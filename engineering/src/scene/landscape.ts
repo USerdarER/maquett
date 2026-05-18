@@ -268,6 +268,33 @@ const SMALL_WATER_WALL_HEIGHT = 1.5;
 // the seam dedup across parks too.
 const PARK_GRID_M = 8;
 
+/**
+ * Snap a ring's coordinates to the 1 mm lattice before a polygon-Boolean.
+ *
+ * `sutherlandHodgmanClip` computes edge/cell-boundary intersections in float,
+ * so a vertex that should sit exactly on a grid/world line comes out as e.g.
+ * `-4.469542414981782e-15`. `polygon-clipping@0.15.7` then sees a *near*-
+ * collinear edge and its sweep-line can fail to stitch the output ring
+ * ("Unable to complete output ring", issue #267). Rounding both operands to
+ * 1 mm collapses that noise to an exact shared coordinate — polygon-clipping
+ * handles EXACT coincidence robustly — and matches the 1 mm vertex-dedup
+ * precision the triangulator (`addVertex`) already applies downstream, so it
+ * introduces no visible change at the few-km world scale we work at. Pure.
+ */
+export function snapRingMm(
+  ring: Array<[number, number]>,
+): Array<[number, number]> {
+  // `+ 0` normalises `-0` → `+0`: rounding a tiny negative (the exact e-15
+  // noise we target) yields `-0`, which is arithmetically identical but
+  // shouldn't leak into geometry coordinates.
+  const mm = (n: number): number => Math.round(n * 1000) / 1000 + 0;
+  return ring.map(([x, z]) => [mm(x), mm(z)]);
+}
+
+// Warn at most once per session if a park∩water difference still fails after
+// the snap — keeps the console clean when many cells hit the same pathology.
+let loggedParkClipFailure = false;
+
 function buildAreaSlabs(
   areas: LandscapeArea[],
   bounds: { width: number; height: number } | undefined,
@@ -659,23 +686,46 @@ function buildDrapedPolygon(
         didSubtract = true;
         const next: Array<Array<[number, number]>> = [];
         for (const p of pieces) {
-          const result = polygonClipping.difference([p], [w.ring]);
-          // Take outer ring of each piece. Holes inside an 8m cell would
-          // require an entire water polygon to fit inside one cell, which
-          // is vanishingly rare in OSM data and visually negligible.
-          //
-          // polygon-clipping always emits outer rings CCW and closes the
-          // ring (last vertex equals first). Drop the duplicate so the
-          // triangulator below sees a clean open ring.
-          for (const poly of result) {
-            if (poly.length > 0 && poly[0].length >= 3) {
-              const ring = poly[0] as Array<[number, number]>;
-              const closed =
-                ring.length >= 2 &&
-                ring[0][0] === ring[ring.length - 1][0] &&
-                ring[0][1] === ring[ring.length - 1][1];
-              next.push(closed ? ring.slice(0, -1) : ring);
+          try {
+            // Snap both operands to 1 mm first (see snapRingMm) — removes the
+            // Sutherland–Hodgman ~1e-15 noise that makes polygon-clipping's
+            // sweep-line throw "Unable to complete output ring" (#267).
+            const result = polygonClipping.difference(
+              [snapRingMm(p)],
+              [snapRingMm(w.ring)],
+            );
+            // Take outer ring of each piece. Holes inside an 8m cell would
+            // require an entire water polygon to fit inside one cell, which
+            // is vanishingly rare in OSM data and visually negligible.
+            //
+            // polygon-clipping always emits outer rings CCW and closes the
+            // ring (last vertex equals first). Drop the duplicate so the
+            // triangulator below sees a clean open ring.
+            for (const poly of result) {
+              if (poly.length > 0 && poly[0].length >= 3) {
+                const ring = poly[0] as Array<[number, number]>;
+                const closed =
+                  ring.length >= 2 &&
+                  ring[0][0] === ring[ring.length - 1][0] &&
+                  ring[0][1] === ring[ring.length - 1][1];
+                next.push(closed ? ring.slice(0, -1) : ring);
+              }
             }
+          } catch (err) {
+            // polygon-clipping@0.15.7 can still fail to stitch an output ring
+            // on pathological near-degenerate input even after the snap. One
+            // bad 8 m cell must never abort the whole landscape build (it was
+            // an uncaught promise rejection — issue #267). Fall back to the
+            // un-subtracted piece: the park overshoots water by ≤1 cell here,
+            // far less than the pre-PR-137 fringe and visually negligible.
+            if (!loggedParkClipFailure) {
+              console.warn(
+                "[landscape] park∩water difference failed on a cell — keeping un-subtracted piece",
+                err,
+              );
+              loggedParkClipFailure = true;
+            }
+            next.push(p);
           }
         }
         pieces = next;
