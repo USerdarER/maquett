@@ -5,11 +5,27 @@
 # Local dev:  cd engineering && npm run build && npx wrangler pages dev dist
 #   -> serves the built SPA AND functions/ ; GET /api/health returns { ok: true }
 #
-# NOTE: the CI deploy (.github/workflows/deploy.yml) currently runs
-# `wrangler pages deploy engineering/dist` from the repo root, which discovers
-# `./functions` relative to the repo root, NOT engineering/functions. Wiring CI
-# to pick up engineering/functions is an open decision (see issue #250 /
-# BACKEND_PHASE_1 SPEC) — intentionally NOT changed here.
+# CI deploy (.github/workflows/deploy.yml) runs the wrangler-action with
+# `workingDirectory: engineering` + `pages deploy dist` (Option A, issue #250),
+# so engineering/functions is discovered. ADR-052 carries the correction note.
 name = "maquett"
 compatibility_date = "2026-05-18"
 pages_build_output_dir = "dist"
+
+# --- Backend Phase 2 (issue #250) -------------------------------------------
+# OpenTopography key is a SECRET — never in this file:
+#   cd engineering && npx wrangler pages secret put OPENTOPOGRAPHY_API_KEY
+#
+# R2 + KV cache bindings, commented until provisioned on the Cloudflare account.
+# The code treats missing bindings as "cache disabled" (graceful — never a hard
+# dependency), so leaving these off is safe. To enable:
+#   npx wrangler r2 bucket create maquett-elev-cache
+#   npx wrangler kv namespace create ELEV_META   # paste the printed id below
+#
+# [[r2_buckets]]
+# binding = "ELEV_CACHE"
+# bucket_name = "maquett-elev-cache"
+#
+# [[kv_namespaces]]
+# binding = "ELEV_META"
+# id = "<kv-namespace-id>"

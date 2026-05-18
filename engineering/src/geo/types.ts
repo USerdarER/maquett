@@ -123,6 +123,11 @@ export type ElevationProviderMeta = {
  *                           and ToS-restricted to non-commercial use; its
  *                           serial GET API also caps grid density on large
  *                           areas (see OPEN_METEO_MAX_GRID).
+ *   - "opentopography"    — Keyed COP30/SRTM via OpenTopography, decoded +
+ *                           resampled + cached server-side (Backend Phase 2,
+ *                           ADR-052). Needs a Pages secret key; with no key /
+ *                           any failure the client silently falls back to
+ *                           aws-terrain-tiles, so behaviour degrades to today.
  *
  * `ElevationProvider` derives from this list (see below) — there is no
  * separate union to keep in sync.
@@ -130,6 +135,7 @@ export type ElevationProviderMeta = {
 export const ELEVATION_PROVIDERS = [
   { id: "open-meteo",        label: "Open-Meteo", description: "Copernicus DEM GLO-30 (~30 m). Non-commercial; 10k req/day per IP; coarser on large areas." },
   { id: "aws-terrain-tiles", label: "AWS Tiles",  description: "Mapzen / Joerd mosaic on AWS Open Data (~30 m). Full resolution; no quota; commercial-OK." },
+  { id: "opentopography",    label: "OpenTopography", description: "Keyed COP30/SRTM via OpenTopography, decoded + cached server-side. Needs an API key; auto-falls back to AWS Tiles if unavailable." },
 ] as const satisfies readonly ElevationProviderMeta[];
 
 /**

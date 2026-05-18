@@ -25,3 +25,12 @@ export const NOMINATIM_SEARCH_URL =
   "https://nominatim.openstreetmap.org/search";
 export const NOMINATIM_REVERSE_URL =
   "https://nominatim.openstreetmap.org/reverse";
+
+// OpenTopography globaldem API (Backend Phase 2). Returns a server-side-clipped
+// GeoTIFF for the requested bbox + `demtype`. Requires `API_Key` (a Pages
+// environment secret, never committed). See BACKEND_PHASE_2/SPEC.md Step-0.
+export const OPENTOPOGRAPHY_GLOBALDEM_URL =
+  "https://portal.opentopography.org/API/globaldem";
+// Copernicus GLO-30 — clean, global, ~30 m. Overridable per request via the
+// `demtype` query param (e.g. SRTMGL1, NASADEM, or regional finer sets).
+export const OPENTOPOGRAPHY_DEFAULT_DEMTYPE = "COP30";

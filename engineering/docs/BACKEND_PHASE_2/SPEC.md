@@ -1,6 +1,6 @@
 # Backend Phase 2 — Keyed high-accuracy elevation + bbox cache
 
-**Status:** ready (not started). **Blocked on:** Backend Phase 1 shipped.
+**Status:** in progress (2026-05-18).
 **Track:** Backend — orthogonal to the sequential product phase numbering.
 **Decision record:** ADR-052 in `engineering/DECISIONS.md`; builds on ADR-051.
 **Issue:** [#250](https://github.com/USerdarER/maquett/issues/250).
@@ -37,13 +37,33 @@ silently gets exactly today's behaviour.
 The default provider stays `aws-terrain-tiles` (ADR-051). `"opentopography"` is opt-in
 via the same provider plumbing the client already has.
 
-### Raster clip path (COG + `geotiff.js`)
+### Step-0 findings — two design refinements (2026-05-18)
 
-- Source DEM stored / referenced as a Cloud-Optimized GeoTIFF.
-- `geotiff.js` HTTP **range reads** fetch only the tiles overlapping the bbox — runs in
-  the Pages Functions / Workers runtime, pure JS, no container (ADR-052).
+Implementation surfaced two corrections to the sketch above (logged here per the
+repo's "decisions documented" rule; same spirit as ADR-052's CI correction):
+
+1. **Not a COG range-read.** OpenTopography's `globaldem` API
+   (`portal.opentopography.org/API/globaldem`) takes a bbox + `demtype` + key and
+   returns a **server-side-clipped GeoTIFF** for exactly that bbox. So the path is
+   *fetch the clipped GeoTIFF (key-side, on the server) → parse the in-memory
+   buffer with `geotiff.js` `fromArrayBuffer` → resample*. HTTP range-reads only
+   matter if we self-host a global DEM COG, which this phase does not.
+2. **Fallback is client-side, not a server-side AWS re-implementation.** The
+   keyless AWS path is a tile-mosaic pipeline that lives in
+   `src/geo/awsTerrainImport.ts`. Re-implementing it in the Worker just for the
+   fallback would duplicate a lot of code. Instead the server returns a non-2xx
+   on key-unset / upstream / decode failure, and the **client** wrapper falls
+   back to the Phase-1 `aws-terrain-tiles` via-api fetcher (which itself falls
+   back to direct AWS). Reuses Phase 1's proven graceful-degradation path; keeps
+   the Worker thin.
+
+### Raster clip path (parse + resample)
+
+- Server fetches the OpenTopography-clipped GeoTIFF with the key from the env
+  binding; `geotiff.js` `fromArrayBuffer` → Float32Array raster.
 - Resample to the same adaptive `cols × rows` grid ADR-051 produces, so the
-  `ElevationGrid` handed back is shape-identical regardless of provider.
+  `ElevationGrid` handed back is shape-identical regardless of provider. The
+  resample math is pure + unit-tested (mirrors ADR-051's `bilinearSampleMosaic`).
 
 ### Cache
 
@@ -129,6 +149,31 @@ Each step ends with `npm run type-check` + `npm run build` clean.
   responses, never in `wrangler.toml`.
 
 ---
+
+## As-built (2026-05-18)
+
+**Landed (verifiable here):** `functions/_lib/cog.ts` (pure `sampleRaster` /
+`resampleRasterToGrid` + thin geotiff decode) and `functions/_lib/elevationCache.ts`
+(pure `bboxCacheKey` + best-effort R2/KV read/write), both unit-tested
+(`functions/**/*.test.ts`, vitest glob broadened). Additive
+`GET /api/elevation/opentopography` route (key from env binding; cache
+read-through → fetch clipped GeoTIFF → decode → resample → write-through; non-2xx
+on no-key/upstream/decode). Cutover: `opentopography` added to
+`ELEVATION_PROVIDERS` (auto-surfaces in MapPicker, which maps the registry),
+`fetchOpenTopographyElevationGridViaApi` in `apiClient.ts` (falls back to the
+Phase-1 keyless AWS via-api fetcher; timeouts re-thrown), orchestrator dispatcher
+branch. Default stays `aws-terrain-tiles`. **All gates green: type-check / build
+/ lint / 353 vitest (29 files); the existing geo suite untouched.**
+
+**Deferred / not verified here:**
+- *Visible attribution line.* The picker labels the provider “OpenTopography”
+  and the attribution string rides in the response payload + KV meta, but a
+  scene/StatusBar credit line is a small follow-up (licensing polish).
+- *Runtime.* `geotiff.js` decoding inside the Workers runtime (the Step-0
+  spike), the real OpenTopography key path, and R2/KV cache hits can only be
+  exercised under `wrangler pages dev` with a provisioned key + bindings — not
+  by the node-env test suite. With no key the route 503s and the client
+  silently uses keyless AWS (today’s behaviour), so the app is safe regardless.
 
 ## Out of scope (deferred to later backend phases)
 

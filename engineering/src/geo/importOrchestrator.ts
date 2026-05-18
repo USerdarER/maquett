@@ -8,6 +8,7 @@ import {
 import {
   fetchAwsTerrainElevationGridViaApi,
   fetchElevationGridViaApi,
+  fetchOpenTopographyElevationGridViaApi,
   fetchOsmDataViaApi,
 } from "./apiClient";
 import { isTimeoutError } from "./httpClient";
@@ -47,6 +48,7 @@ const ELEVATION_FETCHERS: Record<
 > = {
   "open-meteo": fetchElevationGridViaApi,
   "aws-terrain-tiles": fetchAwsTerrainElevationGridViaApi,
+  opentopography: fetchOpenTopographyElevationGridViaApi,
 };
 
 /**

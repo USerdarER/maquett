@@ -3,7 +3,7 @@ import { fetchOsmData } from "./osmImport";
 import { fetchElevationGrid } from "./elevationImport";
 import { fetchAwsTerrainElevationGrid } from "./awsTerrainImport";
 import { reverseGeocodeName } from "./reverseGeocode";
-import { isTimeoutError } from "./httpClient";
+import { fetchWithTimeout, isTimeoutError } from "./httpClient";
 import type { BBox, DetailFlags, ElevationGrid } from "./types";
 
 // Backend Phase 1 (ADR-052): try the same-origin /api proxy first, fall back to
@@ -61,6 +61,46 @@ export async function fetchAwsTerrainElevationGridViaApi(
     if (isTimeoutError(err)) throw err;
     return fetchAwsTerrainElevationGrid(bbox, cols, rows);
   }
+}
+
+// Backend Phase 2: OpenTopography is server-side + keyed. The server decodes +
+// resamples and returns a compact { width, height, data } grid. On 503 (no
+// key) / 502 (upstream/decode) / network / parse failure, fall back to the
+// Phase-1 keyless AWS via-api fetcher — so "no key" silently behaves exactly
+// like today (ADR-051 default). Timeouts re-thrown (same rule as the others).
+export async function fetchOpenTopographyElevationGridViaApi(
+  bbox: BBox,
+  cols?: number,
+  rows?: number,
+): Promise<ElevationGrid> {
+  const c = cols ?? 10;
+  const r = rows ?? 10;
+  const qs =
+    `?south=${bbox.south}&north=${bbox.north}&west=${bbox.west}` +
+    `&east=${bbox.east}&cols=${c}&rows=${r}`;
+  try {
+    const res = await fetchWithTimeout(
+      `${API_BASE}/elevation/opentopography${qs}`,
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        width: number;
+        height: number;
+        data: number[];
+      };
+      return {
+        width: json.width,
+        height: json.height,
+        data: new Float32Array(json.data),
+        bbox,
+      };
+    }
+    // non-2xx (503 no-key / 502 upstream) → fall through to keyless AWS.
+  } catch (err) {
+    if (isTimeoutError(err)) throw err;
+    // network / parse → fall through to keyless AWS.
+  }
+  return fetchAwsTerrainElevationGridViaApi(bbox, cols, rows);
 }
 
 // reverseGeocodeName is best-effort (ADR-050) — it never throws and returns
