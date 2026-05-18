@@ -166,12 +166,13 @@ out skel qt;`;
 export async function fetchOsmData(
   bbox: BBox,
   detail: DetailFlags,
+  endpoints: readonly string[] = OVERPASS_ENDPOINTS,
 ): Promise<OsmResponse> {
   const query = buildOverpassQuery(bbox, detail);
   const body = `data=${encodeURIComponent(query)}`;
   let lastError: unknown = null;
 
-  for (const url of OVERPASS_ENDPOINTS) {
+  for (const url of endpoints) {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt > 0) await sleep(3000);
       try {

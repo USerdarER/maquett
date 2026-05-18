@@ -123,8 +123,13 @@ export function bilinearSampleMosaic(
 // Tile fetch + PNG decode
 // ---------------------------------------------------------------------------
 
-async function fetchTilePng(z: number, x: number, y: number): Promise<Blob> {
-  const url = `${AWS_TERRAIN_TILES_URL}/${z}/${x}/${y}.png`;
+async function fetchTilePng(
+  z: number,
+  x: number,
+  y: number,
+  tilesBaseUrl: string = AWS_TERRAIN_TILES_URL,
+): Promise<Blob> {
+  const url = `${tilesBaseUrl}/${z}/${x}/${y}.png`;
   const res = await fetchWithTimeout(url, {
     headers: { "User-Agent": MAQUETT_USER_AGENT },
   });
@@ -176,6 +181,7 @@ async function decodeTilePng(blob: Blob): Promise<Float32Array> {
 async function fetchMosaic(
   bbox: BBox,
   z: number,
+  tilesBaseUrl: string = AWS_TERRAIN_TILES_URL,
 ): Promise<{
   mosaic: Float32Array;
   width: number;
@@ -195,7 +201,7 @@ async function fetchMosaic(
   for (let ty = yMin; ty <= yMax; ty++) {
     for (let tx = xMin; tx <= xMax; tx++) {
       jobs.push(
-        fetchTilePng(z, tx, ty)
+        fetchTilePng(z, tx, ty, tilesBaseUrl)
           .then(decodeTilePng)
           .then((heights) => ({ tx, ty, heights })),
       );
@@ -237,11 +243,16 @@ export async function fetchAwsTerrainElevationGrid(
   bbox: BBox,
   cols = 10,
   rows = 10,
+  tilesBaseUrl: string = AWS_TERRAIN_TILES_URL,
 ): Promise<ElevationGrid> {
   const t0 = performance.now();
 
   const tMosaic = performance.now();
-  const { mosaic, width, height, xMin, yMin } = await fetchMosaic(bbox, ZOOM);
+  const { mosaic, width, height, xMin, yMin } = await fetchMosaic(
+    bbox,
+    ZOOM,
+    tilesBaseUrl,
+  );
   const tileCount = (width * height) / (TILE_SIZE * TILE_SIZE);
   console.log(
     `[perf elevation] aws mosaic ${width}×${height}px (${tileCount.toFixed(0)} tiles): ${(performance.now() - tMosaic).toFixed(0)}ms`,

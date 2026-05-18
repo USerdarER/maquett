@@ -11,6 +11,7 @@ import {
 import type { BBox, DetailFlags, ElevationProvider, GenerationMode } from "../../geo/types";
 import { bboxMetres } from "../../geo/coordinateConvert";
 import { fetchWithTimeout, isTimeoutError } from "../../geo/httpClient";
+import { API_BASE } from "../../geo/apiBase";
 
 // ---------------------------------------------------------------------------
 // MapPicker
@@ -501,10 +502,23 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
         // identification Nominatim's policy asks of browser-side callers.
         // The 30 s timeout caps a hung mirror; AbortError still flows from
         // the user-cancel path (next keystroke or modal unmount).
-        const res = await fetchWithTimeout(
-          `${NOMINATIM_URL}?q=${encodeURIComponent(searchQuery)}&format=json&limit=5`,
-          { headers: { Accept: "application/json" }, signal: controller.signal },
-        );
+        const qs = `?q=${encodeURIComponent(searchQuery)}&format=json&limit=5`;
+        const reqInit = {
+          headers: { Accept: "application/json" },
+          signal: controller.signal,
+        };
+        // Try the same-origin proxy first; fall back to Nominatim direct on
+        // any failure (Backend Phase 1, ADR-052 — the proxy is optional).
+        const fetchSearch = async (): Promise<Response> => {
+          try {
+            const r = await fetchWithTimeout(`${API_BASE}/geocode${qs}`, reqInit);
+            if (r.ok) return r;
+          } catch (proxyErr) {
+            if (controller.signal.aborted) throw proxyErr;
+          }
+          return fetchWithTimeout(`${NOMINATIM_URL}${qs}`, reqInit);
+        };
+        const res = await fetchSearch();
         if (res.ok) {
           const data = (await res.json()) as NominatimResult[];
           if (!controller.signal.aborted) setSearchResults(data);

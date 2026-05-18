@@ -1,0 +1,15 @@
+# Cloudflare Pages config for local dev + Functions discovery.
+# No secrets here (OMC non-negotiable); Backend Phase 2's OpenTopography key is
+# a Pages environment secret set via `wrangler pages secret put`.
+#
+# Local dev:  cd engineering && npm run build && npx wrangler pages dev dist
+#   -> serves the built SPA AND functions/ ; GET /api/health returns { ok: true }
+#
+# NOTE: the CI deploy (.github/workflows/deploy.yml) currently runs
+# `wrangler pages deploy engineering/dist` from the repo root, which discovers
+# `./functions` relative to the repo root, NOT engineering/functions. Wiring CI
+# to pick up engineering/functions is an open decision (see issue #250 /
+# BACKEND_PHASE_1 SPEC) — intentionally NOT changed here.
+name = "maquett"
+compatibility_date = "2026-05-18"
+pages_build_output_dir = "dist"

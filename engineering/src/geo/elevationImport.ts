@@ -83,11 +83,14 @@ export function adaptiveGridSize(
 
 type OpenMeteoResponse = { elevation: Array<number | null> };
 
-async function fetchBatch(points: LatLon[]): Promise<number[]> {
+async function fetchBatch(
+  points: LatLon[],
+  elevationUrl: string = OPEN_METEO_ELEVATION_URL,
+): Promise<number[]> {
   // GET with coords rounded to 5 dp (~1 m precision) to keep URLs short.
   const lats = points.map((p) => p.lat.toFixed(5)).join(",");
   const lons = points.map((p) => p.lon.toFixed(5)).join(",");
-  const url = `${OPEN_METEO_ELEVATION_URL}?latitude=${lats}&longitude=${lons}`;
+  const url = `${elevationUrl}?latitude=${lats}&longitude=${lons}`;
   const res = await fetchWithTimeout(url, {
     headers: { "User-Agent": MAQUETT_USER_AGENT },
   });
@@ -131,6 +134,7 @@ export async function fetchElevationGrid(
   bbox: BBox,
   cols = 10,
   rows = 10,
+  elevationUrl: string = OPEN_METEO_ELEVATION_URL,
 ): Promise<ElevationGrid> {
   const t0 = performance.now();
   const points = buildSampleGrid(bbox, cols, rows);
@@ -140,7 +144,7 @@ export async function fetchElevationGrid(
   for (let i = 0; i < points.length; i += BATCH_SIZE) {
     const batch = points.slice(i, i + BATCH_SIZE);
     const tBatch = performance.now();
-    const results = await fetchBatch(batch);
+    const results = await fetchBatch(batch, elevationUrl);
     console.log(
       `[perf elevation] batch ${++batchIdx} (${batch.length} pts): ${(performance.now() - tBatch).toFixed(0)}ms`,
     );

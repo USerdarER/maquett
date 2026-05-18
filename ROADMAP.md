@@ -339,6 +339,46 @@ Per-building selectability in SketchUp comes for free: each `<node>` under the b
 
 ---
 
+## Backend track — serverless data-acquisition layer (ADR-052)
+
+An **orthogonal infrastructure track**, outside the sequential product phase numbering
+above: it removes Maquett's keyless-browser accuracy ceiling without changing the
+product. A small TypeScript + Hono backend on Cloudflare Pages Functions
+(`engineering/functions/`, co-deployed by the existing `wrangler pages deploy`). Two
+phases; specs in `engineering/docs/BACKEND_PHASE_1/SPEC.md` and
+`engineering/docs/BACKEND_PHASE_2/SPEC.md`. Spec-only until ADR-052 is accepted and a
+tracking issue is filed.
+
+### Backend Phase 1 — Proxy layer (zero behaviour change)
+
+Move every third-party call behind same-origin `/api/*` with graceful fallback to the
+current direct keyless path. Spec: `engineering/docs/BACKEND_PHASE_1/SPEC.md`.
+
+- [ ] Scaffold `functions/` + `wrangler.toml`; `wrangler pages dev` serves SPA + `/api/health`
+- [ ] Hono app + UA/timeout middleware + health route
+- [ ] `POST /api/osm` — Overpass passthrough + server-side mirror/retry
+- [ ] `GET /api/elevation` — provider dispatch passthrough (AWS default per ADR-051)
+- [ ] `GET /api/geocode` + `GET /api/reverse` — Nominatim passthroughs
+- [ ] Client `apiBase.ts` + fallback wrapper; re-point fetchers; cutover + verify
+
+### Backend Phase 2 — Keyed elevation + bbox cache
+
+Add OpenTopography (key as a Pages secret) behind `/api/elevation` + R2/KV bbox cache;
+keyless adaptive AWS (ADR-051) stays default + fallback. Spec:
+`engineering/docs/BACKEND_PHASE_2/SPEC.md`.
+
+- [ ] COG + `geotiff.js` range-read spike in `wrangler pages dev`
+- [ ] `cog.ts` clip + resample to ADR-051's adaptive grid (unit-tested)
+- [ ] OpenTopography branch + fallback ladder to keyless AWS
+- [ ] R2 read-through + KV metadata, rounded-bbox key
+- [ ] Additive `"opentopography"` provider option in client + attribution; verify
+
+**Why a separate track:** the product roadmap is a linear feature sequence; a
+data-acquisition backend is orthogonal infra that progresses independently and must
+not renumber or block product phases (ADR-052, user-confirmed).
+
+---
+
 ## Phase 4+ candidates (not scheduled)
 
 Picks once the section tool ships. Most are unblocked by the new shell. Ranked by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md` §8.
@@ -357,11 +397,11 @@ Picks once the section tool ships. Most are unblocked by the new shell. Ranked b
 
 ### Cross-cutting
 - Undo / Redo via command-pattern reducer refactor.
-- Autosave + project files (IndexedDB first, optional backend later).
+- Autosave + project files (IndexedDB first, optional backend later — would extend the **Backend track**, ADR-052).
 - Units (Metric / Imperial) global formatting layer.
 - Image upload → terrain generation (sibling of the map-selection variant already shipped).
 - AI edit assistant.
 - TS path aliases (`@/scene`, `@/editing`) once import depth hurts.
 
 ### Out-of-stack (decide later)
-- IFC / FBX / DWG exporters — need server-side conversion tooling. Defer or drop in favour of glTF / STL / DXF / PDF. (SKP no longer in this list — it routes through Collada under Phase 6 slice 2.)
+- IFC / FBX / DWG exporters — need server-side conversion tooling; if ever prioritised this would live on the **Backend track** (ADR-052). Defer or drop in favour of glTF / STL / DXF / PDF. (SKP no longer in this list — it routes through Collada under Phase 6 slice 2.)

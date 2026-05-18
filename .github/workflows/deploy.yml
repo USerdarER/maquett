@@ -27,4 +27,5 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy engineering/dist --project-name=maquett --branch=main
+          workingDirectory: engineering
+          command: pages deploy dist --project-name=maquett --branch=main

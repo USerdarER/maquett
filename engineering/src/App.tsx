@@ -137,14 +137,14 @@ function AppShell() {
         // does on the map picker, so by the time they confirm a bbox it's
         // typically already cached. See #33. The reverse-geocoder rides the
         // same lazy boundary.
-        const [{ importFromBbox }, { reverseGeocodeName }] = await Promise.all([
+        const [{ importFromBbox }, { reverseGeocodeNameViaApi }] = await Promise.all([
           import("./geo/importOrchestrator"),
-          import("./geo/reverseGeocode"),
+          import("./geo/apiClient"),
         ]);
         // Best-effort site name — kicked off before the import await so the
         // Nominatim round-trip overlaps the OSM/elevation fetches instead of
         // adding wall-clock. Never blocks or fails the import.
-        const namePromise = reverseGeocodeName(bbox).catch(() => undefined);
+        const namePromise = reverseGeocodeNameViaApi(bbox).catch(() => undefined);
         const scene = await importFromBbox(bbox, {
           onProgress: setImportStep,
           mode,
