@@ -4,14 +4,33 @@ import {
   NOMINATIM_REVERSE_URL,
   NOMINATIM_SEARCH_URL,
   OPEN_METEO_ELEVATION_URL,
+  OPENTOPOGRAPHY_DEFAULT_DEMTYPE,
+  OPENTOPOGRAPHY_GLOBALDEM_URL,
 } from "./upstreams";
 import { fetchUpstream, proxyOverpass, relay } from "./proxy";
+import { decodeGeoTiff, resampleRasterToGrid } from "./cog";
+import {
+  bboxCacheKey,
+  readCachedGrid,
+  writeCachedGrid,
+} from "./elevationCache";
 
-// Backend Phase 1 — transparent proxy. Every route forwards to the same
-// upstream the client hits today and relays the response unchanged. No caching,
-// no keys, no provider logic (those are Backend Phase 2). Scoped under /api so
-// Pages static/SPA serving is untouched.
-export const app = new Hono().basePath("/api");
+// `@cloudflare/workers-types` is global via tsconfig.functions.json, so
+// R2Bucket / KVNamespace are referenced unimported.
+type Bindings = {
+  // OpenTopography key — a Pages environment SECRET, never committed (ADR-052 /
+  // OMC non-negotiable). Absent in dev/prod until provisioned → the
+  // opentopography route 503s and the client falls back to keyless AWS.
+  OPENTOPOGRAPHY_API_KEY?: string;
+  ELEV_CACHE?: R2Bucket;
+  ELEV_META?: KVNamespace;
+};
+
+// Phase 1 routes are transparent proxies (forward + relay unchanged). Phase 2
+// adds ONE non-proxy route — /elevation/opentopography — which holds the key,
+// decodes + resamples server-side, and caches. Everything stays scoped under
+// /api so Pages static/SPA serving is untouched.
+export const app = new Hono<{ Bindings: Bindings }>().basePath("/api");
 
 app.get("/health", (c) =>
   c.json({ ok: true, service: "maquett-api", phase: 1 }),
@@ -43,6 +62,90 @@ app.get("/elevation/aws/:z/:x/:y", async (c) => {
   const y = c.req.param("y").replace(/\.png$/, "");
   const res = await fetchUpstream(`${AWS_TERRAIN_TILES_URL}/${z}/${x}/${y}.png`);
   return relay(res);
+});
+
+// GET /api/elevation/opentopography?south&north&west&east&cols&rows&demtype
+// Backend Phase 2 — the only keyed, non-proxy route. Holds the OpenTopography
+// key server-side, fetches the bbox-clipped GeoTIFF, decodes + resamples to the
+// adaptive grid, caches in R2/KV. On no-key / upstream / decode failure it
+// returns a non-2xx and the CLIENT falls back to the keyless AWS path
+// (BACKEND_PHASE_2 SPEC Step-0 refinement). The key-bearing URL is never logged.
+app.get("/elevation/opentopography", async (c) => {
+  const u = new URL(c.req.url);
+  const num = (k: string) => Number(u.searchParams.get(k));
+  const south = num("south");
+  const north = num("north");
+  const west = num("west");
+  const east = num("east");
+  const cols = num("cols");
+  const rows = num("rows");
+  const demtype =
+    u.searchParams.get("demtype") || OPENTOPOGRAPHY_DEFAULT_DEMTYPE;
+  if (
+    ![south, north, west, east, cols, rows].every((v) => Number.isFinite(v)) ||
+    cols < 2 ||
+    rows < 2
+  ) {
+    return c.json({ error: "bad bbox/grid params" }, 400);
+  }
+
+  const key = c.env.OPENTOPOGRAPHY_API_KEY;
+  if (!key) {
+    return c.json({ error: "opentopography unavailable (no key)" }, 503);
+  }
+
+  const bbox = { south, north, west, east };
+  const cacheKey = bboxCacheKey("opentopography", demtype, bbox, cols, rows);
+  const attribution = `Elevation: OpenTopography globaldem (${demtype}).`;
+
+  try {
+    const cached = await readCachedGrid(c.env.ELEV_CACHE, cacheKey);
+    if (cached) {
+      return c.json({ ...cached, attribution, cached: true });
+    }
+
+    const url =
+      `${OPENTOPOGRAPHY_GLOBALDEM_URL}?demtype=${encodeURIComponent(demtype)}` +
+      `&south=${south}&north=${north}&west=${west}&east=${east}` +
+      `&outputFormat=GTiff&API_Key=${encodeURIComponent(key)}`;
+    const res = await fetchUpstream(url);
+    if (!res.ok) {
+      // Bad / unauthorised key surfaces here as 401/403 (NOT the catch). Log
+      // status only — never `url`, it carries the API_Key.
+      console.warn(
+        `[api/elevation/opentopography] upstream error ${res.status} — serving keyless AWS fallback`,
+      );
+      return c.json(
+        { error: "opentopography upstream error", upstreamStatus: res.status },
+        502,
+      );
+    }
+    const raster = await decodeGeoTiff(await res.arrayBuffer());
+    const grid = resampleRasterToGrid(raster, bbox, cols, rows);
+    const payload = { width: cols, height: rows, data: Array.from(grid) };
+
+    await writeCachedGrid(
+      c.env.ELEV_CACHE,
+      c.env.ELEV_META,
+      cacheKey,
+      payload,
+      {
+        ts: Date.now(),
+        provider: "opentopography",
+        demtype,
+        attribution,
+      },
+    );
+
+    return c.json({ ...payload, attribution, cached: false });
+  } catch (err) {
+    // Decode/resample/network failure (incl. a missing nodejs_compat flag
+    // breaking geotiff.js). Log `err` + static context only — never `url`,
+    // it carries the API_Key. Without this the failure is invisible: the
+    // client falls back to keyless AWS and Phase 2 looks "working".
+    console.error("[api/elevation/opentopography] clip failed — serving keyless AWS fallback", err);
+    return c.json({ error: "opentopography clip failed" }, 502);
+  }
 });
 
 // GET /api/geocode — Nominatim /search passthrough (forward geocoding).

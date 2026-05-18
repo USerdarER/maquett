@@ -42,7 +42,7 @@ export default defineConfig({
   // tests arrive (Phase 4), switch this to `jsdom` and add the deps then.
   // See #62.
   test: {
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'functions/**/*.test.ts'],
     environment: 'node',
     globals: false,
     coverage: {

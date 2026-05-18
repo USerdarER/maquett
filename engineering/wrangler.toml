@@ -5,11 +5,43 @@
 # Local dev:  cd engineering && npm run build && npx wrangler pages dev dist
 #   -> serves the built SPA AND functions/ ; GET /api/health returns { ok: true }
 #
-# NOTE: the CI deploy (.github/workflows/deploy.yml) currently runs
-# `wrangler pages deploy engineering/dist` from the repo root, which discovers
-# `./functions` relative to the repo root, NOT engineering/functions. Wiring CI
-# to pick up engineering/functions is an open decision (see issue #250 /
-# BACKEND_PHASE_1 SPEC) — intentionally NOT changed here.
+# CI deploy (.github/workflows/deploy.yml) runs the wrangler-action with
+# `workingDirectory: engineering` + `pages deploy dist` (Option A, issue #250),
+# so engineering/functions is discovered. ADR-052 carries the correction note.
 name = "maquett"
 compatibility_date = "2026-05-18"
+# geotiff.js (Backend Phase 2, functions/_lib/cog.ts) pulls Node built-ins
+# (Buffer + zlib/pako for DEFLATE-compressed GeoTIFFs). Without this flag the
+# OpenTopography decode throws a cryptic import/runtime error that the route's
+# catch turns into a 502 → the client silently serves the keyless AWS fallback,
+# i.e. Phase 2 looks "working" while never actually running. compatibility_date
+# is ≥ 2024-09-23 so nodejs_compat_v2 is auto-enabled.
+compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = "dist"
+
+# --- Backend Phase 2 (issue #250) -------------------------------------------
+# OpenTopography key is a SECRET — never in this file:
+#   cd engineering && npx wrangler pages secret put OPENTOPOGRAPHY_API_KEY
+#
+# R2 + KV cache bindings — DELIBERATELY LEFT COMMENTED until the resources are
+# provisioned on the Cloudflare account. Do NOT uncomment with the placeholder
+# `id` below: a placeholder KV id passes `wrangler pages dev` (local sim) but
+# FAILS `wrangler pages deploy` validation — and that deploy runs in CI on every
+# merge to main, so an active placeholder binding breaks production deploys.
+#
+# The cache is a pure optimisation: readCachedGrid/writeCachedGrid no-op when the
+# binding is undefined (functions/_lib/elevationCache.ts), so with these off the
+# OpenTopography path still fully runs (every request is just a cache miss —
+# enough to verify the geotiff decode end to end). Enable only when ready:
+#   1. npx wrangler r2 bucket create maquett-elev-cache
+#   2. npx wrangler kv namespace create ELEV_META   # copy the printed id
+#   3. uncomment both blocks AND replace <kv-namespace-id> with the real id
+#   4. then a deploy with these active will validate
+#
+# [[r2_buckets]]
+# binding = "ELEV_CACHE"
+# bucket_name = "maquett-elev-cache"
+#
+# [[kv_namespaces]]
+# binding = "ELEV_META"
+# id = "<kv-namespace-id>"
