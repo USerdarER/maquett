@@ -110,6 +110,11 @@ app.get("/elevation/opentopography", async (c) => {
       `&outputFormat=GTiff&API_Key=${encodeURIComponent(key)}`;
     const res = await fetchUpstream(url);
     if (!res.ok) {
+      // Bad / unauthorised key surfaces here as 401/403 (NOT the catch). Log
+      // status only — never `url`, it carries the API_Key.
+      console.warn(
+        `[api/elevation/opentopography] upstream error ${res.status} — serving keyless AWS fallback`,
+      );
       return c.json(
         { error: "opentopography upstream error", upstreamStatus: res.status },
         502,
@@ -133,7 +138,12 @@ app.get("/elevation/opentopography", async (c) => {
     );
 
     return c.json({ ...payload, attribution, cached: false });
-  } catch {
+  } catch (err) {
+    // Decode/resample/network failure (incl. a missing nodejs_compat flag
+    // breaking geotiff.js). Log `err` + static context only — never `url`,
+    // it carries the API_Key. Without this the failure is invisible: the
+    // client falls back to keyless AWS and Phase 2 looks "working".
+    console.error("[api/elevation/opentopography] clip failed — serving keyless AWS fallback", err);
     return c.json({ error: "opentopography clip failed" }, 502);
   }
 });

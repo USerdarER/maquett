@@ -95,10 +95,19 @@ export async function fetchOpenTopographyElevationGridViaApi(
         bbox,
       };
     }
-    // non-2xx (503 no-key / 502 upstream) → fall through to keyless AWS.
+    // non-2xx (503 no-key / 502 upstream/decode) → fall through to keyless AWS.
+    // Without this line the degrade is silent: you'd get AWS terrain with no
+    // signal that the keyed higher-accuracy provider didn't run.
+    console.warn(
+      `[elevation] OpenTopography unavailable (HTTP ${res.status}) — using keyless AWS Terrain Tiles fallback`,
+    );
   } catch (err) {
     if (isTimeoutError(err)) throw err;
-    // network / parse → fall through to keyless AWS.
+    // network / parse → fall through to keyless AWS (same visibility note).
+    console.warn(
+      "[elevation] OpenTopography request failed — using keyless AWS Terrain Tiles fallback",
+      err,
+    );
   }
   return fetchAwsTerrainElevationGridViaApi(bbox, cols, rows);
 }
