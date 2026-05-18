@@ -75,6 +75,9 @@ export async function fetchOpenTopographyElevationGridViaApi(
 ): Promise<ElevationGrid> {
   const c = cols ?? 10;
   const r = rows ?? 10;
+  // `demtype` is intentionally NOT sent: it stays a server-side/API capability
+  // defaulting to COP30 (BACKEND_PHASE_3 SPEC decision — no UI selector, no
+  // user need). Omission is deliberate, not an oversight.
   const qs =
     `?south=${bbox.south}&north=${bbox.north}&west=${bbox.west}` +
     `&east=${bbox.east}&cols=${c}&rows=${r}`;

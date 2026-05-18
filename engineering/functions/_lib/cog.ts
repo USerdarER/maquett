@@ -28,6 +28,23 @@ export type GridBBox = {
 };
 
 /**
+ * Map one raw DEM sample to a usable elevation. Raw DEMs encode voids / ocean
+ * as a sentinel — the file's declared GDAL_NODATA, or the universal -9999 /
+ * -32768 — which must NOT survive as a -9999 m cliff in the scene. Maquett is a
+ * massing tool: a void is flat sea level (0 m), the predictable choice that
+ * matches what the keyless paths already produce. Void *interpolation* is
+ * deliberately out of scope (BACKEND_PHASE_3 SPEC). Pure.
+ */
+export function sanitizeElevation(v: number, nodata: number | null): number {
+  if (typeof v !== "number" || !Number.isFinite(v)) return 0;
+  if (nodata !== null && v === nodata) return 0;
+  // -9999 / -32768 are the universal void sentinels; no surface DEM Maquett
+  // imports goes near -9999 m (deepest land ≈ -430 m), so this is a safe floor.
+  if (v <= -9999) return 0;
+  return v;
+}
+
+/**
  * Bilinear-sample the source raster at a lon/lat. Pixel (0,0) is the raster's
  * top-left = (west, north); rows increase southward. Out-of-range clamps to the
  * nearest edge. Pure.
@@ -97,12 +114,12 @@ export async function decodeGeoTiff(buf: ArrayBuffer): Promise<DecodedRaster> {
     number,
     number,
   ];
+  const nodata = image.getGDALNoData();
   const bands = await image.readRasters({ interleave: true });
   const src = bands as unknown as ArrayLike<number>;
   const raster = new Float32Array(width * height);
   for (let i = 0; i < raster.length; i++) {
-    const v = src[i];
-    raster[i] = typeof v === "number" && Number.isFinite(v) ? v : 0;
+    raster[i] = sanitizeElevation(src[i], nodata);
   }
   return { raster, width, height, bbox: [w, s, e, n] };
 }

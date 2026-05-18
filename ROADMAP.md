@@ -344,22 +344,22 @@ Per-building selectability in SketchUp comes for free: each `<node>` under the b
 An **orthogonal infrastructure track**, outside the sequential product phase numbering
 above: it removes Maquett's keyless-browser accuracy ceiling without changing the
 product. A small TypeScript + Hono backend on Cloudflare Pages Functions
-(`engineering/functions/`, co-deployed by the existing `wrangler pages deploy`). Two
-phases; specs in `engineering/docs/BACKEND_PHASE_1/SPEC.md` and
-`engineering/docs/BACKEND_PHASE_2/SPEC.md`. Spec-only until ADR-052 is accepted and a
-tracking issue is filed.
+(`engineering/functions/`, co-deployed by the existing `wrangler pages deploy`). Specs
+in `engineering/docs/BACKEND_PHASE_{1,2,3}/SPEC.md`. Phases 1 + 2 shipped
+([#251](https://github.com/USerdarER/maquett/pull/251),
+[#253](https://github.com/USerdarER/maquett/pull/253)); Phase 3 (hardening) in progress.
 
 ### Backend Phase 1 — Proxy layer (zero behaviour change)
 
 Move every third-party call behind same-origin `/api/*` with graceful fallback to the
 current direct keyless path. Spec: `engineering/docs/BACKEND_PHASE_1/SPEC.md`.
 
-- [ ] Scaffold `functions/` + `wrangler.toml`; `wrangler pages dev` serves SPA + `/api/health`
-- [ ] Hono app + UA/timeout middleware + health route
-- [ ] `POST /api/osm` — Overpass passthrough + server-side mirror/retry
-- [ ] `GET /api/elevation` — provider dispatch passthrough (AWS default per ADR-051)
-- [ ] `GET /api/geocode` + `GET /api/reverse` — Nominatim passthroughs
-- [ ] Client `apiBase.ts` + fallback wrapper; re-point fetchers; cutover + verify
+- [x] Scaffold `functions/` + `wrangler.toml`; `wrangler pages dev` serves SPA + `/api/health`
+- [x] Hono app + UA/timeout middleware + health route
+- [x] `POST /api/osm` — Overpass passthrough + server-side mirror/retry
+- [x] `GET /api/elevation` — provider dispatch passthrough (AWS default per ADR-051)
+- [x] `GET /api/geocode` + `GET /api/reverse` — Nominatim passthroughs
+- [x] Client `apiBase.ts` + fallback wrapper; re-point fetchers; cutover + verify
 
 ### Backend Phase 2 — Keyed elevation + bbox cache
 
@@ -367,11 +367,22 @@ Add OpenTopography (key as a Pages secret) behind `/api/elevation` + R2/KV bbox 
 keyless adaptive AWS (ADR-051) stays default + fallback. Spec:
 `engineering/docs/BACKEND_PHASE_2/SPEC.md`.
 
-- [ ] COG + `geotiff.js` range-read spike in `wrangler pages dev`
-- [ ] `cog.ts` clip + resample to ADR-051's adaptive grid (unit-tested)
-- [ ] OpenTopography branch + fallback ladder to keyless AWS
-- [ ] R2 read-through + KV metadata, rounded-bbox key
-- [ ] Additive `"opentopography"` provider option in client + attribution; verify
+- [x] COG + `geotiff.js` range-read spike in `wrangler pages dev`
+- [x] `cog.ts` clip + resample to ADR-051's adaptive grid (unit-tested)
+- [x] OpenTopography branch + fallback ladder to keyless AWS
+- [x] R2 read-through + KV metadata, rounded-bbox key
+- [x] Additive `"opentopography"` provider option in client + attribution; verify
+
+### Backend Phase 3 — Elevation hardening (data quality + cache durability + testability)
+
+Harden the Phase 2 surface from the PR #253 review: no new route/provider. Spec:
+`engineering/docs/BACKEND_PHASE_3/SPEC.md`.
+
+- [ ] DEM nodata/sentinel → 0 m (sea level) in `cog.ts` decode (unit-tested)
+- [ ] Cache payload quantised to cm; locked on-disk format
+- [ ] KV-gated freshness with 30-day TTL (`meta` becomes a read field)
+- [ ] Extract pure `parseElevationQuery` / `buildGlobaldemUrl` + unit tests
+- [ ] `demtype` decision documented (server-side default, no UI); verify
 
 **Why a separate track:** the product roadmap is a linear feature sequence; a
 data-acquisition backend is orthogonal infra that progresses independently and must

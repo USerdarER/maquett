@@ -11,9 +11,11 @@ import { fetchUpstream, proxyOverpass, relay } from "./proxy";
 import { decodeGeoTiff, resampleRasterToGrid } from "./cog";
 import {
   bboxCacheKey,
+  quantiseGrid,
   readCachedGrid,
   writeCachedGrid,
 } from "./elevationCache";
+import { buildGlobaldemUrl, parseElevationQuery } from "./elevationQuery";
 
 // `@cloudflare/workers-types` is global via tsconfig.functions.json, so
 // R2Bucket / KVNamespace are referenced unimported.
@@ -71,43 +73,39 @@ app.get("/elevation/aws/:z/:x/:y", async (c) => {
 // returns a non-2xx and the CLIENT falls back to the keyless AWS path
 // (BACKEND_PHASE_2 SPEC Step-0 refinement). The key-bearing URL is never logged.
 app.get("/elevation/opentopography", async (c) => {
-  const u = new URL(c.req.url);
-  const num = (k: string) => Number(u.searchParams.get(k));
-  const south = num("south");
-  const north = num("north");
-  const west = num("west");
-  const east = num("east");
-  const cols = num("cols");
-  const rows = num("rows");
-  const demtype =
-    u.searchParams.get("demtype") || OPENTOPOGRAPHY_DEFAULT_DEMTYPE;
-  if (
-    ![south, north, west, east, cols, rows].every((v) => Number.isFinite(v)) ||
-    cols < 2 ||
-    rows < 2
-  ) {
+  const q = parseElevationQuery(
+    new URL(c.req.url).searchParams,
+    OPENTOPOGRAPHY_DEFAULT_DEMTYPE,
+  );
+  if (!q) {
     return c.json({ error: "bad bbox/grid params" }, 400);
   }
+  const { bbox, cols, rows, demtype } = q;
 
   const key = c.env.OPENTOPOGRAPHY_API_KEY;
   if (!key) {
     return c.json({ error: "opentopography unavailable (no key)" }, 503);
   }
 
-  const bbox = { south, north, west, east };
   const cacheKey = bboxCacheKey("opentopography", demtype, bbox, cols, rows);
   const attribution = `Elevation: OpenTopography globaldem (${demtype}).`;
 
   try {
-    const cached = await readCachedGrid(c.env.ELEV_CACHE, cacheKey);
+    const cached = await readCachedGrid(
+      c.env.ELEV_CACHE,
+      c.env.ELEV_META,
+      cacheKey,
+    );
     if (cached) {
       return c.json({ ...cached, attribution, cached: true });
     }
 
-    const url =
-      `${OPENTOPOGRAPHY_GLOBALDEM_URL}?demtype=${encodeURIComponent(demtype)}` +
-      `&south=${south}&north=${north}&west=${west}&east=${east}` +
-      `&outputFormat=GTiff&API_Key=${encodeURIComponent(key)}`;
+    const url = buildGlobaldemUrl(
+      OPENTOPOGRAPHY_GLOBALDEM_URL,
+      demtype,
+      bbox,
+      key,
+    );
     const res = await fetchUpstream(url);
     if (!res.ok) {
       // Bad / unauthorised key surfaces here as 401/403 (NOT the catch). Log
@@ -122,7 +120,7 @@ app.get("/elevation/opentopography", async (c) => {
     }
     const raster = await decodeGeoTiff(await res.arrayBuffer());
     const grid = resampleRasterToGrid(raster, bbox, cols, rows);
-    const payload = { width: cols, height: rows, data: Array.from(grid) };
+    const payload = { width: cols, height: rows, data: quantiseGrid(grid) };
 
     await writeCachedGrid(
       c.env.ELEV_CACHE,

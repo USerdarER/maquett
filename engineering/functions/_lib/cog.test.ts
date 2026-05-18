@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   resampleRasterToGrid,
   sampleRaster,
+  sanitizeElevation,
   type DecodedRaster,
 } from "./cog";
 
@@ -14,6 +15,32 @@ const R: DecodedRaster = {
   height: 2,
   bbox: [0, 0, 1, 1],
 };
+
+describe("sanitizeElevation", () => {
+  it("passes valid elevations through unchanged (incl. real below-sea land)", () => {
+    expect(sanitizeElevation(123.45, null)).toBe(123.45);
+    expect(sanitizeElevation(0, null)).toBe(0);
+    expect(sanitizeElevation(-430, null)).toBe(-430); // Dead Sea shore — valid
+  });
+
+  it("maps the file's declared GDAL_NODATA to 0", () => {
+    expect(sanitizeElevation(-32767, -32767)).toBe(0);
+    expect(sanitizeElevation(3.4028235e38, 3.4028235e38)).toBe(0); // float max sentinel
+    expect(sanitizeElevation(50, -32767)).toBe(50); // non-nodata value survives
+  });
+
+  it("maps the universal -9999 / -32768 sentinels to 0 even with no declared nodata", () => {
+    expect(sanitizeElevation(-9999, null)).toBe(0);
+    expect(sanitizeElevation(-32768, null)).toBe(0);
+    expect(sanitizeElevation(-12345, null)).toBe(0);
+  });
+
+  it("coerces non-finite samples to 0", () => {
+    expect(sanitizeElevation(NaN, null)).toBe(0);
+    expect(sanitizeElevation(Infinity, null)).toBe(0);
+    expect(sanitizeElevation(-Infinity, null)).toBe(0);
+  });
+});
 
 describe("sampleRaster", () => {
   it("returns the exact corner values", () => {
