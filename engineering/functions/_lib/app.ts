@@ -154,9 +154,12 @@ app.get("/elevation/opentopography", async (c) => {
 // GET /api/buildings/overture?south&north&west&east
 // Backend Phase 4 — keyless: HTTP-range-reads Overture's public buildings
 // PMTiles, decodes the covering MVT tiles, clips to the bbox, returns a compact
-// feature list. On ANY failure the CLIENT falls back to OSM (the orchestrator
-// fetches OSM in parallel, so the fallback is zero-cost). No key; nothing
-// sensitive to log — the console.error mirrors Phase 3's observability rule.
+// feature list. Backend Phase 6 — the SAME tile pass also reads the
+// `building_part` layer (Simple-3D stacked massing) and returns it as the
+// additive `parts` field; `features` + `count` are unchanged so a Phase-4
+// client keeps working. On ANY failure the CLIENT falls back to OSM (the
+// orchestrator fetches OSM in parallel, so the fallback is zero-cost). No key;
+// nothing sensitive to log — the console.error mirrors Phase 3's observability rule.
 app.get("/buildings/overture", async (c) => {
   const u = new URL(c.req.url);
   const num = (k: string) => Number(u.searchParams.get(k));
@@ -168,10 +171,16 @@ app.get("/buildings/overture", async (c) => {
     return c.json({ error: "bad bbox params" }, 400);
   }
   try {
-    const features = await fetchOvertureBuildings({ south, north, west, east });
+    const { buildings, parts } = await fetchOvertureBuildings({
+      south,
+      north,
+      west,
+      east,
+    });
     return c.json({
-      features,
-      count: features.length,
+      features: buildings,
+      parts,
+      count: buildings.length,
       attribution: "Buildings: Overture Maps.",
     });
   } catch (err) {

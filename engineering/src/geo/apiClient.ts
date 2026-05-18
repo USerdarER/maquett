@@ -4,7 +4,10 @@ import { fetchElevationGrid } from "./elevationImport";
 import { fetchAwsTerrainElevationGrid } from "./awsTerrainImport";
 import { reverseGeocodeName } from "./reverseGeocode";
 import { fetchWithTimeout, isTimeoutError } from "./httpClient";
-import type { OvertureBuildingFeature } from "./overtureImport";
+import type {
+  OvertureBuildingFeature,
+  OvertureBuildingPartFeature,
+} from "./overtureImport";
 import type { OvertureRoadFeature } from "./overtureRoadsImport";
 import type { OvertureAreaFeature } from "./overtureLandscapeImport";
 import type { OvertureWallFeature } from "./overtureWallsImport";
@@ -124,16 +127,22 @@ export async function fetchOpenTopographyElevationGridViaApi(
 // EVERY failure (incl. timeout) and falls back to the OSM building stream,
 // which it has already fetched in parallel — so the fallback is zero-cost and
 // blocking the whole import on a slow Overture read would be strictly worse.
-export async function fetchOvertureBuildingsViaApi(
-  bbox: BBox,
-): Promise<OvertureBuildingFeature[]> {
+export async function fetchOvertureBuildingsViaApi(bbox: BBox): Promise<{
+  features: OvertureBuildingFeature[];
+  parts: OvertureBuildingPartFeature[];
+}> {
   const qs =
     `?south=${bbox.south}&north=${bbox.north}` +
     `&west=${bbox.west}&east=${bbox.east}`;
   const res = await fetchWithTimeout(`${API_BASE}/buildings/overture${qs}`);
   if (!res.ok) throw new Error(`overture buildings HTTP ${res.status}`);
-  const json = (await res.json()) as { features: OvertureBuildingFeature[] };
-  return json.features;
+  // `parts` is the Phase 6 additive field; default to [] so a response from a
+  // pre-Phase-6 server (or a part-less bbox) still yields the Phase 4 result.
+  const json = (await res.json()) as {
+    features: OvertureBuildingFeature[];
+    parts?: OvertureBuildingPartFeature[];
+  };
+  return { features: json.features, parts: json.parts ?? [] };
 }
 
 // Backend Phase 5 (ADR-052): keyless server-side Overture roads. Same contract

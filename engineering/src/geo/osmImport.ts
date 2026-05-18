@@ -462,8 +462,10 @@ const TOWER_TAG_VALUES = new Set(["tower", "obelisk", "chimney"]);
 /**
  * Standard ray-casting point-in-polygon for world XZ coordinates.
  * Polygon is open (last vertex != first); we close it implicitly.
+ * Exported for the shared `assembleParentsAndParts` cover-test (also used by
+ * the Overture building_part path — BACKEND_PHASE_6 SPEC).
  */
-function pointInRing(px: number, pz: number, ring: Array<[number, number]>): boolean {
+export function pointInRing(px: number, pz: number, ring: Array<[number, number]>): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [xi, zi] = ring[i];
@@ -476,7 +478,15 @@ function pointInRing(px: number, pz: number, ring: Array<[number, number]>): boo
   return inside;
 }
 
-type ParentCandidate = { building: Building; bbox: [number, number, number, number] };
+/**
+ * A parent building outline + its world-XZ AABB, fed to the shared
+ * `assembleParentsAndParts` cover-test. Exported so the Overture
+ * `building_part` path produces the identical input shape (BACKEND_PHASE_6).
+ */
+export type ParentCandidate = {
+  building: Building;
+  bbox: [number, number, number, number];
+};
 
 /**
  * Convert an Overpass response to Maquett Building objects.
@@ -620,19 +630,39 @@ export function osmFeaturesToBuildings(
     }
   }
 
-  // Cover test: drop parents whose bbox contains any part centroid AND whose
-  // polygon also contains it. Bbox pre-filter keeps this O(P + B) on average.
-  // Name propagation: when the parent is dropped, propagate its `name` to
-  // any part whose centroid lands inside the parent's BBOX — looser than
-  // the polygon test by design. Some landmark envelopes (Eiffel Tower:
-  // 129-vertex outline tracing tightly around the 4 legs, hollow center)
-  // have parts whose centroids sit in the bbox but outside the polygon —
-  // the leg-skirts spanning the central cavity. The strict pointInRing
-  // test misses them and they fall back to `Building #N`. Bbox containment
-  // catches them. We still use the polygon test to GATE the drop (so we
-  // don't drop a parent whose bbox merely brushes an unrelated part), but
-  // once the parent is confirmed covered, every part inside its bbox is
-  // assumed to belong to it.
+  // Shared cover-test + name propagation — factored so the Overture
+  // building_part path runs the IDENTICAL logic (the subtle Eiffel
+  // bbox-vs-polygon nuance cannot diverge — BACKEND_PHASE_6 SPEC). Behaviour
+  // is unchanged from the inlined version (guarded by the Eiffel/Test-Tower
+  // regression test in osmImport.test.ts).
+  return assembleParentsAndParts(parents, parts);
+}
+
+/**
+ * Cover-test + parent-name propagation, shared by the OSM and Overture
+ * building/`building:part` paths.
+ *
+ * Drop parents whose bbox contains any part centroid AND whose polygon also
+ * contains it. Bbox pre-filter keeps this O(P + B) on average. Name
+ * propagation: when the parent is dropped, propagate its `name` to any part
+ * whose centroid lands inside the parent's BBOX — looser than the polygon test
+ * by design. Some landmark envelopes (Eiffel Tower: 129-vertex outline tracing
+ * tightly around the 4 legs, hollow center) have parts whose centroids sit in
+ * the bbox but outside the polygon — the leg-skirts spanning the central
+ * cavity. The strict pointInRing test misses them and they fall back to
+ * `Building #N`. Bbox containment catches them. We still use the polygon test
+ * to GATE the drop (so we don't drop a parent whose bbox merely brushes an
+ * unrelated part), but once the parent is confirmed covered, every part inside
+ * its bbox is assumed to belong to it.
+ *
+ * Pure except it mutates `parts[i].name` in place to propagate the parent
+ * name (the established semantics — the caller owns freshly-built parts).
+ * Returns `[...uncoveredParents, ...parts]`.
+ */
+export function assembleParentsAndParts(
+  parents: ParentCandidate[],
+  parts: Building[],
+): Building[] {
   const partsCentroids = parts.map((p) => [p.x, p.z] as const);
   const uncoveredParents: Building[] = [];
   for (const parent of parents) {
