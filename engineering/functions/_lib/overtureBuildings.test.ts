@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   extractOvertureFeatures,
+  extractOvertureParts,
   ringIntersectsBbox,
 } from "./overtureBuildings";
 
@@ -56,6 +57,67 @@ describe("extractOvertureFeatures", () => {
       extractOvertureFeatures(
         { type: "Polygon", coordinates: [[[0, 0], [1, 1]]] },
         {},
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("extractOvertureParts", () => {
+  it("maps a Polygon with height/min_height/num_floors/roof_shape/roof_height/name", () => {
+    const out = extractOvertureParts(
+      { type: "Polygon", coordinates: [square] },
+      {
+        height: 57.63,
+        min_height: 4,
+        num_floors: 12,
+        roof_shape: "dome",
+        roof_height: 8,
+        name: "Pilier Nord",
+      },
+    );
+    expect(out).toEqual([
+      {
+        ring: [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 0],
+        ],
+        height: 57.63,
+        minHeight: 4,
+        numFloors: 12,
+        roofShape: "dome",
+        roofHeight: 8,
+        name: "Pilier Nord",
+      },
+    ]);
+  });
+
+  it("emits one part per polygon of a MultiPolygon", () => {
+    const out = extractOvertureParts(
+      { type: "MultiPolygon", coordinates: [[square], [square]] },
+      { height: 20 },
+    );
+    expect(out.length).toBe(2);
+    expect(out[0].height).toBe(20);
+    expect(out[0].minHeight).toBeUndefined();
+  });
+
+  it("ignores non-positive height / min_height and falls back to @name", () => {
+    const out = extractOvertureParts(
+      { type: "Polygon", coordinates: [square] },
+      { height: 0, min_height: -3, "@name": "Skirt" },
+    );
+    expect(out[0].height).toBeUndefined();
+    expect(out[0].minHeight).toBeUndefined();
+    expect(out[0].name).toBe("Skirt");
+  });
+
+  it("drops part rings with fewer than 3 vertices", () => {
+    expect(
+      extractOvertureParts(
+        { type: "Polygon", coordinates: [[[0, 0], [1, 1]]] },
+        { height: 10 },
       ),
     ).toEqual([]);
   });

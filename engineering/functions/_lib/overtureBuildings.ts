@@ -15,6 +15,31 @@ export type OvertureBuildingFeature = {
   name?: string;
 };
 
+/**
+ * The compact building-PART feature the /api/buildings/overture route returns
+ * ALONGSIDE `features`. Overture's buildings theme carries a separate
+ * `building_part` feature type — Simple-3D-style stacked massing, the analogue
+ * of OSM `building:part` (ADR-043). `height` is the top above ground,
+ * `minHeight` the bottom; the client extrudes the difference and runs the same
+ * spatial cover-test the OSM path uses (BACKEND_PHASE_6 SPEC).
+ */
+export type OvertureBuildingPartFeature = {
+  /** Outer ring, lon/lat (WGS84). */
+  ring: [number, number][];
+  /** Metres to the top of the part above ground, when carried. */
+  height?: number;
+  /** Metres to the bottom of the part above ground (Simple-3D `min_height`). */
+  minHeight?: number;
+  /** Part floor count, when carried (height fallback). */
+  numFloors?: number;
+  /** Raw Overture `roof_shape` string — the client maps the cone family. */
+  roofShape?: string;
+  /** Roof cap height in metres, when carried. */
+  roofHeight?: number;
+  /** Primary name, when present (rare on parts). */
+  name?: string;
+};
+
 /** Minimal GeoJSON geometry shape (avoids a hard @types/geojson dependency). */
 export type MinimalGeometry = {
   type: string;
@@ -63,6 +88,41 @@ export function extractOvertureFeatures(
   const base = { height, numFloors, name };
 
   const out: OvertureBuildingFeature[] = [];
+  if (geometry.type === "Polygon") {
+    const ring = toRing((geometry.coordinates as unknown[])?.[0]);
+    if (ring) out.push({ ring, ...base });
+  } else if (geometry.type === "MultiPolygon") {
+    for (const poly of (geometry.coordinates as unknown[]) ?? []) {
+      const ring = toRing((poly as unknown[])?.[0]);
+      if (ring) out.push({ ring, ...base });
+    }
+  }
+  return out;
+}
+
+/**
+ * Extract outer-ring building-PART feature(s) from one MVT `building_part`
+ * feature's GeoJSON. Same Polygon/MultiPolygon → outer-ring(s) shape as
+ * `extractOvertureFeatures` (holes dropped — v1 footprint massing). Overture
+ * property names (`height`, `min_height`, `num_floors`, `roof_shape`,
+ * `roof_height`, `name`/`@name`) are read defensively; the exact tile property
+ * keys + the `building_part` layer name are confirmed in the runtime spike.
+ * Pure. `min_height` is read via `num` (0 / absent both → undefined → the
+ * client treats it as ground level, `baseY = 0`).
+ */
+export function extractOvertureParts(
+  geometry: MinimalGeometry,
+  props: Record<string, unknown>,
+): OvertureBuildingPartFeature[] {
+  const height = num(props.height);
+  const minHeight = num(props.min_height);
+  const numFloors = num(props.num_floors);
+  const roofShape = str(props.roof_shape);
+  const roofHeight = num(props.roof_height);
+  const name = str(props.name) ?? str(props["@name"]);
+  const base = { height, minHeight, numFloors, roofShape, roofHeight, name };
+
+  const out: OvertureBuildingPartFeature[] = [];
   if (geometry.type === "Polygon") {
     const ring = toRing((geometry.coordinates as unknown[])?.[0]);
     if (ring) out.push({ ring, ...base });

@@ -345,13 +345,14 @@ An **orthogonal infrastructure track**, outside the sequential product phase num
 above: it removes Maquett's keyless-browser accuracy ceiling without changing the
 product. A small TypeScript + Hono backend on Cloudflare Pages Functions
 (`engineering/functions/`, co-deployed by the existing `wrangler pages deploy`). Specs
-in `engineering/docs/BACKEND_PHASE_{1,2,3,4,5}/SPEC.md`. Phases 1–4 shipped
+in `engineering/docs/BACKEND_PHASE_{1,2,3,4,5,6}/SPEC.md`. Phases 1–5 shipped
 ([#251](https://github.com/USerdarER/maquett/pull/251),
 [#253](https://github.com/USerdarER/maquett/pull/253),
 [#255](https://github.com/USerdarER/maquett/pull/255),
 [#257](https://github.com/USerdarER/maquett/pull/257); release bump
-[#260](https://github.com/USerdarER/maquett/pull/260)); Phase 5 (Overture as a
-full import source) in progress.
+[#260](https://github.com/USerdarER/maquett/pull/260);
+[#262](https://github.com/USerdarER/maquett/pull/262)); Phase 6 (Overture
+`building_part` / Simple-3D assembly) in progress.
 
 ### Backend Phase 1 — Proxy layer (zero behaviour change)
 
@@ -412,6 +413,22 @@ the gap, per-layer OSM fallback). Spec: `engineering/docs/BACKEND_PHASE_5/SPEC.m
 - [x] `GET /api/roads/overture` + `GET /api/base/overture` (one base pass → landscape+walls)
 - [x] Pure client converters `overture{Roads,Landscape,Walls}Import.ts` + OSM-fallback fetchers
 - [x] Registry rename `BUILDING_PROVIDERS`→`MAP_SOURCES`; orchestrator per-layer dispatch; verify
+
+### Backend Phase 6 — Overture `building_part` / Simple-3D assembly
+
+Under Overture, landmarks (Blue Mosque, Hagia Sophia, Eiffel) rendered as flat
+~3-storey boxes — the Overture path did no Simple-3D parent/part assembly (Phase
+4 deferred it). Read the `building_part` MVT layer from the **same**
+`buildings.pmtiles` (one extra visitor, same tile pass) and assemble it through
+the OSM cover-test, factored into a shared pure helper. Pure data-path change —
+the renderer already supports `baseY` + explicit `height`. Spec:
+`engineering/docs/BACKEND_PHASE_6/SPEC.md`.
+
+- [x] `extractOvertureParts` (pure) + node-vitest cases (mirror `extractOvertureFeatures`)
+- [x] `fetchOvertureBuildings` reads `building` + `building_part` in one pass → `{buildings, parts}`
+- [x] `GET /api/buildings/overture` returns the additive `parts` field
+- [x] Factor `assembleParentsAndParts` (shared OSM/Overture cover-test; OSM regression-guarded)
+- [x] `overtureFeaturesToBuildings(features, parts, proj)` assembles parts; apiClient + orchestrator threaded; verify
 
 **Why a separate track:** the product roadmap is a linear feature sequence; a
 data-acquisition backend is orthogonal infra that progresses independently and must

@@ -17,6 +17,7 @@ import {
 import {
   overtureFeaturesToBuildings,
   type OvertureBuildingFeature,
+  type OvertureBuildingPartFeature,
 } from "./overtureImport";
 import {
   overtureFeaturesToRoadPaths,
@@ -230,8 +231,10 @@ export async function importFromBbox(
         })
       : Promise.resolve(null);
 
-  const overtureBuildingsPromise: Promise<OvertureBuildingFeature[] | null> =
-    overtureLayer("buildings", fetchOvertureBuildingsViaApi);
+  const overtureBuildingsPromise: Promise<{
+    features: OvertureBuildingFeature[];
+    parts: OvertureBuildingPartFeature[];
+  } | null> = overtureLayer("buildings", fetchOvertureBuildingsViaApi);
   const overtureRoadsPromise: Promise<OvertureRoadFeature[] | null> =
     overtureLayer("roads", fetchOvertureRoadsViaApi);
   const overtureBasePromise: Promise<{
@@ -280,9 +283,18 @@ export async function importFromBbox(
   // already in hand. Trees + monuments are always OSM (Overture has no tree
   // theme and only differently-typed point monuments — BACKEND_PHASE_5 SPEC,
   // user-locked hybrid; OSM is fetched every import anyway, so zero-cost).
+  // Phase 6: Overture now also carries `parts` (Simple-3D stacked massing);
+  // `overtureFeaturesToBuildings` runs the same cover-test the OSM path uses.
+  // An empty `{features:[],parts:[]}` is still a valid Overture result (no
+  // fallback); null means the layer's fetch failed → OSM (which does its own
+  // Simple-3D assembly).
   const tBuildings = performance.now();
   const buildings = overtureBuildings
-    ? overtureFeaturesToBuildings(overtureBuildings, proj)
+    ? overtureFeaturesToBuildings(
+        overtureBuildings.features,
+        overtureBuildings.parts,
+        proj,
+      )
     : osmFeaturesToBuildings(osmData, proj, detail);
   console.log(`[perf import] ${overtureBuildings ? "overture" : "osm"}→buildings: ${(performance.now() - tBuildings).toFixed(0)}ms (${buildings.length} buildings)`);
 

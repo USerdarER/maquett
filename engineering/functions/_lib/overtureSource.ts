@@ -21,9 +21,11 @@ import {
 import { bboxTileCover, type TileBBox } from "./tileCover";
 import {
   extractOvertureFeatures,
+  extractOvertureParts,
   ringIntersectsBbox,
   type MinimalGeometry,
   type OvertureBuildingFeature,
+  type OvertureBuildingPartFeature,
 } from "./overtureBuildings";
 import {
   extractOvertureRoads,
@@ -117,23 +119,49 @@ function pickSingleLayer(
   return layerNames[0];
 }
 
-/** Buildings (Phase 4 — behaviour preserved): the `building` layer. */
-export async function fetchOvertureBuildings(
-  bbox: TileBBox,
-): Promise<OvertureBuildingFeature[]> {
-  const out: OvertureBuildingFeature[] = [];
+/**
+ * Buildings (Phase 4 footprints — behaviour preserved) AND building parts
+ * (Phase 6 — Simple-3D stacked massing). `buildings.pmtiles` carries TWO
+ * feature types as separate MVT layers: `building` and `building_part`. ONE
+ * tile pass reads both (the Phase 5 base-archive "one pass yields
+ * {landscape,walls}" pattern — same tiles range-read once, zero extra
+ * wall-clock). The part layer name is matched defensively (exact value
+ * confirmed in the runtime spike); when absent, `parts` is empty and the
+ * client behaves exactly like Phase 4 (graceful, not a regression).
+ */
+export async function fetchOvertureBuildings(bbox: TileBBox): Promise<{
+  buildings: OvertureBuildingFeature[];
+  parts: OvertureBuildingPartFeature[];
+}> {
+  const buildings: OvertureBuildingFeature[] = [];
+  const parts: OvertureBuildingPartFeature[] = [];
   await readOvertureTiles(OVERTURE_BUILDINGS_PMTILES_URL, bbox, (names) => {
-    const n = pickSingleLayer(names, ["building", "buildings"]);
-    if (!n) return {};
-    return {
-      [n]: (geometry, props) => {
+    const visitors: Record<string, LayerVisitor> = {};
+    // `building` keeps the Phase 4 defensive pick (incl. its first-layer
+    // fallback). `building_part` is matched by exact name only (no fallback) —
+    // an absent part layer must degrade to zero parts, never hijack the
+    // footprint layer.
+    const buildingLayer = pickSingleLayer(names, ["building", "buildings"]);
+    const partLayer = names.find(
+      (x) => x === "building_part" || x === "part" || x === "parts",
+    );
+    if (buildingLayer) {
+      visitors[buildingLayer] = (geometry, props) => {
         for (const f of extractOvertureFeatures(geometry, props)) {
-          if (ringIntersectsBbox(f.ring, bbox)) out.push(f);
+          if (ringIntersectsBbox(f.ring, bbox)) buildings.push(f);
         }
-      },
-    };
+      };
+    }
+    if (partLayer && partLayer !== buildingLayer) {
+      visitors[partLayer] = (geometry, props) => {
+        for (const f of extractOvertureParts(geometry, props)) {
+          if (ringIntersectsBbox(f.ring, bbox)) parts.push(f);
+        }
+      };
+    }
+    return visitors;
   });
-  return out;
+  return { buildings, parts };
 }
 
 /** Roads — the `transportation` archive's segment layer. */
