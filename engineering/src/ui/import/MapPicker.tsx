@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
 import {
-  BUILDING_PROVIDERS,
-  DEFAULT_BUILDING_PROVIDER,
+  MAP_SOURCES,
+  DEFAULT_MAP_SOURCE,
   DEFAULT_DETAIL_FLAGS,
   DEFAULT_ELEVATION_PROVIDER,
   DEFAULT_GENERATION_MODE,
@@ -12,7 +12,7 @@ import {
 } from "../../geo/types";
 import type {
   BBox,
-  BuildingProvider,
+  MapSource,
   DetailFlags,
   ElevationProvider,
   GenerationMode,
@@ -35,7 +35,7 @@ type Props = {
     mode: GenerationMode,
     detail: DetailFlags,
     elevationProvider: ElevationProvider,
-    buildingProvider: BuildingProvider,
+    mapSource: MapSource,
   ) => void;
   onCancel?: () => void;
   /**
@@ -147,12 +147,13 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
     DEFAULT_ELEVATION_PROVIDER,
   );
 
-  // Building source — OSM (default) vs Overture (Backend Phase 4, ADR-052).
-  // Same no-persistence contract as elevationProvider: re-mounting resets to
-  // `DEFAULT_BUILDING_PROVIDER`. Shown in BOTH 3D and Flat modes (buildings
-  // exist either way, unlike elevation which Flat mode skips).
-  const [buildingProvider, setBuildingProvider] = useState<BuildingProvider>(
-    DEFAULT_BUILDING_PROVIDER,
+  // Map data source — OSM (default) vs Overture (Backend Phase 4 introduced it
+  // for buildings; Phase 5 broadened it to roads/water/parks/walls too —
+  // ADR-052). Same no-persistence contract as elevationProvider: re-mounting
+  // resets to `DEFAULT_MAP_SOURCE`. Shown in BOTH 3D and Flat modes (these
+  // layers exist either way, unlike elevation which Flat mode skips).
+  const [mapSource, setMapSource] = useState<MapSource>(
+    DEFAULT_MAP_SOURCE,
   );
 
   // Active gesture (set on mousedown, cleared on mouseup). mousemove can't
@@ -575,7 +576,7 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   // ---------------------------------------------------------------------------
   const handleConfirm = useCallback(() => {
     if (!bbox || bboxOverHardCap) return;
-    onConfirm(bbox, genMode, detail, elevationProvider, buildingProvider);
+    onConfirm(bbox, genMode, detail, elevationProvider, mapSource);
   }, [
     bbox,
     bboxOverHardCap,
@@ -583,7 +584,7 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
     genMode,
     detail,
     elevationProvider,
-    buildingProvider,
+    mapSource,
   ]);
 
   // ---------------------------------------------------------------------------
@@ -719,25 +720,26 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
           </div>
         )}
 
-        {/* Building source — OSM vs Overture (Backend Phase 4, ADR-052).
-            Shown in both modes (buildings exist in 3D and Flat). Adding a
-            future provider: one entry in BUILDING_PROVIDERS + one branch in
-            importOrchestrator's buildings dispatch — this control picks it up
-            automatically (same pattern as ELEVATION SOURCE). */}
+        {/* Map data source — OSM vs Overture (Backend Phase 4 buildings;
+            Phase 5 broadened to roads/water/parks/walls — ADR-052). Shown in
+            both modes (these layers exist in 3D and Flat). Adding a future
+            source: one entry in MAP_SOURCES + the per-layer branches in
+            importOrchestrator — this control picks it up automatically (same
+            pattern as ELEVATION SOURCE). */}
         <div>
           <p
-            id="building-provider-label"
+            id="map-source-label"
             className="font-mono text-[10px] tracking-[1px] text-dim mb-1.5"
           >
-            BUILDING SOURCE
+            MAP DATA
           </p>
           <div
             role="radiogroup"
-            aria-labelledby="building-provider-label"
+            aria-labelledby="map-source-label"
             className="grid grid-cols-2 gap-1.5"
           >
-            {BUILDING_PROVIDERS.map((p) => {
-              const active = buildingProvider === p.id;
+            {MAP_SOURCES.map((p) => {
+              const active = mapSource === p.id;
               return (
                 <button
                   key={p.id}
@@ -745,7 +747,7 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
                   role="radio"
                   aria-checked={active}
                   title={p.description}
-                  onClick={() => setBuildingProvider(p.id)}
+                  onClick={() => setMapSource(p.id)}
                   className={`py-2 rounded-md font-mono text-[11px] transition-colors cursor-pointer border ${
                     active
                       ? "bg-warm/10 border-warm text-hi"
