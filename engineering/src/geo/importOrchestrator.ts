@@ -10,7 +10,12 @@ import {
   fetchElevationGridViaApi,
   fetchOpenTopographyElevationGridViaApi,
   fetchOsmDataViaApi,
+  fetchOvertureBuildingsViaApi,
 } from "./apiClient";
+import {
+  overtureFeaturesToBuildings,
+  type OvertureBuildingFeature,
+} from "./overtureImport";
 import { isTimeoutError } from "./httpClient";
 import {
   osmFeaturesToBuildings,
@@ -21,6 +26,7 @@ import {
   osmFeaturesToMonumentMarkers,
 } from "./osmImport";
 import {
+  DEFAULT_BUILDING_PROVIDER,
   DEFAULT_DETAIL_FLAGS,
   DEFAULT_ELEVATION_PROVIDER,
   DEFAULT_GENERATION_MODE,
@@ -28,6 +34,7 @@ import {
 } from "./types";
 import type {
   BBox,
+  BuildingProvider,
   DetailFlags,
   ElevationGrid,
   ElevationProvider,
@@ -96,6 +103,16 @@ export type ImportFromBboxOptions = {
    * `mode === "flat"`.
    */
   elevationProvider?: ElevationProvider;
+  /**
+   * Which source the buildings stream is fetched from (Backend Phase 4,
+   * ADR-052). Defaults to `DEFAULT_BUILDING_PROVIDER` ("osm") — today's
+   * behaviour byte-identical. `"overture"` fetches Overture buildings via
+   * `/api/buildings/overture` in parallel with the always-needed OSM fetch
+   * (OSM still supplies roads/landscape/trees/walls/monuments); on ANY Overture
+   * failure the buildings stream silently falls back to the OSM buildings that
+   * were already fetched — zero extra wall-clock.
+   */
+  buildingProvider?: BuildingProvider;
 };
 
 /**
@@ -131,6 +148,7 @@ export async function importFromBbox(
     mode = DEFAULT_GENERATION_MODE,
     detail = DEFAULT_DETAIL_FLAGS,
     elevationProvider = DEFAULT_ELEVATION_PROVIDER,
+    buildingProvider = DEFAULT_BUILDING_PROVIDER,
   } = options;
   const tTotal = performance.now();
   const proj = bboxToProjection(bbox);
@@ -178,6 +196,22 @@ export async function importFromBbox(
     );
   });
 
+  // Backend Phase 4: when Overture is the chosen building provider, fetch it in
+  // parallel with the always-needed OSM fetch (OSM still supplies roads /
+  // landscape / trees / walls / monuments regardless). ANY failure (incl.
+  // timeout) resolves to null so the buildings stream falls back to the OSM
+  // buildings already in hand — zero extra wall-clock, never blocks the import.
+  const overturePromise: Promise<OvertureBuildingFeature[] | null> =
+    buildingProvider === "overture"
+      ? fetchOvertureBuildingsViaApi(bbox).catch((err) => {
+          console.warn(
+            "[import] Overture buildings unavailable — using OSM",
+            err,
+          );
+          return null;
+        })
+      : Promise.resolve(null);
+
   // Side effect: advance the banner to "osm" the moment elevation resolves
   // (OSM may still be in flight — that's fine; the step is a phase marker,
   // not a per-request counter). The inner .catch is a no-op so this side
@@ -195,14 +229,23 @@ export async function importFromBbox(
     () => {},
   );
 
-  const [elevationGrid, osmData] = await Promise.all([elevationPromise, osmPromise]);
+  const [elevationGrid, osmData, overtureFeatures] = await Promise.all([
+    elevationPromise,
+    osmPromise,
+    overturePromise,
+  ]);
 
   onProgress?.("building");
 
   const tConvert = performance.now();
   const tBuildings = performance.now();
-  const buildings = osmFeaturesToBuildings(osmData, proj, detail);
-  console.log(`[perf import] osm→buildings: ${(performance.now() - tBuildings).toFixed(0)}ms (${buildings.length} buildings)`);
+  // overtureFeatures === null → fetch failed / not requested → OSM buildings
+  // (already in hand). An empty array is a valid Overture result (no buildings
+  // in this bbox) and is respected — no fallback.
+  const buildings = overtureFeatures
+    ? overtureFeaturesToBuildings(overtureFeatures, proj)
+    : osmFeaturesToBuildings(osmData, proj, detail);
+  console.log(`[perf import] ${overtureFeatures ? "overture" : "osm"}→buildings: ${(performance.now() - tBuildings).toFixed(0)}ms (${buildings.length} buildings)`);
 
   const tRoads = performance.now();
   const roadPaths = osmFeaturesToRoadPaths(osmData, proj);
