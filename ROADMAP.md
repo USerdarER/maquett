@@ -345,9 +345,10 @@ An **orthogonal infrastructure track**, outside the sequential product phase num
 above: it removes Maquett's keyless-browser accuracy ceiling without changing the
 product. A small TypeScript + Hono backend on Cloudflare Pages Functions
 (`engineering/functions/`, co-deployed by the existing `wrangler pages deploy`). Specs
-in `engineering/docs/BACKEND_PHASE_{1,2,3}/SPEC.md`. Phases 1 + 2 shipped
+in `engineering/docs/BACKEND_PHASE_{1,2,3,4}/SPEC.md`. Phases 1–3 shipped
 ([#251](https://github.com/USerdarER/maquett/pull/251),
-[#253](https://github.com/USerdarER/maquett/pull/253)); Phase 3 (hardening) in progress.
+[#253](https://github.com/USerdarER/maquett/pull/253),
+[#255](https://github.com/USerdarER/maquett/pull/255)); Phase 4 (Overture buildings) in progress.
 
 ### Backend Phase 1 — Proxy layer (zero behaviour change)
 
@@ -378,11 +379,23 @@ keyless adaptive AWS (ADR-051) stays default + fallback. Spec:
 Harden the Phase 2 surface from the PR #253 review: no new route/provider. Spec:
 `engineering/docs/BACKEND_PHASE_3/SPEC.md`.
 
-- [ ] DEM nodata/sentinel → 0 m (sea level) in `cog.ts` decode (unit-tested)
-- [ ] Cache payload quantised to cm; locked on-disk format
-- [ ] KV-gated freshness with 30-day TTL (`meta` becomes a read field)
-- [ ] Extract pure `parseElevationQuery` / `buildGlobaldemUrl` + unit tests
-- [ ] `demtype` decision documented (server-side default, no UI); verify
+- [x] DEM nodata/sentinel → 0 m (sea level) in `cog.ts` decode (unit-tested)
+- [x] Cache payload quantised to cm; locked on-disk format
+- [x] KV-gated freshness with 30-day TTL (`meta` becomes a read field)
+- [x] Extract pure `parseElevationQuery` / `buildGlobaldemUrl` + unit tests
+- [x] `demtype` decision documented (server-side default, no UI); verify
+
+### Backend Phase 4 — Overture buildings (keyless, selectable building provider)
+
+Opt-in `overture` building provider mirroring `ELEVATION_PROVIDERS`; replaces the OSM
+building stream when chosen; keyless PMTiles range-read; OSM fallback. Spec:
+`engineering/docs/BACKEND_PHASE_4/SPEC.md`.
+
+- [ ] `BUILDING_PROVIDERS` registry (`osm` default, `overture`) in `types.ts`
+- [ ] Pure tile-cover / MVT-feature→Building / bbox-clip math (unit-tested)
+- [ ] `GET /api/buildings/overture` — keyless PMTiles range-read + decode + clip
+- [ ] `overtureFeaturesToBuildings` (reuse `polygonToBuilding`) + OSM-fallback client
+- [ ] Orchestrator `buildingProvider` dispatch + MapPicker registry selector; verify
 
 **Why a separate track:** the product roadmap is a linear feature sequence; a
 data-acquisition backend is orthogonal infra that progresses independently and must

@@ -4,6 +4,7 @@ import { fetchElevationGrid } from "./elevationImport";
 import { fetchAwsTerrainElevationGrid } from "./awsTerrainImport";
 import { reverseGeocodeName } from "./reverseGeocode";
 import { fetchWithTimeout, isTimeoutError } from "./httpClient";
+import type { OvertureBuildingFeature } from "./overtureImport";
 import type { BBox, DetailFlags, ElevationGrid } from "./types";
 
 // Backend Phase 1 (ADR-052): try the same-origin /api proxy first, fall back to
@@ -113,6 +114,23 @@ export async function fetchOpenTopographyElevationGridViaApi(
     );
   }
   return fetchAwsTerrainElevationGridViaApi(bbox, cols, rows);
+}
+
+// Backend Phase 4 (ADR-052): keyless server-side Overture buildings. Unlike the
+// elevation fetchers this does NOT re-throw timeouts: the orchestrator catches
+// EVERY failure (incl. timeout) and falls back to the OSM building stream,
+// which it has already fetched in parallel — so the fallback is zero-cost and
+// blocking the whole import on a slow Overture read would be strictly worse.
+export async function fetchOvertureBuildingsViaApi(
+  bbox: BBox,
+): Promise<OvertureBuildingFeature[]> {
+  const qs =
+    `?south=${bbox.south}&north=${bbox.north}` +
+    `&west=${bbox.west}&east=${bbox.east}`;
+  const res = await fetchWithTimeout(`${API_BASE}/buildings/overture${qs}`);
+  if (!res.ok) throw new Error(`overture buildings HTTP ${res.status}`);
+  const json = (await res.json()) as { features: OvertureBuildingFeature[] };
+  return json.features;
 }
 
 // reverseGeocodeName is best-effort (ADR-050) — it never throws and returns

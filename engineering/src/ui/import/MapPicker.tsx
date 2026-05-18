@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
 import {
+  BUILDING_PROVIDERS,
+  DEFAULT_BUILDING_PROVIDER,
   DEFAULT_DETAIL_FLAGS,
   DEFAULT_ELEVATION_PROVIDER,
   DEFAULT_GENERATION_MODE,
@@ -8,7 +10,13 @@ import {
   ELEVATION_PROVIDERS,
   GENERATION_MODES,
 } from "../../geo/types";
-import type { BBox, DetailFlags, ElevationProvider, GenerationMode } from "../../geo/types";
+import type {
+  BBox,
+  BuildingProvider,
+  DetailFlags,
+  ElevationProvider,
+  GenerationMode,
+} from "../../geo/types";
 import { bboxMetres } from "../../geo/coordinateConvert";
 import { fetchWithTimeout, isTimeoutError } from "../../geo/httpClient";
 import { API_BASE } from "../../geo/apiBase";
@@ -27,6 +35,7 @@ type Props = {
     mode: GenerationMode,
     detail: DetailFlags,
     elevationProvider: ElevationProvider,
+    buildingProvider: BuildingProvider,
   ) => void;
   onCancel?: () => void;
   /**
@@ -136,6 +145,14 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   // since flat imports short-circuit elevation regardless of provider.
   const [elevationProvider, setElevationProvider] = useState<ElevationProvider>(
     DEFAULT_ELEVATION_PROVIDER,
+  );
+
+  // Building source — OSM (default) vs Overture (Backend Phase 4, ADR-052).
+  // Same no-persistence contract as elevationProvider: re-mounting resets to
+  // `DEFAULT_BUILDING_PROVIDER`. Shown in BOTH 3D and Flat modes (buildings
+  // exist either way, unlike elevation which Flat mode skips).
+  const [buildingProvider, setBuildingProvider] = useState<BuildingProvider>(
+    DEFAULT_BUILDING_PROVIDER,
   );
 
   // Active gesture (set on mousedown, cleared on mouseup). mousemove can't
@@ -558,8 +575,16 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   // ---------------------------------------------------------------------------
   const handleConfirm = useCallback(() => {
     if (!bbox || bboxOverHardCap) return;
-    onConfirm(bbox, genMode, detail, elevationProvider);
-  }, [bbox, bboxOverHardCap, onConfirm, genMode, detail, elevationProvider]);
+    onConfirm(bbox, genMode, detail, elevationProvider, buildingProvider);
+  }, [
+    bbox,
+    bboxOverHardCap,
+    onConfirm,
+    genMode,
+    detail,
+    elevationProvider,
+    buildingProvider,
+  ]);
 
   // ---------------------------------------------------------------------------
   // Render
@@ -693,6 +718,46 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
             </div>
           </div>
         )}
+
+        {/* Building source — OSM vs Overture (Backend Phase 4, ADR-052).
+            Shown in both modes (buildings exist in 3D and Flat). Adding a
+            future provider: one entry in BUILDING_PROVIDERS + one branch in
+            importOrchestrator's buildings dispatch — this control picks it up
+            automatically (same pattern as ELEVATION SOURCE). */}
+        <div>
+          <p
+            id="building-provider-label"
+            className="font-mono text-[10px] tracking-[1px] text-dim mb-1.5"
+          >
+            BUILDING SOURCE
+          </p>
+          <div
+            role="radiogroup"
+            aria-labelledby="building-provider-label"
+            className="grid grid-cols-2 gap-1.5"
+          >
+            {BUILDING_PROVIDERS.map((p) => {
+              const active = buildingProvider === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  title={p.description}
+                  onClick={() => setBuildingProvider(p.id)}
+                  className={`py-2 rounded-md font-mono text-[11px] transition-colors cursor-pointer border ${
+                    active
+                      ? "bg-warm/10 border-warm text-hi"
+                      : "bg-panel border-stroke text-accent hover:text-hi hover:border-accent"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         {/* Detail toggles — per-feature dimensions of the import. Phase A
             (ADR-036): rendered + plumbed through onConfirm, but the

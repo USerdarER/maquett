@@ -16,6 +16,7 @@ import {
   writeCachedGrid,
 } from "./elevationCache";
 import { buildGlobaldemUrl, parseElevationQuery } from "./elevationQuery";
+import { fetchOvertureBuildings } from "./overtureSource";
 
 // `@cloudflare/workers-types` is global via tsconfig.functions.json, so
 // R2Bucket / KVNamespace are referenced unimported.
@@ -143,6 +144,38 @@ app.get("/elevation/opentopography", async (c) => {
     // client falls back to keyless AWS and Phase 2 looks "working".
     console.error("[api/elevation/opentopography] clip failed — serving keyless AWS fallback", err);
     return c.json({ error: "opentopography clip failed" }, 502);
+  }
+});
+
+// GET /api/buildings/overture?south&north&west&east
+// Backend Phase 4 — keyless: HTTP-range-reads Overture's public buildings
+// PMTiles, decodes the covering MVT tiles, clips to the bbox, returns a compact
+// feature list. On ANY failure the CLIENT falls back to OSM (the orchestrator
+// fetches OSM in parallel, so the fallback is zero-cost). No key; nothing
+// sensitive to log — the console.error mirrors Phase 3's observability rule.
+app.get("/buildings/overture", async (c) => {
+  const u = new URL(c.req.url);
+  const num = (k: string) => Number(u.searchParams.get(k));
+  const south = num("south");
+  const north = num("north");
+  const west = num("west");
+  const east = num("east");
+  if (![south, north, west, east].every((v) => Number.isFinite(v))) {
+    return c.json({ error: "bad bbox params" }, 400);
+  }
+  try {
+    const features = await fetchOvertureBuildings({ south, north, west, east });
+    return c.json({
+      features,
+      count: features.length,
+      attribution: "Buildings: Overture Maps.",
+    });
+  } catch (err) {
+    console.error(
+      "[api/buildings/overture] failed — client falls back to OSM",
+      err,
+    );
+    return c.json({ error: "overture buildings failed" }, 502);
   }
 });
 

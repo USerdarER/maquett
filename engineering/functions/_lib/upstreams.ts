@@ -34,3 +34,15 @@ export const OPENTOPOGRAPHY_GLOBALDEM_URL =
 // Copernicus GLO-30 — clean, global, ~30 m. Overridable per request via the
 // `demtype` query param (e.g. SRTMGL1, NASADEM, or regional finer sets).
 export const OPENTOPOGRAPHY_DEFAULT_DEMTYPE = "COP30";
+
+// Overture buildings PMTiles (Backend Phase 4). Public S3, no credentials —
+// HTTP-range-read by the Worker (the geotiff.js-range-read analogue). The
+// release tag is a PINNED constant (mirrors OPENTOPOGRAPHY_DEFAULT_DEMTYPE):
+// `2024-08-20` is the value documented in Overture's PMTiles guide and known
+// to exist. Tiles releases lag data releases and use a date-only tag — the
+// runtime spike (`wrangler pages dev`) confirms the latest valid tiles release
+// and this constant is bumped to it. URL pattern:
+//   https://overturemaps-tiles-us-west-2-beta.s3.amazonaws.com/<RELEASE>/<theme>.pmtiles
+export const OVERTURE_TILES_RELEASE = "2024-08-20";
+export const OVERTURE_BUILDINGS_PMTILES_URL =
+  `https://overturemaps-tiles-us-west-2-beta.s3.amazonaws.com/${OVERTURE_TILES_RELEASE}/buildings.pmtiles`;
