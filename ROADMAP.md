@@ -352,7 +352,10 @@ in `engineering/docs/BACKEND_PHASE_{1,2,3,4,5,6}/SPEC.md`. Phases 1–5 shipped
 [#257](https://github.com/USerdarER/maquett/pull/257); release bump
 [#260](https://github.com/USerdarER/maquett/pull/260);
 [#262](https://github.com/USerdarER/maquett/pull/262)); Phase 6 (Overture
-`building_part` / Simple-3D assembly) in progress.
+`building_part` / Simple-3D assembly) shipped
+([#264](https://github.com/USerdarER/maquett/pull/264); attribute-zoom fix
+[#265](https://github.com/USerdarER/maquett/issues/265) — Overture tiles only
+carry attributes at the archive maxzoom, not z13).
 
 ### Backend Phase 1 — Proxy layer (zero behaviour change)
 

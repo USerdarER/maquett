@@ -44,10 +44,20 @@ import {
   type OvertureWallFeature,
 } from "./overtureWalls";
 
-// Overture tiles carry all properties at zoom 13 (Overture docs). A ≤2 km bbox
-// at z13 is a small, bounded tile count (see bboxTileCover's cap). Per-theme
-// max zoom is confirmed in the runtime spike (same discipline as Phase 4).
-const OVERTURE_PROPS_ZOOM = 13;
+// Overture's tiled PMTiles carry full feature attributes (height, min_height,
+// roof_shape, num_floors, names, …) ONLY at the archive's OWN maxzoom. Every
+// level below maxzoom is a generalization tile: geometry + `@*_source`
+// provenance tags, with EVERY real attribute stripped. Verified empirically
+// against the 2026-01-21 buildings archive (maxzoom 14): at z13 `building` =
+// 0/1193 with height and `building_part` = 0/32 with height/min_height; at z14
+// `building_part` = 126/146 with `height`, 77/146 with `min_height`, plus
+// `roof_shape`/`roof_height`. Reading z13 (the old hardcoded constant) is what
+// made Phase 4 look "height-sparse" and Phase 6 landmarks render as flat
+// 6 m slabs (no dome cap, no drum lift). So we read each archive at its OWN
+// header maxzoom (buildings/transportation/base may differ). A ≤2 km Maquett
+// bbox at z14–16 is still a small bounded tile count (bboxTileCover's cap).
+// BACKEND_PHASE_6 SPEC — investigation 2026-05-18.
+const OVERTURE_FALLBACK_ZOOM = 14; // only if an archive header lacks a maxzoom
 
 // Reused across requests in the same isolate, keyed by archive URL: each
 // PMTiles header + root directory is read-only remote data, so caching the
@@ -85,7 +95,16 @@ async function readOvertureTiles(
   resolve: (layerNames: string[]) => Record<string, LayerVisitor>,
 ): Promise<void> {
   const pm = archive(url);
-  const tiles = bboxTileCover(bbox, OVERTURE_PROPS_ZOOM);
+  // Read at THIS archive's maxzoom — the only level with full attributes (see
+  // the OVERTURE_FALLBACK_ZOOM note above). getHeader() is memoised on the
+  // reused PMTiles instance, so after the first call this is a cheap cached
+  // read (and getZxy fetches the header anyway).
+  const header = await pm.getHeader();
+  const z =
+    Number.isFinite(header.maxZoom) && header.maxZoom > 0
+      ? header.maxZoom
+      : OVERTURE_FALLBACK_ZOOM;
+  const tiles = bboxTileCover(bbox, z);
   for (const t of tiles) {
     const resp = await pm.getZxy(t.z, t.x, t.y);
     if (!resp) continue; // empty tile (nothing here) — not an error

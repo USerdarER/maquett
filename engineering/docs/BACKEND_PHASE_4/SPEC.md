@@ -199,6 +199,19 @@ Verified under `wrangler pages dev` (the spike the phase hinged on — now retir
   default floor count (same as untagged OSM). Not a defect.
 - **~2.3 s cold read validates the "cache as fast-follow" call** — acceptable
   for an opt-in ≤2 km path; the R2/KV cache stays a deferred mechanical follow.
+
+> **Correction (2026-05-18, issue [#265](https://github.com/USerdarER/maquett/issues/265)).**
+> The "Overture tiles carry all properties at zoom 13" premise above — and the
+> "height sparsity confirms the honest framing" bullet — were a **zoom
+> artifact, not a property of the data**. Overture's tiled PMTiles strip
+> *every* real attribute below the archive's own maxzoom; at z13 (the value
+> Phases 4–6 read) `building`/`building_part` features carry only
+> `@*_source` tags. Istanbul buildings/parts are in fact richly attributed at
+> the archive maxzoom (14). The footprint-completeness win still stands, but
+> the height story was misattributed. Fixed in the Phase 6 follow-up
+> (`readOvertureTiles` now reads each archive at its `header.maxZoom`); see
+> `BACKEND_PHASE_6/SPEC.md` → As-built. The `building_part` "future work"
+> note above is superseded by Phase 6 (#263/#264) + this fix.
 - **Incidental:** `GET /api/elevation/opentopography` also returned 200 with
   the dev key in the same run, so **Phase 2's geotiff-in-Workers path is
   runtime-confirmed too** (it was carried as unverified across Phases 2–4).
