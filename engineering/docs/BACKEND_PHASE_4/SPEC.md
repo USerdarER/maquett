@@ -185,10 +185,12 @@ Verified under `wrangler pages dev` (the spike the phase hinged on — now retir
 - **The pinned release + mapping are valid.** At spike time
   `OVERTURE_TILES_RELEASE = "2024-08-20"` resolved (no 404) and the `building`
   layer + property reads produced features. The pin was **subsequently bumped
-  to `2026-01-21`** (issue #259) — the newest release in
-  `overturemaps-tiles-us-west-2-beta` as of 2026-05-18, `buildings.pmtiles`
-  existence-verified against the live S3 listing; the live range-read on the
-  new tag is re-confirmed via the same runbook, not retro-claimed here. (Other
+  to `2026-01-21`** (issue #259 / PR #260) — the newest release in
+  `overturemaps-tiles-us-west-2-beta` as of 2026-05-18 — and the live
+  range-read on the new tag was **then re-confirmed via the same runbook**
+  (2026-05-18: `GET /api/buildings/overture` for the Istanbul bbox returned
+  HTTP 200 with real lon/lat footprint rings, no error/fallback — same
+  footprint-rich/height-sparse shape as the `2024-08-20` confirmation). (Other
   releases / non-Istanbul coverage / `building_part` remain documented future
   work.)
 - **Height sparsity confirms the honest framing.** Sampled returned features
