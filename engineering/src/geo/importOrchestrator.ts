@@ -11,11 +11,25 @@ import {
   fetchOpenTopographyElevationGridViaApi,
   fetchOsmDataViaApi,
   fetchOvertureBuildingsViaApi,
+  fetchOvertureRoadsViaApi,
+  fetchOvertureBaseViaApi,
 } from "./apiClient";
 import {
   overtureFeaturesToBuildings,
   type OvertureBuildingFeature,
 } from "./overtureImport";
+import {
+  overtureFeaturesToRoadPaths,
+  type OvertureRoadFeature,
+} from "./overtureRoadsImport";
+import {
+  overtureFeaturesToLandscape,
+  type OvertureAreaFeature,
+} from "./overtureLandscapeImport";
+import {
+  overtureFeaturesToWalls,
+  type OvertureWallFeature,
+} from "./overtureWallsImport";
 import { isTimeoutError } from "./httpClient";
 import {
   osmFeaturesToBuildings,
@@ -26,7 +40,7 @@ import {
   osmFeaturesToMonumentMarkers,
 } from "./osmImport";
 import {
-  DEFAULT_BUILDING_PROVIDER,
+  DEFAULT_MAP_SOURCE,
   DEFAULT_DETAIL_FLAGS,
   DEFAULT_ELEVATION_PROVIDER,
   DEFAULT_GENERATION_MODE,
@@ -34,7 +48,7 @@ import {
 } from "./types";
 import type {
   BBox,
-  BuildingProvider,
+  MapSource,
   DetailFlags,
   ElevationGrid,
   ElevationProvider,
@@ -104,15 +118,16 @@ export type ImportFromBboxOptions = {
    */
   elevationProvider?: ElevationProvider;
   /**
-   * Which source the buildings stream is fetched from (Backend Phase 4,
-   * ADR-052). Defaults to `DEFAULT_BUILDING_PROVIDER` ("osm") — today's
-   * behaviour byte-identical. `"overture"` fetches Overture buildings via
-   * `/api/buildings/overture` in parallel with the always-needed OSM fetch
-   * (OSM still supplies roads/landscape/trees/walls/monuments); on ANY Overture
-   * failure the buildings stream silently falls back to the OSM buildings that
-   * were already fetched — zero extra wall-clock.
+   * Which source the import pulls map data from (Backend Phase 4 introduced it
+   * for buildings; Phase 5 broadened it to roads / water / parks / walls —
+   * ADR-052). Defaults to `DEFAULT_MAP_SOURCE` ("osm") — today's behaviour
+   * byte-identical. `"overture"` fetches the Overture buildings / roads / base
+   * endpoints in parallel with the always-needed OSM fetch (OSM still supplies
+   * trees + monuments, which Overture has no theme for); on ANY Overture
+   * failure each layer independently falls back to the OSM equivalent already
+   * fetched — zero extra wall-clock, never blocks the import.
    */
-  buildingProvider?: BuildingProvider;
+  mapSource?: MapSource;
 };
 
 /**
@@ -148,7 +163,7 @@ export async function importFromBbox(
     mode = DEFAULT_GENERATION_MODE,
     detail = DEFAULT_DETAIL_FLAGS,
     elevationProvider = DEFAULT_ELEVATION_PROVIDER,
-    buildingProvider = DEFAULT_BUILDING_PROVIDER,
+    mapSource = DEFAULT_MAP_SOURCE,
   } = options;
   const tTotal = performance.now();
   const proj = bboxToProjection(bbox);
@@ -196,21 +211,33 @@ export async function importFromBbox(
     );
   });
 
-  // Backend Phase 4: when Overture is the chosen building provider, fetch it in
-  // parallel with the always-needed OSM fetch (OSM still supplies roads /
-  // landscape / trees / walls / monuments regardless). ANY failure (incl.
-  // timeout) resolves to null so the buildings stream falls back to the OSM
-  // buildings already in hand — zero extra wall-clock, never blocks the import.
-  const overturePromise: Promise<OvertureBuildingFeature[] | null> =
-    buildingProvider === "overture"
-      ? fetchOvertureBuildingsViaApi(bbox).catch((err) => {
-          console.warn(
-            "[import] Overture buildings unavailable — using OSM",
-            err,
-          );
+  // Backend Phase 4/5: when Overture is the chosen source, fetch its layers in
+  // parallel with the always-needed OSM fetch (OSM still supplies trees +
+  // monuments, which Overture has no theme for, and is the per-layer fallback).
+  // ANY failure (incl. timeout) resolves to null so THAT layer alone falls
+  // back to its OSM equivalent already in hand — zero extra wall-clock, never
+  // blocks the import. An empty array is a valid Overture result (nothing in
+  // this bbox) and is respected — no fallback (same rule as Phase 4 buildings).
+  const overtureOn = mapSource === "overture";
+  const overtureLayer = <T,>(
+    label: string,
+    fetcher: (b: BBox) => Promise<T>,
+  ): Promise<T | null> =>
+    overtureOn
+      ? fetcher(bbox).catch((err) => {
+          console.warn(`[import] Overture ${label} unavailable — using OSM`, err);
           return null;
         })
       : Promise.resolve(null);
+
+  const overtureBuildingsPromise: Promise<OvertureBuildingFeature[] | null> =
+    overtureLayer("buildings", fetchOvertureBuildingsViaApi);
+  const overtureRoadsPromise: Promise<OvertureRoadFeature[] | null> =
+    overtureLayer("roads", fetchOvertureRoadsViaApi);
+  const overtureBasePromise: Promise<{
+    landscape: OvertureAreaFeature[];
+    walls: OvertureWallFeature[];
+  } | null> = overtureLayer("base (landscape + walls)", fetchOvertureBaseViaApi);
 
   // Side effect: advance the banner to "osm" the moment elevation resolves
   // (OSM may still be in flight — that's fine; the step is a phase marker,
@@ -229,43 +256,62 @@ export async function importFromBbox(
     () => {},
   );
 
-  const [elevationGrid, osmData, overtureFeatures] = await Promise.all([
+  const [
+    elevationGrid,
+    osmData,
+    overtureBuildings,
+    overtureRoads,
+    overtureBase,
+  ] = await Promise.all([
     elevationPromise,
     osmPromise,
-    overturePromise,
+    overtureBuildingsPromise,
+    overtureRoadsPromise,
+    overtureBasePromise,
   ]);
 
   onProgress?.("building");
 
   const tConvert = performance.now();
+
+  // Per layer: a non-null Overture result is used (an EMPTY array is a valid
+  // result — nothing in this bbox — and is respected, NOT a fallback trigger);
+  // null means not-requested or the layer's fetch failed → the OSM equivalent
+  // already in hand. Trees + monuments are always OSM (Overture has no tree
+  // theme and only differently-typed point monuments — BACKEND_PHASE_5 SPEC,
+  // user-locked hybrid; OSM is fetched every import anyway, so zero-cost).
   const tBuildings = performance.now();
-  // overtureFeatures === null → fetch failed / not requested → OSM buildings
-  // (already in hand). An empty array is a valid Overture result (no buildings
-  // in this bbox) and is respected — no fallback.
-  const buildings = overtureFeatures
-    ? overtureFeaturesToBuildings(overtureFeatures, proj)
+  const buildings = overtureBuildings
+    ? overtureFeaturesToBuildings(overtureBuildings, proj)
     : osmFeaturesToBuildings(osmData, proj, detail);
-  console.log(`[perf import] ${overtureFeatures ? "overture" : "osm"}→buildings: ${(performance.now() - tBuildings).toFixed(0)}ms (${buildings.length} buildings)`);
+  console.log(`[perf import] ${overtureBuildings ? "overture" : "osm"}→buildings: ${(performance.now() - tBuildings).toFixed(0)}ms (${buildings.length} buildings)`);
 
   const tRoads = performance.now();
-  const roadPaths = osmFeaturesToRoadPaths(osmData, proj);
-  console.log(`[perf import] osm→roads: ${(performance.now() - tRoads).toFixed(0)}ms (${roadPaths.length} paths)`);
+  const roadPaths = overtureRoads
+    ? overtureFeaturesToRoadPaths(overtureRoads, proj)
+    : osmFeaturesToRoadPaths(osmData, proj);
+  console.log(`[perf import] ${overtureRoads ? "overture" : "osm"}→roads: ${(performance.now() - tRoads).toFixed(0)}ms (${roadPaths.length} paths)`);
 
   const tLandscape = performance.now();
-  const landscape = osmFeaturesToLandscape(osmData, proj, detail);
-  console.log(`[perf import] osm→landscape: ${(performance.now() - tLandscape).toFixed(0)}ms (${landscape.length} areas)`);
+  const landscape = overtureBase
+    ? overtureFeaturesToLandscape(overtureBase.landscape, proj, detail)
+    : osmFeaturesToLandscape(osmData, proj, detail);
+  console.log(`[perf import] ${overtureBase ? "overture" : "osm"}→landscape: ${(performance.now() - tLandscape).toFixed(0)}ms (${landscape.length} areas)`);
 
   const tTrees = performance.now();
   const trees = osmFeaturesToTrees(osmData, proj);
   console.log(`[perf import] osm→trees: ${(performance.now() - tTrees).toFixed(0)}ms (${trees.length} trees)`);
 
-  // ADR-038: walls keep their import-time toggle. ADR-040: monument markers
-  // are now unconditional — node-tagged memorials / obelisks / towers always
-  // ride along with the buildings stream and re-parent under the unified
-  // Buildings layer in the scene graph.
+  // ADR-038: walls keep their import-time toggle. When on, the source follows
+  // the map-data source (Overture base barriers, else OSM). ADR-040: monument
+  // markers are unconditional — and always OSM (Overture-gap, see above).
   const tWalls = performance.now();
-  const walls = detail.walls ? osmFeaturesToWalls(osmData, proj) : [];
-  console.log(`[perf import] osm→walls: ${(performance.now() - tWalls).toFixed(0)}ms (${walls.length} segments)`);
+  const walls = detail.walls
+    ? overtureBase
+      ? overtureFeaturesToWalls(overtureBase.walls, proj)
+      : osmFeaturesToWalls(osmData, proj)
+    : [];
+  console.log(`[perf import] ${detail.walls ? (overtureBase ? "overture" : "osm") : "skip"}→walls: ${(performance.now() - tWalls).toFixed(0)}ms (${walls.length} segments)`);
 
   const tMonuments = performance.now();
   const monuments = osmFeaturesToMonumentMarkers(osmData, proj);

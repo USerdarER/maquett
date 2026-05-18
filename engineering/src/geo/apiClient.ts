@@ -5,6 +5,9 @@ import { fetchAwsTerrainElevationGrid } from "./awsTerrainImport";
 import { reverseGeocodeName } from "./reverseGeocode";
 import { fetchWithTimeout, isTimeoutError } from "./httpClient";
 import type { OvertureBuildingFeature } from "./overtureImport";
+import type { OvertureRoadFeature } from "./overtureRoadsImport";
+import type { OvertureAreaFeature } from "./overtureLandscapeImport";
+import type { OvertureWallFeature } from "./overtureWallsImport";
 import type { BBox, DetailFlags, ElevationGrid } from "./types";
 
 // Backend Phase 1 (ADR-052): try the same-origin /api proxy first, fall back to
@@ -131,6 +134,42 @@ export async function fetchOvertureBuildingsViaApi(
   if (!res.ok) throw new Error(`overture buildings HTTP ${res.status}`);
   const json = (await res.json()) as { features: OvertureBuildingFeature[] };
   return json.features;
+}
+
+// Backend Phase 5 (ADR-052): keyless server-side Overture roads. Same contract
+// as the buildings fetcher — does NOT re-throw timeouts; the orchestrator
+// catches EVERY failure and falls back to the OSM road stream it fetched in
+// parallel (zero-cost; blocking the import on a slow Overture read is worse).
+export async function fetchOvertureRoadsViaApi(
+  bbox: BBox,
+): Promise<OvertureRoadFeature[]> {
+  const qs =
+    `?south=${bbox.south}&north=${bbox.north}` +
+    `&west=${bbox.west}&east=${bbox.east}`;
+  const res = await fetchWithTimeout(`${API_BASE}/roads/overture${qs}`);
+  if (!res.ok) throw new Error(`overture roads HTTP ${res.status}`);
+  const json = (await res.json()) as { features: OvertureRoadFeature[] };
+  return json.features;
+}
+
+// Backend Phase 5: ONE call to the archive-aligned `base` route yields both
+// landscape (water + parks/plazas) and walls (barriers). Same no-re-throw
+// contract; the orchestrator falls back to the OSM landscape + wall streams on
+// any failure.
+export async function fetchOvertureBaseViaApi(bbox: BBox): Promise<{
+  landscape: OvertureAreaFeature[];
+  walls: OvertureWallFeature[];
+}> {
+  const qs =
+    `?south=${bbox.south}&north=${bbox.north}` +
+    `&west=${bbox.west}&east=${bbox.east}`;
+  const res = await fetchWithTimeout(`${API_BASE}/base/overture${qs}`);
+  if (!res.ok) throw new Error(`overture base HTTP ${res.status}`);
+  const json = (await res.json()) as {
+    landscape: OvertureAreaFeature[];
+    walls: OvertureWallFeature[];
+  };
+  return { landscape: json.landscape, walls: json.walls };
 }
 
 // reverseGeocodeName is best-effort (ADR-050) — it never throws and returns

@@ -33,14 +33,14 @@ import type { VisState } from "./ui/panels/DefaultPanel";
 import { DEFAULT_SUN_INPUT, type SunInput } from "./scene/sunPosition";
 import type { ImportStep } from "./geo/importOrchestrator";
 import {
-  DEFAULT_BUILDING_PROVIDER,
+  DEFAULT_MAP_SOURCE,
   DEFAULT_DETAIL_FLAGS,
   DEFAULT_ELEVATION_PROVIDER,
   ImportError,
 } from "./geo/types";
 import type {
   BBox,
-  BuildingProvider,
+  MapSource,
   DetailFlags,
   ElevationProvider,
   GenerationMode,
@@ -126,7 +126,7 @@ function AppShell() {
       mode: GenerationMode,
       detail: DetailFlags = DEFAULT_DETAIL_FLAGS,
       elevationProvider: ElevationProvider = DEFAULT_ELEVATION_PROVIDER,
-      buildingProvider: BuildingProvider = DEFAULT_BUILDING_PROVIDER,
+      mapSource: MapSource = DEFAULT_MAP_SOURCE,
     ) => {
       setShowMapPicker(false);
       setImportError(null);
@@ -153,7 +153,7 @@ function AppShell() {
           mode,
           detail,
           elevationProvider,
-          buildingProvider,
+          mapSource,
         });
         const name = await namePromise;
         dispatch({ type: "importScene", scene: { ...scene, name } });

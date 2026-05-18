@@ -345,10 +345,13 @@ An **orthogonal infrastructure track**, outside the sequential product phase num
 above: it removes Maquett's keyless-browser accuracy ceiling without changing the
 product. A small TypeScript + Hono backend on Cloudflare Pages Functions
 (`engineering/functions/`, co-deployed by the existing `wrangler pages deploy`). Specs
-in `engineering/docs/BACKEND_PHASE_{1,2,3,4}/SPEC.md`. Phases 1–3 shipped
+in `engineering/docs/BACKEND_PHASE_{1,2,3,4,5}/SPEC.md`. Phases 1–4 shipped
 ([#251](https://github.com/USerdarER/maquett/pull/251),
 [#253](https://github.com/USerdarER/maquett/pull/253),
-[#255](https://github.com/USerdarER/maquett/pull/255)); Phase 4 (Overture buildings) in progress.
+[#255](https://github.com/USerdarER/maquett/pull/255),
+[#257](https://github.com/USerdarER/maquett/pull/257); release bump
+[#260](https://github.com/USerdarER/maquett/pull/260)); Phase 5 (Overture as a
+full import source) in progress.
 
 ### Backend Phase 1 — Proxy layer (zero behaviour change)
 
@@ -391,11 +394,24 @@ Opt-in `overture` building provider mirroring `ELEVATION_PROVIDERS`; replaces th
 building stream when chosen; keyless PMTiles range-read; OSM fallback. Spec:
 `engineering/docs/BACKEND_PHASE_4/SPEC.md`.
 
-- [ ] `BUILDING_PROVIDERS` registry (`osm` default, `overture`) in `types.ts`
-- [ ] Pure tile-cover / MVT-feature→Building / bbox-clip math (unit-tested)
-- [ ] `GET /api/buildings/overture` — keyless PMTiles range-read + decode + clip
-- [ ] `overtureFeaturesToBuildings` (reuse `polygonToBuilding`) + OSM-fallback client
-- [ ] Orchestrator `buildingProvider` dispatch + MapPicker registry selector; verify
+- [x] `BUILDING_PROVIDERS` registry (`osm` default, `overture`) in `types.ts`
+- [x] Pure tile-cover / MVT-feature→Building / bbox-clip math (unit-tested)
+- [x] `GET /api/buildings/overture` — keyless PMTiles range-read + decode + clip
+- [x] `overtureFeaturesToBuildings` (reuse `polygonToBuilding`) + OSM-fallback client
+- [x] Orchestrator `buildingProvider` dispatch + MapPicker registry selector; verify
+
+### Backend Phase 5 — Overture as a full import source (roads + landscape + walls)
+
+Broaden the Phase 4 selector: when Overture is chosen, roads / water / parks /
+plazas / walls also come from Overture (its `transportation` + `base` PMTiles);
+trees + monuments stay OSM (Overture has no theme for them — hybrid, OSM fills
+the gap, per-layer OSM fallback). Spec: `engineering/docs/BACKEND_PHASE_5/SPEC.md`.
+
+- [x] Pure extractors `overture{Roads,Landscape,Walls}.ts` + bbox clip (unit-tested)
+- [x] `overtureSource.ts` generic tile loop; `fetchOvertureRoads` / `fetchOvertureBase`
+- [x] `GET /api/roads/overture` + `GET /api/base/overture` (one base pass → landscape+walls)
+- [x] Pure client converters `overture{Roads,Landscape,Walls}Import.ts` + OSM-fallback fetchers
+- [x] Registry rename `BUILDING_PROVIDERS`→`MAP_SOURCES`; orchestrator per-layer dispatch; verify
 
 **Why a separate track:** the product roadmap is a linear feature sequence; a
 data-acquisition backend is orthogonal infra that progresses independently and must
