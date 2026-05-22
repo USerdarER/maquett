@@ -4,9 +4,6 @@
 //
 // Note: filename clashes with `panels/SelectionPanel.tsx` only by short prefix
 // — they're distinct files. This is the *Section cut* tool panel.
-//
-// Visual reference: design/handoff/editorPrototype/project/src/panel-properties.jsx
-// (ToolPanel `tool === "section"` branch, lines 633–656).
 
 import { Icons } from "../../icons";
 import { Slider } from "../../widgets/Slider";
@@ -75,17 +72,6 @@ export function SectionPanel({ section, setSection }: Props) {
       />
 
       <div className="my-4 h-px bg-stroke" />
-      {/* Show cut hatch — UI placeholder for a future SketchUp-style flat
-          cap with hatch lines. The cut already shows filled interior walls
-          (every scene material is DoubleSide by default per ADR-024), so
-          this toggle has no current visual effect. */}
-      <RowToggle
-        icon={<Icons.Section size={13} />}
-        label="Show cut hatch"
-        active={s.showHatch}
-        onClick={() => update({ showHatch: !s.showHatch })}
-      />
-      <div className="h-1.5" />
       <RowToggle
         icon={<Icons.Eye size={13} />}
         label="Hide back half"

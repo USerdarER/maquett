@@ -1,8 +1,5 @@
-// Top chrome — 44 px header with brand, project name, workspace tabs,
-// undo/redo, import, and an autosave indicator (display-only).
-//
-// Visual reference: design/handoff/editorPrototype/project/src/app.jsx
-// (TopChrome, lines 1–97).
+// Top chrome — 44 px header with brand, workspace tabs, undo/redo, and
+// import.
 //
 // Non-breaking addition per ADR-019: nothing in App.tsx imports this yet.
 // Step 11 wires it in alongside the workspace switcher.
@@ -16,7 +13,6 @@ import type { TerrainBuildPhase } from "../../scene/terrainMesh";
 
 const TABS: readonly { id: WorkspaceTab; label: string; icon: ReactNode }[] = [
   { id: "3d", label: "3D Model", icon: <Icons.Cube size={14} /> },
-  { id: "2d", label: "2D Plan", icon: <Icons.Plan size={14} /> },
   { id: "export", label: "Export", icon: <Icons.Export size={14} /> },
 ];
 
@@ -44,7 +40,6 @@ const TERRAIN_PHASE_LABELS: Record<TerrainBuildPhase, string> = {
 type TopChromeProps = {
   tab: WorkspaceTab;
   setTab: (t: WorkspaceTab) => void;
-  projectName: string;
   isImporting: boolean;
   importStep: ImportStep | null;
   terrainPhase: TerrainBuildPhase | null;
@@ -59,7 +54,6 @@ type TopChromeProps = {
 export function TopChrome({
   tab,
   setTab,
-  projectName,
   isImporting,
   importStep,
   terrainPhase,
@@ -101,16 +95,6 @@ export function TopChrome({
           className="flex cursor-pointer items-center rounded border border-transparent bg-transparent px-1.5 py-1 transition-all duration-100 hover:border-warm-edge hover:bg-warm-soft"
         >
           <img src={brandSrc} alt="" className="h-4 w-4 select-none" draggable={false} />
-        </button>
-        <div className="h-4 w-px bg-stroke" />
-        <button
-          type="button"
-          aria-label="Open project menu"
-          className="flex cursor-pointer items-center gap-2 rounded bg-transparent px-2.5 py-1 font-sans text-xs text-accent transition-colors hover:bg-[rgba(255,255,255,0.04)]"
-        >
-          <Icons.Folder size={13} />
-          <span>{projectName}</span>
-          <Icons.ChevDown size={10} />
         </button>
       </div>
 
@@ -171,8 +155,6 @@ export function TopChrome({
           <Icons.Map size={13} />
           <span>{importLabel}</span>
         </button>
-        <div className="mx-1.5 h-4 w-px bg-stroke" />
-        <span className="px-1 font-mono text-[9px] tracking-[1px] text-dim">SAVED 2m ago</span>
       </div>
     </header>
   );

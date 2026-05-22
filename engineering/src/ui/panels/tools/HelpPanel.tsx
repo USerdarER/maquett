@@ -2,7 +2,7 @@
 // sheet of camera + selection + draw + measure + tool hotkeys, organised
 // into five sections.
 //
-// Letter-key tool hotkeys (B / E / R / F / P / T / A / L / S / ? / `,`) are
+// Letter-key tool hotkeys (B / L / S / ? / `,`) are
 // **display-only** in this phase — see SPEC §"Step 5 — Left icon rail (3D)".
 // HelpPanel renders them as discoverability hints; no `keybindings.ts`
 // extension. The ones actually wired today are: Esc (cancel/deselect),
@@ -41,12 +41,6 @@ const MEASURE_KEYS = [
 
 const TOOL_KEYS = [
   { label: "Draw volume", kbd: "B" },
-  { label: "Extrude", kbd: "E" },
-  { label: "Reshape", kbd: "R" },
-  { label: "Roof", kbd: "F" },
-  { label: "Paint", kbd: "P" },
-  { label: "Terrain sculpt", kbd: "T" },
-  { label: "Annotate", kbd: "A" },
   { label: "Measure", kbd: "L" },
   { label: "Section cut", kbd: "S" },
   { label: "Help", kbd: "?" },

@@ -1,20 +1,15 @@
 // Left icon rail (3D workspace) — 52 px column. The Select tool sits at
-// the top, separated from the authoring tools by a divider; below are 9
-// authoring tools split by 2 further dividers, then 2 footer items (Help,
-// Preferences). Active button shows border-warm-edge + bg-warm-soft + a
-// 2 px warm bar pinned at the left edge. Hover reveals a label-plus-kbd
+// the top, separated by a divider from Draw, then another divider before
+// the analysis tools (Measure, Section); below them sit 2 footer items
+// (Help, Preferences). Active button shows border-warm-edge + bg-warm-soft
+// + a 2 px warm bar pinned at the left edge. Hover reveals a label-plus-kbd
 // tooltip via CSS group-hover (no per-button useState).
 //
-// Visual reference: design/handoff/editorPrototype/project/src/workspace-3d.jsx
-// (IconRail + RailButton, lines 5–75) and primitives.jsx (Kbd, lines 107–114).
-//
-// Non-breaking addition per ADR-019: nothing in App.tsx imports this yet.
-// Step 11 wires it into Workspace3D. The rail is intentionally
-// presentational — it emits raw `onPick(id)` clicks; the parent computes
-// the toggle rule (`tool === id ? null : id`) and bridges to the reducer
-// via `applyToolTransition` from toolMode.ts. Hotkey labels (V / B / E /
-// R / F / P / T / A / L / S / ? / ,) are display-only — keybindings.ts
-// is untouched in this phase.
+// The rail is intentionally presentational — it emits raw `onPick(id)`
+// clicks; the parent computes the toggle rule (`tool === id ? null : id`)
+// and bridges to the reducer via `applyToolTransition` from toolMode.ts.
+// Hotkey labels (V / B / L / S / ? / ,) are display-only — only V is wired
+// (toolHotkeys.ts); the rest ship with their tools.
 
 import type { ReactNode } from "react";
 import { Icons } from "../icons";
@@ -32,14 +27,7 @@ const RAIL_TOOLS: readonly RailItem[] = [
   { id: "select", icon: <Icons.Cursor size={16} />, kbd: "V" },
   { divider: true },
   { id: "draw", icon: <Icons.Rect size={16} />, kbd: "B" },
-  { id: "extrude", icon: <Icons.Extrude size={16} />, kbd: "E" },
-  { id: "reshape", icon: <Icons.Reshape size={16} />, kbd: "R" },
-  { id: "roof", icon: <Icons.Roof size={16} />, kbd: "F" },
   { divider: true },
-  { id: "paint", icon: <Icons.Paint size={16} />, kbd: "P" },
-  { id: "terrain", icon: <Icons.Terrain size={16} />, kbd: "T" },
-  { divider: true },
-  { id: "annotate", icon: <Icons.Annotate size={16} />, kbd: "A" },
   { id: "measure", icon: <Icons.Measure size={16} />, kbd: "L" },
   { id: "section", icon: <Icons.Section size={16} />, kbd: "S" },
 ];

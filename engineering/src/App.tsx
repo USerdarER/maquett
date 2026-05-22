@@ -27,7 +27,6 @@ import { TopChrome } from "./ui/shell/TopChrome";
 import { StatusBar } from "./ui/shell/StatusBar";
 import type { WorkspaceTab } from "./ui/shell/workspaceTab";
 import { Workspace3D } from "./ui/workspaces/Workspace3D";
-import { Workspace2D } from "./ui/workspaces/Workspace2D";
 import { WorkspaceExport } from "./ui/workspaces/WorkspaceExport";
 import type { VisState } from "./ui/panels/DefaultPanel";
 import { DEFAULT_SUN_INPUT, type SunInput } from "./scene/sunPosition";
@@ -208,10 +207,10 @@ function AppShell() {
             `display: none` so 3D's WebGL context (renderer, scene, camera,
             selection) survives a tab swap. Each wrapper is `absolute inset-0`
             when active so the workspace fills the AppShell — the chrome
-            overlays below sit on top of it. The 2D / Export wrappers also
-            add `flex` so Workspace2D / WorkspaceExport's `flex-1` roots
-            still grow to fill (Workspace3D's root uses `h-full w-full`
-            directly, so its wrapper just needs the absolute sizing).
+            overlays below sit on top of it. The Export wrapper also adds
+            `flex` so WorkspaceExport's `flex-1` root still grows to fill
+            (Workspace3D's root uses `h-full w-full` directly, so its
+            wrapper just needs the absolute sizing).
           */}
           <div className={tab === "3d" ? "absolute inset-0" : "hidden"}>
             <Workspace3D
@@ -225,9 +224,6 @@ function AppShell() {
               onSceneReady={setSceneExportHandle}
               onTerrainPhase={setTerrainPhase}
             />
-          </div>
-          <div className={tab === "2d" ? "absolute inset-0 flex" : "hidden"}>
-            <Workspace2D />
           </div>
           <div className={tab === "export" ? "absolute inset-0 flex" : "hidden"}>
             <WorkspaceExport sceneExportHandle={sceneExportHandle} />
@@ -262,7 +258,6 @@ function AppShell() {
             <TopChrome
               tab={tab}
               setTab={setTab}
-              projectName="Untitled Project"
               isImporting={state.isImporting}
               importStep={importStep}
               terrainPhase={terrainPhase}

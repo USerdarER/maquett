@@ -6,10 +6,8 @@
 // App.tsx's new TopChrome + this workspace + StatusBar wrapper. This file
 // going live is the FIRST user-visible UI change since Step 0.
 //
-// Visual reference: design/handoff/editorPrototype/project/src/workspace-3d.jsx.
-//
 // Mounted/unmounted by App.tsx as a function of `tab === "3d"`. On tab swap
-// 3D → 2D → 3D, this component fully unmounts and remounts; tool state
+// 3D → Export → 3D, this component fully unmounts and remounts; tool state
 // resets, but selection (reducer-owned in useEditState) survives. The
 // per-workspace tool ownership is per SPEC §Step 4.
 //
@@ -32,7 +30,7 @@ import {
   type ViewPreset,
 } from "../shell/ViewportControls";
 import { ContextHint } from "../shell/ContextHint";
-import { type LockState, type VisState } from "../panels/DefaultPanel";
+import { type VisState } from "../panels/DefaultPanel";
 import { TabbedRightPanel } from "../panels/TabbedRightPanel";
 import { applyToolTransition, type ActiveTool } from "../toolMode";
 import { INITIAL_SECTION, type SectionState } from "../../scene/sectionPlane";
@@ -65,18 +63,6 @@ type Props = {
   onTerrainPhase?: (phase: TerrainBuildPhase | null) => void;
 };
 
-const INITIAL_LOCKED: LockState = {
-  buildings: false,
-  walls: false,
-  roads: false,
-  plazas: false,
-  terrain: false,
-  contours: false,
-  trees: false,
-  parks: false,
-  water: false,
-};
-
 export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, previewMode, onTogglePreview, onSceneReady, onTerrainPhase }: Props) {
   const { state, dispatch } = useEditState();
   // Derive (azimuth, elevation) from the user's SunInput (time-of-day +
@@ -95,7 +81,6 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, previewMode
     return computeSunPosition(sun, lat, lng);
   }, [sun, bbox]);
   const [tool, setTool] = useState<ActiveTool>(null);
-  const [locked, setLocked] = useState<LockState>(INITIAL_LOCKED);
   const [controls, setControls] = useState<WorkspaceCameraHandle | null>(null);
   const [projection, setProjection] = useState<Projection>("persp");
   const [activeView, setActiveView] = useState<ViewPreset | null>(null);
@@ -156,7 +141,7 @@ export function Workspace3D({ vis, setVis, sun, setSun, siteRequest, previewMode
   const panel = (
     <TabbedRightPanel
       activeTool={tool}
-      defaultPanelProps={{ vis, setVis, locked, setLocked, sun, setSun }}
+      defaultPanelProps={{ vis, setVis, sun, setSun }}
       toolPanelProps={{ section, setSection }}
     />
   );

@@ -160,8 +160,8 @@ follow-up.
 
 ## Slice 3+ candidates (not scheduled)
 
-Per `ROADMAP.md` and `design/handoff/editorPrototype/FEATURE_AUDIT.md`
-§5b, the next in-stack writers in priority order:
+Per `ROADMAP.md` (the original feature audit was removed in ADR-053), the next
+in-stack writers in priority order:
 
 1. **glTF / GLB** — Three ships `GLTFExporter` in
    `three/examples/jsm/exporters`. Likely the easiest follow-up.

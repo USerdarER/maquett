@@ -9,11 +9,8 @@
 // building is selected; in practice this only fires while the user is in
 // Select mode, since selection is cleared on mode exit.
 //
-// Visual reference: design/handoff/editorPrototype/project/src/workspace-3d.jsx
-// (ContextHint, lines 77–106). Copy diverges from the prototype in two
-// places: select-state drops the "drag to move · drag-rect to multi-select"
-// fragment (both reference Phase-4 features), and Help / Settings get their
-// own entries instead of falling through to select.
+// Help / Settings get their own entries; the Select-state copy stays terse
+// (no move / multi-select fragment — those are future features).
 //
 // Position is `bottom-4 left-1/2 -translate-x-1/2` — the old hints used
 // top-centre; the move to bottom keeps the pill clear of Step 9's top-right
@@ -45,12 +42,6 @@ const HINTS: Record<NonNullable<ActiveTool> | "idle", Hint> = {
   idle:     { icon: <Icons.Cursor   size={12} />, msg: "Pick a tool from the rail to start" },
   select:   { icon: <Icons.Cursor   size={12} />, msg: "Click a building to select  ·  Esc to clear" },
   draw:     { icon: <Icons.Rect     size={12} />, msg: "Click two corners to place a rectangular volume  ·  Esc to cancel" },
-  extrude:  { icon: <Icons.Extrude  size={12} />, msg: "Click a face  ·  drag to push or pull" },
-  reshape:  { icon: <Icons.Reshape  size={12} />, msg: "Drag vertices  ·  double-click an edge to add a vertex" },
-  roof:     { icon: <Icons.Roof     size={12} />, msg: "Click a building  ·  pick a roof type from the panel" },
-  paint:    { icon: <Icons.Paint    size={12} />, msg: "Pick a material  ·  click a face or building to apply" },
-  terrain:  { icon: <Icons.Terrain  size={12} />, msg: "Drag on terrain to raise  ·  hold Alt to lower" },
-  annotate: { icon: <Icons.Annotate size={12} />, msg: "Click to anchor  ·  type your label  ·  Enter to confirm" },
   measure:  { icon: <Icons.Measure  size={12} />, msg: "Click two points to measure distance" },
   section:  { icon: <Icons.Section  size={12} />, msg: "Drag the plane handle  ·  the model slices in real time" },
   help:     { icon: <Icons.Search   size={12} />, msg: "Browse keyboard shortcuts and controls" },

@@ -43,7 +43,7 @@ Authoritative listing in `CLAUDE.md` → "Folder map".
 
 ## Current phase
 
-**Phase 3 — UI redesign (shipped 2026-04-27).** The editor frame matches the design in `design/handoff/editorPrototype/` (top chrome, workspace switcher, icon rail, viewport controls, status bar, redesigned right panels).
+**Phase 3 — UI redesign (shipped 2026-04-27).** The editor frame is the production shell (top chrome, workspace switcher, icon rail, viewport controls, status bar, redesigned right panels). The no-op placeholders it originally carried and the `design/` hand-off folder were removed in ADR-053.
 
 **Phase 4 — Upload → terrain generation, export, AI assist.** Up next.
 

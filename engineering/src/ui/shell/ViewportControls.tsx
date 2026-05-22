@@ -8,9 +8,6 @@
 // (the handle exposes `setProjection` / `animateToView` / `frameAll`); the
 // parent at Step 11 (Workspace3D) bridges the handle to these props.
 //
-// Visual reference: design/handoff/editorPrototype/project/src/workspace-3d.jsx
-// (ViewportControls + TipBtn, lines 108–200).
-//
 // Non-breaking addition per ADR-019: nothing in App.tsx imports this yet.
 // Step 11 wires it into Workspace3D.
 //

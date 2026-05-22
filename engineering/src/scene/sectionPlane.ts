@@ -27,7 +27,6 @@ export type SectionState = {
   axis: SectionAxis;
   position: number;
   angle: number;
-  showHatch: boolean;
   hideBack: boolean;
 };
 
@@ -35,7 +34,6 @@ export const INITIAL_SECTION: SectionState = {
   axis: "x",
   position: 42,
   angle: 0,
-  showHatch: true,
   hideBack: true,
 };
 

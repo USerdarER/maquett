@@ -1,9 +1,8 @@
 // Export workspace — Phase 4, slices 1 + 2 wired (OBJ + Collada/.dae).
 //
-// Visual reference: design/handoff/editorPrototype/project/src/workspace-export.jsx.
-// This phase ships a 2-column subset (the design's centre preview is dropped
+// This phase ships a 2-column subset (the centre preview is dropped
 // per project decision) with the OBJ and SketchUp format cards visible. The
-// full design's catalogue, option blocks, and option controls are coded
+// full catalogue, option blocks, and option controls are coded
 // against — they unlock as VISIBLE_FORMAT_IDS grows in subsequent phases.
 //
 // Behaviour: clicking EXPORT calls the SceneExportHandle published by

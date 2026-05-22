@@ -1,13 +1,8 @@
 // Default right panel (3D workspace) — shown when nothing is selected and
-// no tool is active. Three sections inside PanelShell: Sun (Time-of-day +
-// Season bars), Layers (9 rows with eye + lock toggles), and Environment
-// (Ground grid + Shadows row toggles, both stub). Sun sits at the top
+// no tool is active. Two sections inside PanelShell: Sun (Time-of-day +
+// Season bars) and Layers (9 rows with eye toggles). Sun sits at the top
 // per issue #219 — it's a quick scene-wide adjustment, so it reads
 // better above the longer Layers list.
-//
-// Visual reference: design/handoff/editorPrototype/project/src/panel-properties.jsx
-// (DefaultPanel, lines 75–109; LayerRow 42–72) and primitives.jsx
-// (SectionLabel 3–14, RowToggle 22–44).
 //
 // Sun input flow: SunControls is a controlled widget. It receives
 // `sun.timeOfDay` + `sun.dayOfYear` from this panel and dispatches
@@ -18,17 +13,13 @@
 // removed once the time-and-season pair could express the same range
 // of shadow studies.
 //
-// Real-vs-stub note: all 7 layer eyes are wired to scene groups —
-// Buildings / Roads / Contours at Step 11; Terrain / Trees in the
-// follow-up fix (issue #96); Greenery (parks) / Water through their
-// own landscape subgroups. All 7 lock toggles remain stubs in this
-// phase. Ground grid + Shadows render hardcoded — they look like
-// toggles but onClick is a no-op (mirrors the prototype).
+// All 9 layer eyes are wired to scene groups — Buildings / Roads /
+// Contours, Terrain / Trees, and Greenery (parks) / Water / Walls /
+// Plazas through their own scene subgroups.
 
 import type { ReactNode } from "react";
 import { Icons } from "../icons";
 import { SectionLabel } from "../widgets/SectionLabel";
-import { RowToggle } from "../widgets/RowToggle";
 import { SunControls } from "../widgets/SunControls";
 import { PanelShell } from "./PanelShell";
 import { useEditState } from "../../editing/useEditState";
@@ -52,13 +43,10 @@ export type LayerId =
   | "parks"
   | "water";
 export type VisState = Record<LayerId, boolean>;
-export type LockState = Record<LayerId, boolean>;
 
 type DefaultPanelProps = {
   vis: VisState;
   setVis: (next: VisState) => void;
-  locked: LockState;
-  setLocked: (next: LockState) => void;
   sun: SunInput;
   setSun: (next: SunInput) => void;
 };
@@ -124,8 +112,6 @@ const LAYER_COLORS: Record<LayerId, number> = {
 export function DefaultPanel({
   vis,
   setVis,
-  locked,
-  setLocked,
   sun,
   setSun,
 }: DefaultPanelProps) {
@@ -163,20 +149,7 @@ export function DefaultPanel({
       />
 
       <div className="my-4 h-px bg-stroke" />
-      <SectionLabel
-        right={
-          <button
-            type="button"
-            onClick={() => {}}
-            aria-label="Add layer"
-            className="cursor-pointer text-dim"
-          >
-            <Icons.Plus size={12} />
-          </button>
-        }
-      >
-        Layers
-      </SectionLabel>
+      <SectionLabel>Layers</SectionLabel>
       <div className="mb-6 flex flex-col gap-0.5">
         {LAYER_ORDER.map((id) => (
           <LayerRow
@@ -184,28 +157,9 @@ export function DefaultPanel({
             id={id}
             count={counts[id]}
             visible={vis[id]}
-            locked={locked[id]}
             onToggleVis={() => setVis({ ...vis, [id]: !vis[id] })}
-            onToggleLock={() => setLocked({ ...locked, [id]: !locked[id] })}
           />
         ))}
-      </div>
-
-      <div className="my-4 h-px bg-stroke" />
-      <SectionLabel>Environment</SectionLabel>
-      <div className="flex flex-col gap-1.5">
-        <RowToggle
-          icon={<Icons.Grid size={13} />}
-          label="Ground grid"
-          active={false}
-          onClick={() => {}}
-        />
-        <RowToggle
-          icon={<Icons.Camera size={13} />}
-          label="Shadows"
-          active={true}
-          onClick={() => {}}
-        />
       </div>
     </PanelShell>
   );
@@ -215,16 +169,12 @@ function LayerRow({
   id,
   count,
   visible,
-  locked,
   onToggleVis,
-  onToggleLock,
 }: {
   id: LayerId;
   count: ReactNode;
   visible: boolean;
-  locked: boolean;
   onToggleVis: () => void;
-  onToggleLock: () => void;
 }) {
   const colorHex = themeHex(LAYER_COLORS[id]);
   return (
@@ -243,15 +193,6 @@ function LayerRow({
         style={{ background: colorHex }}
         title={colorHex}
       />
-      <button
-        type="button"
-        onClick={onToggleLock}
-        aria-label={locked ? "Unlock" : "Lock"}
-        aria-pressed={locked}
-        className={`cursor-pointer p-1 ${locked ? "text-warm" : "text-dim-2 opacity-60"}`}
-      >
-        {locked ? <Icons.Lock size={12} /> : <Icons.Unlock size={12} />}
-      </button>
       <button
         type="button"
         onClick={onToggleVis}

@@ -2,9 +2,6 @@
 // Filtered against VISIBLE_FORMAT_IDS so this phase shows OBJ + SketchUp;
 // the design's 4 groups and 11 formats are coded against and unlock as
 // each pipeline lands.
-//
-// Visual reference: design/handoff/editorPrototype/project/src/workspace-export.jsx
-// (left aside, lines 263–300).
 
 import type { ExportFormatGroup, ExportFormatId } from "../../export/types";
 import { Icons } from "../icons";
