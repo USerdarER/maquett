@@ -13,3 +13,21 @@ export function formatBboxCenter(b: BBox): string {
   const lngStr = `${Math.abs(lng).toFixed(4)}°${lng >= 0 ? "E" : "W"}`;
   return `${latStr} ${lngStr}`;
 }
+
+/**
+ * Render a metric distance for a compact on-screen readout: kilometres with two
+ * decimals at ≥ 1 km (e.g. "1.18 km"), whole metres below that (e.g. "450 m").
+ */
+export function formatDistance(metres: number): string {
+  return metres >= 1000
+    ? `${(metres / 1000).toFixed(2)} km`
+    : `${Math.round(metres)} m`;
+}
+
+/**
+ * Render a lat/lon pair as a 6-decimal "lat, lng" string for corner readouts,
+ * e.g. "41.013419, 28.979737".
+ */
+export function formatLatLng(lat: number, lng: number): string {
+  return `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+}

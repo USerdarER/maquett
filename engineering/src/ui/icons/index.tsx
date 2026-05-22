@@ -213,6 +213,13 @@ export const Icons = {
       <path d="M6 2 L6 12 M10 4 L10 14" />
     </Icon>
   ),
+  // Four corner brackets — "reframe" / select-area glyph. Matches the legacy
+  // ⛶ draw-site-boundary button reused by the map picker's reframe control.
+  Frame: (props: IconProps) => (
+    <Icon {...props}>
+      <path d="M2 5 L2 2 L5 2 M11 2 L14 2 L14 5 M14 11 L14 14 L11 14 M5 14 L2 14 L2 11" />
+    </Icon>
+  ),
 
   // scene primitives
   Building: (props: IconProps) => (

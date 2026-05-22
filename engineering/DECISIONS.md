@@ -1648,7 +1648,7 @@ The empty-state cheat-sheet is the affordance the prototype already used in [`He
 **Implementation notes:**
 
 - The frame is an **HTML overlay** in map-container pixels (not a maplibre layer). Its body is `pointer-events:none` so left-drag over it pans the map; only the handles capture pointer events to resize. The derived `BBox` is recomputed by **unprojecting the frame's screen corners** on every map `move` and on each resize step (bearing is 0, so screen-rect corners map straight onto an axis-aligned bbox).
-- Initial size reuses `bboxMetres` (a 200 px horizontal sample → metres-per-pixel) to render ~2 km at any zoom with no hardcoded metres-per-degree; it targets 0.99× the cap so the default frame is immediately importable. Resize **clamps** to the cap (shrinks the dragged edge back) rather than rejecting the step, so dragging outward grows the frame and stops exactly at 2 km.
+- Initial size reuses `bboxMetres` (a 200 px horizontal sample → metres-per-pixel) to render ~2 km at any zoom with no hardcoded metres-per-degree; it targets the full 2 km cap (with a shrink-to-fit guard + a 1 m import-cap tolerance so sub-metre projection/FP noise can't disable Import). Resize **clamps** to the cap (shrinks the dragged edge back) rather than rejecting the step, so dragging outward grows the frame and stops exactly at 2 km.
 - Frame init is seeded from a short **`setTimeout` poll** (map ref + non-zero container size), deliberately **not** `requestAnimationFrame` and **not** gated on `isStyleLoaded()` — `unproject` only needs the camera transform (set at construction), and a timer fires even when the tab isn't painting. (Discovered during verification: rAF and `isStyleLoaded()` are unreliable in a non-painting/preview context, which left the frame uninitialised.)
 
 **Alternatives considered:**
@@ -1662,6 +1662,84 @@ The empty-state cheat-sheet is the affordance the prototype already used in [`He
 - `engineering/src/ui/import/MapPicker.tsx`: removed the `view`/`draw` mode toggle (`⛶`), the `N↑` reset-view button, the custom pan/rotate/draw mouse handlers, `updateRectLayer`, the `bbox-rect` source/layers, and the `building-3d` extrusion layer + pitch listeners. Added the frame overlay + 8 handles, `initFrame`/`recomputeBbox`, the timer-based seed, and a "Reset frame" button. Sidebar copy updated (controls + intro).
 - No changes downstream: `BBox`, `importOrchestrator`, the converters, and `coordinateConvert` are untouched (`bboxMetres` reused).
 - New [`docs/mapPickerFixedFrameSpec.md`](engineering/docs/mapPickerFixedFrameSpec.md).
+- **Rollback** is a `git revert` of the change.
+
+**Status:** Accepted. 2026-05-22.
+
+---
+
+## ADR-055 — Map picker visual refresh: on-frame width/height + corner-coordinate readouts, dark corner-only handles
+
+**Decision:** Surface the selection's measurements directly on the `MapPicker` frame. The selection's **width** and **height** are shown *on the frame* — width centred on the top border (the border line crosses the pill), height centred on the left border (vertical pill, reading bottom-to-top) — alongside **NW + SE corner coordinates** (6-decimal lat/lon) and a small map-centre crosshair. Resize handles drop from 8 (4 corners + 4 edge midpoints) to **4 dark corner handles**; their former top-/left-centre screen positions are now occupied by the width/height readouts. The frame keeps its **faint warm interior tint** and dark hairline border, and the **basemap stays light** (no exterior dimming — see Alternatives). Refines [ADR-054](#adr-054).
+
+**Why:** Architecture students compose a site by eye against the map; surfacing the dimensions and corner coordinates directly on the frame (instead of only in the sidebar) keeps the relevant numbers next to what they are sizing. Corner-only handles avoid colliding with the new top-/left-centre labels and still resize both axes; single-axis edge resize is a minor loss for the target use (square-ish ≤ 2 km sites).
+
+**Implementation notes:**
+
+- All overlay elements (frame body, readouts, crosshair) are `pointer-events:none` so left-drag anywhere still pans; only the 4 corner handles capture pointer events.
+- Readouts derive from the existing `dims`/`bbox` state (already recomputed on every map `move` + resize), so they stay live with no new wiring. Two reusable formatters were added to [`ui/format.ts`](engineering/src/ui/format.ts): `formatDistance` (km ≥ 1 km, else m) and `formatLatLng` (6-decimal "lat, lng").
+- The height pill reads bottom-to-top via `writing-mode: vertical-rl` + a 180° rotation. The resize math is unchanged — it is edge-driven and each corner carries two edges, so corner-only resize works as-is.
+
+**Alternatives considered:**
+
+- *Dim the map outside the frame (a four-strip crop-tool mask), with the interior left clear and the warm tint dropped.* Prototyped and reverted on user feedback — the dark dim made the overall basemap read grey/heavy; the lighter un-dimmed basemap with the warm selection tint (the ADR-054 look) was preferred. The on-frame readouts + dark corner handles were kept.
+
+**Consequences:**
+
+- `engineering/src/ui/import/MapPicker.tsx`: dropped the 4 edge-midpoint handles; added dark corner handles, the width/height pills, the NW/SE coordinate readouts, and the centre crosshair. The warm `FRAME_FILL` interior tint and dark hairline border are retained from ADR-054.
+- `engineering/src/ui/format.ts`: added `formatDistance` + `formatLatLng`.
+- Spec [`docs/mapPickerFixedFrameSpec.md`](engineering/docs/mapPickerFixedFrameSpec.md) updated (UX + behavioural contract).
+- No downstream change: `BBox`, `recomputeBbox`, the import pipeline, and every `geo/*` module are untouched.
+- **Rollback** is a `git revert` of the change.
+
+**Status:** Accepted. 2026-05-22.
+
+---
+
+## ADR-056 — Map picker: dragging the frame body repositions the selection (the screen-fixed frame becomes movable)
+
+**Decision:** Make the `MapPicker` selection frame **movable**: a left-drag that *starts inside the frame* translates the frame across the screen (re-selecting the geography under it), while a left-drag that *starts on the exposed map* still pans the map (ADR-054) and a drag on a corner handle still resizes (ADR-055). The frame stays a screen-space overlay — it does not scroll with the map during a pan; it moves only when the user drags it.
+
+**Why:** Users reached for the natural "grab the box and move it" gesture. ADR-054 left the frame body click-through (drag-inside = pan) on the assumption that panning the map under a fixed frame was enough; in practice, dragging the frame itself to fine-tune the selection is more direct. The two motions stay unambiguous because the gesture is chosen by where the drag *starts*.
+
+**Implementation notes:**
+
+- The frame body becomes `pointer-events:auto` and captures the pointer (`setPointerCapture`), so the drag never reaches the map canvas underneath (no pan). On `pointermove` it translates `frame.left/top` by the cursor delta, clamped inside the container, then calls `recomputeBbox` so the readouts stay live. A move never changes the frame size.
+- Corner handles already `stopPropagation` on their own `pointerdown`, so a resize never also starts a move; the body's `pointermove` early-returns unless a move gesture is active, so it is inert during hover and during a resize.
+- A `pointer-events:auto` body also swallows **wheel** events, so an `onWheel` handler re-dispatches them to the map canvas — scroll-zoom keeps working (zooming around the cursor) with the pointer over the frame.
+- The exposed map outside the frame is untouched, so maplibre's default `dragPan` keeps panning there. The cursor over the frame is `move`.
+
+**Consequences:**
+
+- `engineering/src/ui/import/MapPicker.tsx`: the frame body switched to `pointer-events:auto` with `onFramePointerDown/Move/Up` + a `moveRef`. This **supersedes ADR-054's choice** to keep the body click-through, and revisits the "drag body to move" alternative ADR-054 had rejected.
+- No downstream change: `BBox`, `recomputeBbox`, the import pipeline, and every `geo/*` module are untouched.
+- **Rollback** is a `git revert` of the change.
+
+**Status:** Accepted. 2026-05-22.
+
+---
+
+## ADR-057 — Map picker: reframe control restyled as a frame-anchored icon button
+
+**Decision:** Replace the top-right text **"Reset frame"** button with a square panel **icon button** — the four-corner "frame" glyph, styled like the legacy *draw site boundary* control (`bg-panel` / `border-stroke`, `w-10 h-10`, `rounded-md`) — anchored just **outside the frame's right border and vertically centred**, so it tracks the frame as it moves/resizes. Clicking it still re-centres a fresh 2 km frame (`initFrame`, unchanged). Refines [ADR-054](#adr-054) / [ADR-055](#adr-055).
+
+**Why:** The text button sat in the map-area corner, detached from the thing it resets. Per user request, the control should match the picker's earlier icon-button vocabulary (the legacy `⛶` draw-boundary button) and live on the frame's right side, keeping the reset affordance next to the selection it acts on. An icon is also more compact than the "Reset frame" label.
+
+**Implementation notes:**
+
+- A new `Frame` icon (four corner brackets) was added to [`ui/icons/index.tsx`](engineering/src/ui/icons/index.tsx) — the clean-line equivalent of the `⛶` glyph, so it renders consistently (vs. a font-dependent Unicode symbol).
+- The button is a **sibling** of the frame overlay (not a child), so it never trips the frame's move/resize pointer handlers; it reuses `initFrame` for `onClick`.
+- Position derives from the live `frame` pixels (`frame.left + width`, vertical centre), so it follows the frame with no new wiring. It is **clamped on-screen** against the container's right edge: the container width is captured wherever the component already measures it (`initFrame` + the move/resize handlers), so no `ResizeObserver`/extra effect is introduced. When the frame is dragged to the far-right edge (or the viewport is very narrow), the button gracefully overlaps the frame's right edge instead of sliding off-screen.
+
+**Alternatives considered:**
+
+- *Keep the `⛶` Unicode glyph (exact legacy reproduction).* Renders inconsistently across platform symbol fonts; an SVG icon in the existing set matches the screenshot's clean stroke and the rest of the UI.
+- *Leave the button in the fixed top-right corner.* Rejected — the user wanted it on the frame's right side, tracking the selection.
+
+**Consequences:**
+
+- `engineering/src/ui/icons/index.tsx`: added the `Frame` icon. `engineering/src/ui/import/MapPicker.tsx`: replaced the text button with the frame-anchored icon button + a `containerW` clamp.
+- No downstream change: `BBox`, `recomputeBbox`, the import pipeline, and every `geo/*` module are untouched.
 - **Rollback** is a `git revert` of the change.
 
 **Status:** Accepted. 2026-05-22.
