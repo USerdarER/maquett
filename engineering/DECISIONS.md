@@ -1636,3 +1636,32 @@ The empty-state cheat-sheet is the affordance the prototype already used in [`He
 - **Rollback** is a `git revert` of the change plus restoring `design/` from history.
 
 **Status:** Accepted. 2026-05-22. Supersedes [ADR-019](#adr-019)'s stub strategy (the shell structure ADR-019 created remains).
+
+---
+
+## ADR-054 — Map picker: a fixed, resizable 2 km frame replaces freehand bbox drawing; the picker is north-locked and flat
+
+**Decision:** Replace the draw-a-rectangle interaction in `MapPicker` with a screen-fixed selection **frame**: a 2 km × 2 km box centred on the map, resizable by dragging its 8 corner/side handles (left mouse, opposite edge anchored), capped at the existing 2 km hard limit. The map itself is panned with **left-drag** (maplibre's default `dragPan`) so the user slides their site under the frame, and is **north-locked and top-down** — rotation (`dragRotate`, touch rotation, keyboard rotation) is disabled and pitch is pinned to 0 (`maxPitch: 0`). The picker's 3D building-extrusion preview and the pitch-fade listeners are removed. The selection still emits the same axis-aligned `BBox`, so the import pipeline is untouched. The `GENERATION MODE` 3D/Flat control (which decides whether the *imported model* gets terrain) is **kept** — only the picker's own 3D *preview* is dropped.
+
+**Why:** The freehand-draw + left-drag-rotate + right-drag-pan scheme was unintuitive for the target users (architecture students) and let people draw arbitrarily sized/positioned boxes that then tripped the 2 km cap or produced sparse imports. A fixed, always-present 2 km frame makes the supported area obvious, keeps every selection axis-aligned and within limits by construction, and reduces the picker to two left-mouse gestures (pan the map, drag a handle). North-up + top-down matches how site plans are read and removes a 3D preview that never fed the export.
+
+**Implementation notes:**
+
+- The frame is an **HTML overlay** in map-container pixels (not a maplibre layer). Its body is `pointer-events:none` so left-drag over it pans the map; only the handles capture pointer events to resize. The derived `BBox` is recomputed by **unprojecting the frame's screen corners** on every map `move` and on each resize step (bearing is 0, so screen-rect corners map straight onto an axis-aligned bbox).
+- Initial size reuses `bboxMetres` (a 200 px horizontal sample → metres-per-pixel) to render ~2 km at any zoom with no hardcoded metres-per-degree; it targets 0.99× the cap so the default frame is immediately importable. Resize **clamps** to the cap (shrinks the dragged edge back) rather than rejecting the step, so dragging outward grows the frame and stops exactly at 2 km.
+- Frame init is seeded from a short **`setTimeout` poll** (map ref + non-zero container size), deliberately **not** `requestAnimationFrame` and **not** gated on `isStyleLoaded()` — `unproject` only needs the camera transform (set at construction), and a timer fires even when the tab isn't painting. (Discovered during verification: rAF and `isStyleLoaded()` are unreliable in a non-painting/preview context, which left the frame uninitialised.)
+
+**Alternatives considered:**
+
+- *Geo-pinned frame that scrolls with the map (drag body to move, drag empty map to pan).* Rejected — the user wants the frame to stay in the middle of the screen; "pan the map under a fixed frame" is the more literal and simpler model.
+- *Fixed 2 km, move-only (no resize).* Rejected — the user explicitly wants corner/side resizing; 2 km is the default + cap, not a lock.
+- *Keep drawing the box as a maplibre GeoJSON layer and recompute corners each frame to stay screen-fixed.* Rejected — handles need real DOM hit-targets anyway, so an HTML overlay is simpler and avoids per-frame layer churn.
+
+**Consequences:**
+
+- `engineering/src/ui/import/MapPicker.tsx`: removed the `view`/`draw` mode toggle (`⛶`), the `N↑` reset-view button, the custom pan/rotate/draw mouse handlers, `updateRectLayer`, the `bbox-rect` source/layers, and the `building-3d` extrusion layer + pitch listeners. Added the frame overlay + 8 handles, `initFrame`/`recomputeBbox`, the timer-based seed, and a "Reset frame" button. Sidebar copy updated (controls + intro).
+- No changes downstream: `BBox`, `importOrchestrator`, the converters, and `coordinateConvert` are untouched (`bboxMetres` reused).
+- New [`docs/mapPickerFixedFrameSpec.md`](engineering/docs/mapPickerFixedFrameSpec.md).
+- **Rollback** is a `git revert` of the change.
+
+**Status:** Accepted. 2026-05-22.
