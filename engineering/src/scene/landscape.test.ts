@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as THREE from "three";
-import { buildLandscapeGroup } from "./landscape";
+import { buildLandscapeGroup, snapRingMm } from "./landscape";
 import {
   setHeightFn,
   resetHeightFn,
@@ -304,5 +304,97 @@ describe("buildLandscapeGroup — park vs water clipping", () => {
     expect(meshes3D.length).toBe(2);
     const pos3D = meshes3D[0].geometry.getAttribute("position");
     expect(pos3D.getY(0)).toBeGreaterThan(0.2);
+  });
+});
+
+// Issue #267: a New York OSM import threw `Uncaught (in promise) Error:
+// Unable to complete output ring starting at [1040, -4.469542414981782e-15]`
+// from the per-cell park∩water `polygonClipping.difference`. Root cause:
+// Sutherland–Hodgman intersection noise (~1e-15 where the value should be a
+// clean grid/world line) made polygon-clipping's sweep-line fail to stitch
+// the ring. Fix: snap both operands to 1 mm (collapses the noise to an exact
+// shared coordinate) + a try/catch fallback so one bad cell can never abort
+// the whole landscape build.
+describe("snapRingMm — polygon-Boolean input hardening (#267)", () => {
+  it("collapses the exact e-15 error coordinates to 0", () => {
+    const out = snapRingMm([
+      [1040, -4.469542414981782e-15],
+      [1048, -4.52951145584979e-15],
+    ]);
+    expect(out).toEqual([
+      [1040, 0],
+      [1048, 0],
+    ]);
+  });
+
+  it("rounds to 1 mm and is idempotent", () => {
+    const r: Array<[number, number]> = [
+      [1.23449, 9.87651],
+      [2.4994, 7.5006],
+    ];
+    const once = snapRingMm(r);
+    expect(once).toEqual([
+      [1.234, 9.877],
+      [2.499, 7.501],
+    ]);
+    expect(snapRingMm(once)).toEqual(once); // idempotent
+  });
+});
+
+describe("buildLandscapeGroup — park∩water robustness (#267)", () => {
+  beforeEach(() => {
+    setTerrainBounds(100, 100);
+    setHeightFn(() => 0);
+  });
+  afterEach(() => {
+    resetTerrainBounds();
+    resetHeightFn();
+  });
+
+  // A park whose lower edge sits on the world boundary (z≈0) carrying the
+  // same sub-mm float noise Sutherland–Hodgman produces, against a water
+  // ring sharing that collinear edge — the geometric class that threw.
+  // Contract: the build must NOT throw and must still emit park geometry
+  // that respects the water boundary (the PR #137 contract holds post-snap).
+  it("does not throw and still clips park to water on a world-edge collinear cell", () => {
+    const park: LandscapeArea = {
+      kind: "park",
+      ring: [
+        [4, -4.469542414981782e-15],
+        [96, -4.52951145584979e-15],
+        [96, 96],
+        [4, 96],
+      ],
+    };
+    const water: LandscapeArea = {
+      kind: "water",
+      subKind: "small",
+      ring: [
+        [20, -8.881784197001252e-16],
+        [80, -8.881784197001252e-16],
+        [80, 40],
+        [20, 40],
+      ],
+    };
+    let groups: ReturnType<typeof buildLandscapeGroup> | undefined;
+    expect(() => {
+      groups = buildLandscapeGroup([park, water], [], {
+        width: 100,
+        height: 100,
+      });
+    }).not.toThrow();
+    const verts: Array<[number, number]> = [];
+    groups!.parks.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const p = o.geometry.getAttribute("position");
+      for (let i = 0; i < p.count; i++) verts.push([p.getX(i), p.getZ(i)]);
+    });
+    expect(verts.length).toBeGreaterThan(0); // park still emitted
+    for (const [x, z] of verts) {
+      const eps = 1e-3;
+      const strictlyInsideWater =
+        x > 20 + eps && x < 80 - eps && z > 0 + eps && z < 40 - eps;
+      expect(strictlyInsideWater).toBe(false);
+    }
   });
 });
