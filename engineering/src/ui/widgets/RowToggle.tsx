@@ -1,10 +1,5 @@
-// Mono-cap row-toggle: icon + label + small dot pill. Used everywhere a panel
-// renders a list of binary or single-pick options (Default panel Environment
-// section; every Tool panel's Mode / Constraints / Options groups). Promoted
-// from DefaultPanel at Phase 3 Step 8.
-//
-// Visual reference: design/handoff/editorPrototype/project/src/primitives.jsx
-// (RowToggle, lines 22–44).
+// Mono-cap row-toggle: icon + label + small dot pill, for binary / single-pick
+// option rows in the side panels. Promoted from DefaultPanel at Phase 3 Step 8.
 
 import type { ReactNode } from "react";
 

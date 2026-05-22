@@ -17,12 +17,6 @@ import type { ActiveTool } from "../toolMode";
 import type { SectionState } from "../../scene/sectionPlane";
 import { SelectPanel } from "./tools/SelectPanel";
 import { DrawPanel } from "./tools/DrawPanel";
-import { ExtrudePanel } from "./tools/ExtrudePanel";
-import { ReshapePanel } from "./tools/ReshapePanel";
-import { RoofPanel } from "./tools/RoofPanel";
-import { PaintPanel } from "./tools/PaintPanel";
-import { TerrainPanel } from "./tools/TerrainPanel";
-import { AnnotatePanel } from "./tools/AnnotatePanel";
 import { MeasurePanel } from "./tools/MeasurePanel";
 import { SectionPanel } from "./tools/SectionPanel";
 import { HelpPanel } from "./tools/HelpPanel";
@@ -40,18 +34,6 @@ export function ToolPanel({ tool, section, setSection }: ToolPanelProps) {
       return <SelectPanel />;
     case "draw":
       return <DrawPanel />;
-    case "extrude":
-      return <ExtrudePanel />;
-    case "reshape":
-      return <ReshapePanel />;
-    case "roof":
-      return <RoofPanel />;
-    case "paint":
-      return <PaintPanel />;
-    case "terrain":
-      return <TerrainPanel />;
-    case "annotate":
-      return <AnnotatePanel />;
     case "measure":
       return <MeasurePanel />;
     case "section":

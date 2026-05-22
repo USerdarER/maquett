@@ -1,8 +1,4 @@
-// Single-key chip used inside KeybindingCard rows. Display-only; mirrors the
-// prototype's `Kbd` primitive verbatim.
-//
-// Visual reference: design/handoff/editorPrototype/project/src/primitives.jsx
-// (Kbd, lines 107–114).
+// Single-key chip used inside KeybindingCard rows. Display-only.
 
 import type { ReactNode } from "react";
 

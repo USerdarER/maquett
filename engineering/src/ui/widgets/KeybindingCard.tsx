@@ -1,10 +1,5 @@
-// Dark cheat-sheet card listing label/key pairs. Used at the bottom of most
-// tool panels (DrawPanel, ExtrudePanel, ReshapePanel, RoofPanel, TerrainPanel,
-// MeasurePanel) and as the body of HelpPanel.
-//
-// Visual reference: design/handoff/editorPrototype/project/src/panel-properties.jsx
-// (the inline `<div style={{ padding: "10px 12px", background: "rgba(0,0,0,0.2)", … }}>`
-// blocks repeated ~7 times in ToolPanel cases — extracted at Phase 3 Step 8).
+// Dark cheat-sheet card listing label/key pairs. Used at the bottom of the
+// DrawPanel and MeasurePanel tool panels and as the body of HelpPanel.
 
 import { Kbd } from "./Kbd";
 

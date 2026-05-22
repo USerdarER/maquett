@@ -1,10 +1,6 @@
-// Stacked label + boxed numeric input. Used by Selection panel (Floors,
-// Height read-only) and tool panels (DrawPanel Floors + Floor-h, ExtrudePanel
-// Snap step, ReshapePanel snap step, etc.). Promoted from SelectionPanel at
+// Stacked label + boxed numeric input. Used by the Selection panel (Floors,
+// Height read-only) and DrawPanel (Floors). Promoted from SelectionPanel at
 // Phase 3 Step 8.
-//
-// Visual reference: design/handoff/editorPrototype/project/src/primitives.jsx
-// (NumberField, lines 61–72).
 
 type Props = {
   label: string;

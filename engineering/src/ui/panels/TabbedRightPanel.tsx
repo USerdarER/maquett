@@ -16,7 +16,7 @@ import { TOOL_TAB_LABELS } from "../toolMode";
 import type { ToolId } from "../toolMode";
 import { PanelShell, PanelShellProvider } from "./PanelShell";
 import { DefaultPanel } from "./DefaultPanel";
-import type { LockState, VisState } from "./DefaultPanel";
+import type { VisState } from "./DefaultPanel";
 import { ToolPanel } from "./ToolPanel";
 import type { SunInput } from "../../scene/sunPosition";
 import type { SectionState } from "../../scene/sectionPlane";
@@ -25,8 +25,6 @@ import type { Tab } from "../widgets/Tabs";
 type DefaultPanelProps = {
   vis: VisState;
   setVis: (next: VisState) => void;
-  locked: LockState;
-  setLocked: (next: LockState) => void;
   sun: SunInput;
   setSun: (next: SunInput) => void;
 };

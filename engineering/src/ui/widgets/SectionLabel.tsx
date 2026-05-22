@@ -1,11 +1,7 @@
 // Mono-cap section heading shared across the Default / Selection / Tool panels.
-// Optional `right` slot for inline action buttons (e.g. the Plus button next to
-// "Layers" on the Default panel). Promoted from DefaultPanel + SelectionPanel
-// at Phase 3 Step 8 — every tool panel has multiple SectionLabels and the
-// duplicated inline copies were costing ~35 sites.
-//
-// Visual reference: design/handoff/editorPrototype/project/src/primitives.jsx
-// (SectionLabel, lines 3–14).
+// Optional `right` slot for an inline action button. Promoted from DefaultPanel
+// + SelectionPanel at Phase 3 Step 8 — every panel has multiple SectionLabels
+// and the duplicated inline copies were costing ~35 sites.
 
 import type { ReactNode } from "react";
 

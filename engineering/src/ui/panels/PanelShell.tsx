@@ -15,9 +15,6 @@
 //     this so the leaf panels (DefaultPanel, the per-tool panels) can keep
 //     their existing `<PanelShell title=...>...</PanelShell>` wrappers
 //     without drawing a second nested aside inside a tab.
-//
-// Visual reference: design/handoff/editorPrototype/project/src/panel-properties.jsx
-// (PanelShell, lines 19–40).
 
 import { createContext, useContext } from "react";
 import type { ReactNode } from "react";

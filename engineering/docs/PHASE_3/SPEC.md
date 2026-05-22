@@ -1,8 +1,8 @@
 # Phase 3 — UI redesign to match Maquett Editor design
 
-**Status:** ready (not started).
-**Source design:** `design/handoff/editorPrototype/project/`.
-**Feature audit (with feasibility grades):** `design/handoff/editorPrototype/FEATURE_AUDIT.md`.
+> **Historical spec — shipped 2026-04-27, then partly superseded by ADR-053 (2026-05-22):** the no-op placeholder controls this spec introduced, the 2D Plan placeholder, and the `design/` hand-off folder were removed. See `engineering/docs/PHASE_3_CLEANUP/SPEC.md`. Paths to `design/…` below are kept for historical context and no longer exist.
+
+**Status:** shipped 2026-04-27 (cleanup: ADR-053).
 **Decision record:** ADR-019 in `engineering/DECISIONS.md`.
 
 ---

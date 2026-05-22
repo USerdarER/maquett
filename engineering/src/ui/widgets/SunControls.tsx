@@ -1,5 +1,4 @@
-// Time of Day + Season bars from the design handoff at
-// ~/Downloads/design_handoff_time_season_sliders/. Controlled component:
+// Time of Day + Season bars. Controlled component:
 // the parent owns timeOfDay (minutes 0–1439) and dayOfYear (0–364) and
 // receives change callbacks; this widget renders the visual track +
 // tick row + vermilion thumb, and overlays an invisible native

@@ -13,12 +13,6 @@ export type ActiveTool =
   | null
   | "select"
   | "draw"
-  | "extrude"
-  | "reshape"
-  | "roof"
-  | "paint"
-  | "terrain"
-  | "annotate"
   | "measure"
   | "section"
   | "help"
@@ -31,12 +25,6 @@ export type ToolId = NonNullable<ActiveTool>;
 export const TOOL_LABELS: Record<ToolId, string> = {
   select: "Select",
   draw: "Draw volume",
-  extrude: "Extrude",
-  reshape: "Reshape",
-  roof: "Roof",
-  paint: "Paint",
-  terrain: "Terrain sculpt",
-  annotate: "Annotate",
   measure: "Measure",
   section: "Section cut",
   help: "Controls & keys",
@@ -48,12 +36,6 @@ export const TOOL_LABELS: Record<ToolId, string> = {
 export const TOOL_TAB_LABELS: Record<ToolId, string> = {
   select: "Select",
   draw: "Draw",
-  extrude: "Extrude",
-  reshape: "Reshape",
-  roof: "Roof",
-  paint: "Paint",
-  terrain: "Terrain",
-  annotate: "Annotate",
   measure: "Measure",
   section: "Section",
   help: "Help",
@@ -108,8 +90,7 @@ export type ToolDispatch = (
 //                                    selection only exists while mode === "select")
 //   next=null                     → cancellations above are sufficient
 //   next=any other stub           → deselect when selectedId !== null
-//                                    (extrude / reshape / roof / paint / terrain /
-//                                     annotate / section / settings — reducer stays idle)
+//                                    (section / settings — reducer stays idle)
 export function applyToolTransition(
   next: ActiveTool,
   prev: ActiveTool,

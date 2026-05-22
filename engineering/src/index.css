@@ -6,7 +6,6 @@
   --color-panel-2: #1f1f2a;
   --color-surface-raised: #2a2a38;
   --color-stroke: #2e2e3e;
-  --color-stroke-soft: #272735;
   --color-accent: #c8c8c8;
   --color-hi: #ffffff;
   --color-dim: #6a6a7a;
@@ -15,7 +14,6 @@
   --color-warm-soft: rgba(212, 165, 116, 0.10);
   --color-warm-edge: rgba(212, 165, 116, 0.35);
   --color-tab-tray: rgba(0, 0, 0, 0.25);
-  --color-danger: #e08a7a;
   --font-sans: "Segoe UI", system-ui, sans-serif;
   --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
 }
@@ -76,7 +74,6 @@
     --color-panel-2: #e8edf3;
     --color-surface-raised: #d9dfe7;
     --color-stroke: #c4cdd9;
-    --color-stroke-soft: #d4dbe4;
     --color-accent: #4a5668;
     --color-hi: #0a1424;
     --color-dim: #7a8597;
@@ -85,7 +82,6 @@
     --color-warm-soft: rgba(184, 136, 77, 0.22);
     --color-warm-edge: rgba(184, 136, 77, 0.55);
     --color-tab-tray: rgba(74, 86, 104, 0.05);
-    --color-danger: #c44a35;
   }
 
   html,

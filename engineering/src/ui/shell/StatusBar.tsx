@@ -1,9 +1,6 @@
 // Status bar — 26 px footer with bbox label, dimensions, counts, per-tab
 // right-edge label, and version.
 //
-// Visual reference: design/handoff/editorPrototype/project/src/app.jsx
-// (StatusBar, lines 100–118).
-//
 // Non-breaking addition per ADR-019: nothing in App.tsx mounts this yet.
 // Step 11 wires it in alongside the workspace switcher; until then the
 // dev server keeps showing the old shell.
@@ -37,12 +34,7 @@ export function StatusBar({ tab }: StatusBarProps) {
   const roadCount = scene.roadPaths.length;
   const treeCount = scene.trees?.length ?? 0;
 
-  const rightEdge =
-    tab === "3d"
-      ? `WebGL · ${fps} fps`
-      : tab === "2d"
-        ? "VECTOR · 1:200"
-        : "READY";
+  const rightEdge = tab === "3d" ? `WebGL · ${fps} fps` : "READY";
 
   return (
     <footer className="flex h-[26px] min-h-[26px] items-center gap-4 border-t border-stroke bg-panel-2 px-3.5 font-mono text-[10px] tracking-[0.8px] text-dim">

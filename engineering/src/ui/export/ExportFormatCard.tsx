@@ -1,6 +1,4 @@
-// One row in the format picker. Visual port of
-// design/handoff/editorPrototype/project/src/workspace-export.jsx
-// `FormatCard` (lines 43–79) in Tailwind, using the project's design tokens.
+// One row in the format picker, using the project's design tokens.
 //
 // Active = warm border + soft warm background + check icon. Inactive = stroke
 // border + faint dark background. The 44 × 44 extension badge on the left

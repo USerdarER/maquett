@@ -177,7 +177,7 @@ Polish on top of the import pipeline so the picker reads like a survey tool, not
 
 ## Phase 3 — UI redesign to match Maquett Editor design (2026-04-26)
 
-A user-prepared design (`design/handoff/editorPrototype/`) lays out the production editor: top chrome with three workspace tabs (3D / 2D / Export), left icon rail with 9 tools, contextual right panel (default / selection / per-tool), bottom hint, viewport controls, and a status bar. Phase 3 adopts that shell in the engineering app **and only wires the features the codebase already supports**. Controls for unbuilt features render visibly but no-op, so the visual end state is reached before the feature work behind it begins. Source of truth: `design/handoff/editorPrototype/FEATURE_AUDIT.md`. ADR-019.
+A user-prepared design hand-off laid out the production editor: top chrome with workspace tabs, left icon rail, contextual right panel (default / selection / per-tool), bottom hint, viewport controls, and a status bar. Phase 3 adopts that shell in the engineering app **and only wires the features the codebase already supports**. Controls for unbuilt features originally rendered visibly but no-op, so the visual end state was reached before the feature work behind it began. ADR-019. (Update: those no-op controls, the 2D Plan tab, and the `design/` hand-off folder were removed in ADR-053 once the shell had served its purpose.)
 
 **Real now (already in code, just rewired):** Select / Deselect / Delete / Draw rectangle / Measure / Import from map / Sun azimuth + elevation / Buildings + Roads + Contours visibility.
 
@@ -190,8 +190,8 @@ A user-prepared design (`design/handoff/editorPrototype/`) lays out the producti
 Each step ends with `npm run type-check` + `npm run build` clean. Steps 1–10 add files that nothing in `App.tsx` imports yet — non-breaking. Step 11 is the cutover. Step 12 deletes the dead old files.
 
 - [x] **Step 0 — Shell scaffolding.** Create `src/ui/shell/`, `src/ui/panels/`, `src/ui/icons/`, `src/ui/workspaces/`, plus an empty `src/ui/toolMode.ts`. No wiring.
-- [x] **Step 0.5 — Design tokens.** Extend `engineering/src/index.css` `@theme` block with the six tokens the prototype uses but engineering doesn't have yet: `--color-panel-2`, `--color-stroke-soft`, `--color-dim-2`, `--color-warm-soft`, `--color-warm-edge`, `--color-danger`. Values copied verbatim from `design/handoff/editorPrototype/project/Maquett Editor.html`.
-- [x] **Step 1 — Line-icon set.** Port the 35 named icons from `design/handoff/editorPrototype/project/src/icons.jsx` to `src/ui/icons/index.tsx` as a typed `Icon` component (`size?: number`, `currentColor` stroke).
+- [x] **Step 0.5 — Design tokens.** Extend `engineering/src/index.css` `@theme` block with the six tokens the prototype uses but engineering doesn't have yet: `--color-panel-2`, `--color-stroke-soft`, `--color-dim-2`, `--color-warm-soft`, `--color-warm-edge`, `--color-danger`. Values copied from the design hand-off (since removed, ADR-053).
+- [x] **Step 1 — Line-icon set.** Port the named icons from the design hand-off (since removed, ADR-053) to `src/ui/icons/index.tsx` as a typed `Icon` component (`size?: number`, `currentColor` stroke).
 - [x] **Step 2 — Top chrome.** `src/ui/shell/TopChrome.tsx` — brand reset button (real), project-name dropdown (stub), 3D / 2D / Export workspace tabs (real, drives `WorkspaceTab` state), Undo / Redo (stub), Import (real, keeps existing handler), "SAVED 2m ago" indicator (display-only — fixed text).
 - [x] **Step 3 — Status bar.** `src/ui/shell/StatusBar.tsx` — bbox label (procedural vs imported), site dimensions, counts, fps (real, **reuses TopoModel's existing RAF via callback** — no second RAF), per-tab right-edge readout, version string.
 - [x] **Step 4 — Active-tool state.** `src/ui/toolMode.ts` — `ActiveTool = null | "draw" | "extrude" | "reshape" | "roof" | "paint" | "terrain" | "annotate" | "measure" | "section" | "help" | "settings"`. Adapter rules: `→null` cancels in-flight Draw/Measure regardless of previous tool; `→"draw"` / `→"measure"` enter the corresponding reducer mode (which clears `selectedId`); `→"help"` does NOT clear selection; `→` any other stub tool dispatches `deselect` if a building is selected. Re-clicking the active tool deactivates it (`tool === t ? null : t`).
@@ -441,7 +441,7 @@ not renumber or block product phases (ADR-052, user-confirmed).
 
 ## Phase 4+ candidates (not scheduled)
 
-Picks once the section tool ships. Most are unblocked by the new shell. Ranked by impact-for-effort per `design/handoff/editorPrototype/FEATURE_AUDIT.md` §8.
+Picks once the section tool ships. Most are unblocked by the new shell. Ranked by impact-for-effort (the original feature audit was removed in ADR-053; see git history).
 
 ### Visible wins, in-stack
 - Export workspace — slices 1 (OBJ) + 2 (DAE / SketchUp) shipped under Phase 6. Next priority writers: glTF / GLB, STL, PNG (Three ships first-party exporters for all three).

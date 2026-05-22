@@ -322,6 +322,8 @@ The "tool stays active, next click restarts" pattern matches how architectural C
 
 ## ADR-019 — Adopt the Maquett Editor design as Phase 3 production shell, with stubs for unbuilt features
 
+> **Superseded in part by [ADR-053](#adr-053) (2026-05-22):** the stub-everything strategy this ADR established was reversed — the six dead rail tools (Extrude / Reshape / Roof / Paint / Terrain / Annotate), the 2D Plan placeholder, and every no-op control were removed, and the `design/handoff/editorPrototype/` hand-off folder was deleted. The shell structure this ADR introduced (workspace tabs, icon rail, contextual right panel, the surviving design tokens) remains.
+
 **Decision:** Phase 3 restructures the editor UI to match the prototype delivered in `design/handoff/editorPrototype/project/` (top chrome with three workspace tabs, left icon rail with 9 tools, contextual right panel, status bar, viewport overlays, bottom hint). The phase wires only the **already-working** features through the new shell; every other control the design exposes renders visibly but is a no-op until the underlying feature lands in a later phase.
 
 The full reality matrix and step plan live in `engineering/docs/PHASE_3/SPEC.md`. Headline grouping:
@@ -1610,3 +1612,27 @@ The empty-state cheat-sheet is the affordance the prototype already used in [`He
 - **Rollback** is mechanical: delete `engineering/functions/`, revert the client base-URL constant to the direct URLs, drop the R2/KV bindings + the OpenTopography secret. No data migration.
 
 **Status:** Accepted. 2026-05-18. Builds on [ADR-051](#adr-051) (Backend Phase 2 layers a keyed provider over the keyless adaptive AWS default; the keyless path stays the fallback).
+
+---
+
+## ADR-053 — Remove Phase 3 no-op stubs and delete the design/ hand-off folder (reverses ADR-019's stub strategy)
+
+**Decision:** Remove every non-functional UI element [ADR-019](#adr-019) shipped as a visible-but-inert placeholder, and delete the top-level `design/` hand-off folder together with the ~25 `// Visual reference: design/…` comments and doc references that point at it. Removed: the six dead rail tools + their panels (Extrude / Reshape / Roof / Paint / Terrain / Annotate), the 2D Plan placeholder workspace, and the embedded no-op controls inside otherwise-working panels — Selection roof / material / façade / duplicate; Draw floor-height + footprint + constraints; Measure mode / units / precision / behaviour; every Preferences input except the dark/light appearance toggle; the per-layer lock toggles; ground-grid + shadows env toggles; the "add layer" button; the project-menu button; the hardcoded "SAVED 2m ago" autosave label; and the Section "show cut hatch" toggle. Two now-dead CSS tokens (`--color-stroke-soft`, `--color-danger`) and ~13 now-unused icons are dropped. **Kept** (verified still functional): Select / Draw / Measure / Section tools; Help (static cheat-sheet) + Settings (dark/light); TopChrome brand / Undo / Redo / Import; SunControls + the nine layer eye-toggles; Selection name / floors / height / stats / delete; Section axis / position / angle / hide-back; ViewportControls, StatusBar, ContextHint.
+
+**Why:** ADR-019 deliberately rendered unbuilt features as inert placeholders so the production shell could ship and be inspected before the heavy editing subsystems were built ("visual end state first"). That goal is met. The placeholders now mostly create confusion — controls that look live but do nothing — and noise in the code. With the shell long since validated, the inert controls cost more in clarity than they return. The `design/` folder was the prototype the shell was built from; it has no build- or run-time consumer (reference-only, ≈30 comments + a few docs), and git history preserves it, so it no longer needs to live in the tree.
+
+**Alternatives considered:**
+
+- *Hide the stubs behind a feature flag.* Rejected — reintroduces the very confusion this removes and keeps dead code on the books.
+- *Keep `design/` for future reference.* Rejected — the user wants it gone; it is reference-only and fully recoverable from git history if a later phase needs the prototype.
+- *Remove only the whole dead tools, leave the embedded stubs.* Considered; the user chose the full sweep for the cleanest end state.
+
+**Consequences:**
+
+- Deleted: the six `engineering/src/ui/panels/tools/*Panel.tsx` (Extrude / Reshape / Roof / Paint / Terrain / Annotate), `engineering/src/ui/workspaces/Workspace2D.tsx`, and the entire top-level `design/` directory.
+- `ActiveTool` narrows to `select | draw | measure | section | help | settings`; the exhaustive `ToolPanel` switch + `ContextHint` record enforce completeness at compile time. The 2D workspace tab is removed from `TopChrome`, `ui/shell/workspaceTab.ts`, `StatusBar`, and `App.tsx`.
+- The per-layer "lock" concept (UI-only, never enforced) is removed end-to-end (`DefaultPanel`, `TabbedRightPanel`, `Workspace3D`). `SectionState.showHatch` is dropped as orphaned.
+- New [`docs/PHASE_3_CLEANUP/SPEC.md`](engineering/docs/PHASE_3_CLEANUP/SPEC.md). Historical docs (ADR-019, `docs/PHASE_3/SPEC.md`, `PROGRESS.md`, completed ROADMAP steps) keep their narrative; superseded / folder-removed banners point here.
+- **Rollback** is a `git revert` of the change plus restoring `design/` from history.
+
+**Status:** Accepted. 2026-05-22. Supersedes [ADR-019](#adr-019)'s stub strategy (the shell structure ADR-019 created remains).
