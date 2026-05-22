@@ -26,7 +26,12 @@ import { API_BASE } from "../../geo/apiBase";
 // ---------------------------------------------------------------------------
 // Full-screen overlay that lets the user choose a geographic bounding box.
 // Uses MapLibre GL JS with OpenFreeMap tiles (no API key required).
-// The user can search for a place (Nominatim) and draw a rectangle on the map.
+//
+// Interaction (ADR-054): the map is north-locked and top-down (no rotate, no
+// tilt). A 2 km selection frame sits over the map as an HTML overlay; the user
+// pans the map (left-drag) to slide their site under it and drags the frame's
+// corner/side handles to resize it. The bbox is derived by unprojecting the
+// frame's screen corners, recomputed on every map move and on each resize step.
 // ---------------------------------------------------------------------------
 
 type Props = {
@@ -66,43 +71,54 @@ const BBOX_WARNING_METRES = 500;
 const BBOX_HARD_CAP_METRES = 2000;
 
 // Picker palette — kept in lockstep with `theme.ts` so the basemap previews the
-// 3D-scene aesthetic. Hex literals (not the Tailwind tokens) because they
-// flow into MapLibre paint expressions, not CSS.
+// 3D-scene aesthetic. Hex literals (not the Tailwind tokens) because they flow
+// into MapLibre paint expressions / inline styles, not CSS classes.
 const BUILDING_FILL = "#f5f2ed";    // theme.terrain
 const BUILDING_OUTLINE = "#a09a90"; // theme.contour darkened for clear hairlines
-const BBOX_FILL = "#d4a574";        // theme.warm
-const BBOX_OUTLINE = "#1a1a1a";
+const FRAME_FILL = "#d4a574";       // theme.warm
+const FRAME_OUTLINE = "#1a1a1a";
 
 // Symbol-layer ids whose source-layer is `poi` or whose id starts with one of
 // these prefixes — Positron is already minimal, but the few remaining icons
 // (camera, hospital, etc.) read as visual noise in a survey context.
 const POI_LAYER_PREFIXES = ["poi", "aerodrome_label", "transit"];
 
+// Selection-frame overlay geometry. The frame lives in map-container pixels;
+// the 8 handles are absolutely positioned on its edges.
+type Frame = { left: number; top: number; width: number; height: number };
+type HandleId = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+
+const HANDLE_SIZE = 12;
+const HANDLE_HALF = HANDLE_SIZE / 2;
+const FRAME_MIN_PX = 24;
+
+// Static handle table: where each handle sits on the frame border, its resize
+// cursor, and which screen edges it drives (consumed by the resize math).
+const HANDLES: {
+  id: HandleId;
+  cursor: string;
+  pos: { left?: number | string; top?: number | string; right?: number; bottom?: number };
+  edges: { left?: boolean; top?: boolean; right?: boolean; bottom?: boolean };
+}[] = [
+  { id: "nw", cursor: "nwse-resize", pos: { left: -HANDLE_HALF, top: -HANDLE_HALF }, edges: { left: true, top: true } },
+  { id: "n", cursor: "ns-resize", pos: { left: `calc(50% - ${HANDLE_HALF}px)`, top: -HANDLE_HALF }, edges: { top: true } },
+  { id: "ne", cursor: "nesw-resize", pos: { right: -HANDLE_HALF, top: -HANDLE_HALF }, edges: { right: true, top: true } },
+  { id: "e", cursor: "ew-resize", pos: { right: -HANDLE_HALF, top: `calc(50% - ${HANDLE_HALF}px)` }, edges: { right: true } },
+  { id: "se", cursor: "nwse-resize", pos: { right: -HANDLE_HALF, bottom: -HANDLE_HALF }, edges: { right: true, bottom: true } },
+  { id: "s", cursor: "ns-resize", pos: { left: `calc(50% - ${HANDLE_HALF}px)`, bottom: -HANDLE_HALF }, edges: { bottom: true } },
+  { id: "sw", cursor: "nesw-resize", pos: { left: -HANDLE_HALF, bottom: -HANDLE_HALF }, edges: { left: true, bottom: true } },
+  { id: "w", cursor: "ew-resize", pos: { left: -HANDLE_HALF, top: `calc(50% - ${HANDLE_HALF}px)` }, edges: { left: true } },
+];
+
 // Hand-written narrow surface of maplibre's `Map` — only the methods we read
-// off `mapRef.current`. Kept local so we don't pull maplibre types into the
-// module bundle (the runtime import is dynamic for code splitting).
-//
-// `setData` is optional because maplibre's base `Source` type (what
-// `getSource` returns) doesn't expose it — only `GeoJSONSource` does. We only
-// ever call it on the bbox-rect source we added ourselves, which is GeoJSON.
-// `id` is included so the Source-shaped object has a non-optional property in
-// common with maplibre's `Source` (without it, TypeScript's weak-type check
-// rejects the assignment of `Map` to `MapApi`).
+// off `mapRef.current` after init. Init-time methods (`addLayer`, `on`,
+// `dragRotate`, …) are called on the concrete instance inside `initMap`, so
+// they don't need to appear here.
 type MapApi = {
   remove(): void;
-  getSource(id: string): { id: string; setData?(data: unknown): void } | undefined;
-  isStyleLoaded(): boolean | void;
   // Mirrors maplibre's `PointLike = Point | [number, number]` accepted shape so
   // `Map` is structurally assignable to `MapApi`. We only ever pass `{x,y}`.
   unproject(point: { x: number; y: number } | [number, number]): { lng: number; lat: number };
-  getContainer(): HTMLElement;
-  panBy(offset: [number, number], opts?: { animate: boolean }): void;
-  getBearing(): number;
-  setBearing(b: number): void;
-  getPitch(): number;
-  setPitch(p: number): void;
-  jumpTo(opts: { bearing?: number; pitch?: number }): void;
-  easeTo(opts: { bearing?: number; pitch?: number; duration?: number }): void;
   flyTo(opts: { center: [number, number]; zoom: number }): void;
 };
 
@@ -117,14 +133,6 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   const [isSearching, setIsSearching] = useState(false);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastQueriedRef = useRef("");
-
-  // "view" = left-drag rotates, right-drag pans.
-  // "draw" = left-drag draws bbox, right-drag still pans.
-  const [mode, setMode] = useState<"view" | "draw">("view");
-  const modeRef = useRef(mode);
-  useEffect(() => {
-    modeRef.current = mode;
-  }, [mode]);
 
   // Generation mode (3D vs Flat) chosen before clicking Import. Stamped onto
   // the resulting ImportedScene; TopoModel branches on scene.mode (ADR-034).
@@ -156,21 +164,68 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
     DEFAULT_MAP_SOURCE,
   );
 
-  // Active gesture (set on mousedown, cleared on mouseup). mousemove can't
-  // reliably read e.button across browsers, so we capture the dispatch here.
-  type Gesture = {
-    kind: "pan" | "rotate" | "draw";
-    lastX: number;
-    lastY: number;
-    startX: number;
-    startY: number;
-  };
-  const gestureRef = useRef<Gesture | null>(null);
+  // Selection frame in map-container pixels. `frameRef` mirrors it for use
+  // inside the map "move" listener (registered once) and the resize handlers,
+  // which must read the latest frame without a stale closure.
+  const [frame, setFrame] = useState<Frame | null>(null);
+  const frameRef = useRef<Frame | null>(null);
+  // The "move" listener is registered once against the concrete map; this ref
+  // lets it always call the latest recompute fn.
+  const recomputeBboxRef = useRef<() => void>(() => {});
+  // Active resize gesture (set on handle pointerdown, cleared on pointerup).
+  const resizeRef = useRef<
+    { handle: HandleId; startFrame: Frame; startX: number; startY: number } | null
+  >(null);
 
   // Bbox dimensions in metres for the readout
   const dims = bbox ? bboxMetres(bbox) : null;
   const bboxTooLarge = dims ? dims.width > BBOX_WARNING_METRES || dims.height > BBOX_WARNING_METRES : false;
   const bboxOverHardCap = dims ? dims.width > BBOX_HARD_CAP_METRES || dims.height > BBOX_HARD_CAP_METRES : false;
+
+  // ---------------------------------------------------------------------------
+  // Derive the bbox from the frame's screen rectangle. Bearing is locked to 0,
+  // so the frame's screen corners map straight onto an axis-aligned bbox.
+  // ---------------------------------------------------------------------------
+  const recomputeBbox = useCallback(() => {
+    const map = mapRef.current;
+    const f = frameRef.current;
+    if (!map || !f) return;
+    const nw = map.unproject({ x: f.left, y: f.top });
+    const se = map.unproject({ x: f.left + f.width, y: f.top + f.height });
+    setBbox({ west: nw.lng, north: nw.lat, east: se.lng, south: se.lat });
+  }, []);
+
+  useEffect(() => {
+    recomputeBboxRef.current = recomputeBbox;
+  }, [recomputeBbox]);
+
+  // Centre a fresh 2 km frame on the current view. Pixel size is derived from a
+  // 200 px horizontal sample (reusing `bboxMetres`) so it represents ~2 km at
+  // any zoom without hardcoding metres-per-degree. Target is a hair under the
+  // hard cap so the default frame is immediately importable.
+  const initFrame = useCallback(() => {
+    const map = mapRef.current;
+    const container = mapContainerRef.current;
+    if (!map || !container) return;
+    const { width: w, height: h } = container.getBoundingClientRect();
+    if (w === 0 || h === 0) return;
+    const a = map.unproject({ x: w / 2, y: h / 2 });
+    const b = map.unproject({ x: w / 2 + 200, y: h / 2 });
+    const metresPer200 = bboxMetres({
+      north: a.lat,
+      south: a.lat,
+      east: Math.max(a.lng, b.lng),
+      west: Math.min(a.lng, b.lng),
+    }).width;
+    const metresPerPx = metresPer200 / 200;
+    let px = metresPerPx > 0 ? (BBOX_HARD_CAP_METRES * 0.99) / metresPerPx : Math.min(w, h) * 0.6;
+    px = Math.min(px, Math.min(w, h) - 40);
+    px = Math.max(px, FRAME_MIN_PX);
+    const next: Frame = { left: (w - px) / 2, top: (h - px) / 2, width: px, height: px };
+    frameRef.current = next;
+    setFrame(next);
+    recomputeBbox();
+  }, [recomputeBbox]);
 
   // ---------------------------------------------------------------------------
   // Map initialisation (dynamic import for code splitting)
@@ -191,6 +246,7 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
         style: OPENFREEMAP_STYLE,
         center: [28.9784, 41.0082], // Istanbul as default centre
         zoom: 14,
+        maxPitch: 0, // top-down only — the picker is a flat 2D plan (ADR-054)
       });
 
       // The dynamic import above is async — cleanup may have fired between
@@ -203,11 +259,15 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
 
       mapRef.current = map;
 
-      // Take ownership of all mouse buttons. We re-implement pan + rotate on
-      // the wrapper div so we can route left/right buttons by mode.
-      map.dragPan.disable();
+      // North-locked, top-down: keep maplibre's default left-drag pan + scroll
+      // zoom, but disable every rotation / tilt path.
       map.dragRotate.disable();
       map.touchZoomRotate.disableRotation();
+      map.keyboard.disableRotation?.();
+
+      // Recompute the derived bbox as the user pans / zooms — the frame stays
+      // put in screen space, so the geography under it changes.
+      map.on("move", () => recomputeBboxRef.current?.());
 
       map.on("load", () => {
         if (cancelled) return;
@@ -242,82 +302,6 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
         } catch {
           // Layer id may differ across Positron versions — skip silently.
         }
-
-        // 2b. Add a fill-extrusion layer on top of the 2D building layer.
-        //     In plan view (pitch=0) it overlays the flat footprints with no
-        //     visible difference; once the user rotates and pitches, OSM
-        //     building heights rise as warm off-white volumes — same palette
-        //     as the 3D scene so the picker previews the export aesthetic.
-        try {
-          const buildingLayer = (style?.layers ?? []).find(
-            (l) => l.id === "building",
-          ) as
-            | { source?: string; "source-layer"?: string }
-            | undefined;
-          const source = buildingLayer?.source ?? "openmaptiles";
-          const sourceLayer = buildingLayer?.["source-layer"] ?? "building";
-          map.addLayer({
-            id: "building-3d",
-            type: "fill-extrusion",
-            source,
-            "source-layer": sourceLayer,
-            minzoom: 13,
-            paint: {
-              "fill-extrusion-color": BUILDING_FILL,
-              // OpenMapTiles encodes height on the `render_height` / `height`
-              // attrs; fall back to 6 m for buildings without tags.
-              "fill-extrusion-height": [
-                "coalesce",
-                ["get", "render_height"],
-                ["get", "height"],
-                6,
-              ],
-              "fill-extrusion-base": [
-                "coalesce",
-                ["get", "render_min_height"],
-                0,
-              ],
-              // Driven dynamically by the `pitch` listener below — start
-              // invisible so plan view is identical to the pre-3D look.
-              "fill-extrusion-opacity": 0,
-            },
-          });
-
-          // Pitch-driven fade: 0 at plan view, 0.85 by ~15° tilt.
-          const updateExtrusionOpacity = () => {
-            const pitch = map.getPitch();
-            const t = Math.max(0, Math.min(1, pitch / 15));
-            try {
-              map.setPaintProperty("building-3d", "fill-extrusion-opacity", t * 0.85);
-            } catch {
-              // Layer was removed (e.g. map disposed mid-event)
-            }
-          };
-          map.on("pitch", updateExtrusionOpacity);
-          map.on("pitchend", updateExtrusionOpacity);
-        } catch {
-          // Source/layer name may differ on future Positron revisions.
-        }
-
-        // 3. Add the bbox draw rectangle. Warm fill + dark hairline so it
-        //    reads on the lighter Positron canvas (the previous
-        //    white-on-grey @ 15 % opacity disappeared on Positron).
-        map.addSource("bbox-rect", {
-          type: "geojson",
-          data: { type: "FeatureCollection", features: [] },
-        });
-        map.addLayer({
-          id: "bbox-fill",
-          type: "fill",
-          source: "bbox-rect",
-          paint: { "fill-color": BBOX_FILL, "fill-opacity": 0.2 },
-        });
-        map.addLayer({
-          id: "bbox-outline",
-          type: "line",
-          source: "bbox-rect",
-          paint: { "line-color": BBOX_OUTLINE, "line-width": 2 },
-        });
       });
     }
 
@@ -332,163 +316,126 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
     };
   }, []);
 
-  // ---------------------------------------------------------------------------
-  // Bbox drawing via mouse events on the map canvas
-  // ---------------------------------------------------------------------------
-  const updateRectLayer = useCallback((newBbox: BBox | null) => {
-    const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
-    const source = map.getSource("bbox-rect");
-    if (!source?.setData) return;
-
-    if (!newBbox) {
-      source.setData({ type: "FeatureCollection", features: [] });
-      return;
-    }
-
-    const { west, east, south, north } = newBbox;
-    source.setData({
-      type: "FeatureCollection",
-      features: [
-        {
-          type: "Feature",
-          geometry: {
-            type: "Polygon",
-            coordinates: [
-              [
-                [west, south],
-                [east, south],
-                [east, north],
-                [west, north],
-                [west, south],
-              ],
-            ],
-          },
-          properties: {},
-        },
-      ],
-    });
-  }, []);
-
-  // ---------------------------------------------------------------------------
-  // Unified mouse dispatch. Right button always pans. Left button rotates in
-  // view mode, draws in draw mode. Middle button is ignored.
-  // ---------------------------------------------------------------------------
-  const handleMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    const map = mapRef.current;
-    if (!map) return;
-
-    let kind: Gesture["kind"] | null = null;
-    if (e.button === 2) kind = "pan";
-    else if (e.button === 0) kind = modeRef.current === "draw" ? "draw" : "rotate";
-    if (!kind) return;
-
-    e.preventDefault();
-    gestureRef.current = {
-      kind,
-      lastX: e.clientX,
-      lastY: e.clientY,
-      startX: e.clientX,
-      startY: e.clientY,
-    };
-  }, []);
-
-  const handleMouseMove = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
-      const g = gestureRef.current;
-      if (!g) return;
+  // Seed the default 2 km frame once — decoupled from the async map init so the
+  // style/layout timing can't race the frame out. Polls on a short timer until
+  // the map ref exists, the container has a non-zero size, and the style is
+  // loaded (everything `initFrame` needs to project a 2 km box), then runs
+  // exactly once. A timer (not rAF) so it still fires when the tab isn't
+  // painting.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    let done = false;
+    const tryInit = () => {
+      if (done) return;
       const map = mapRef.current;
-      if (!map) return;
-
-      const dx = e.clientX - g.lastX;
-      const dy = e.clientY - g.lastY;
-
-      if (g.kind === "pan") {
-        // panBy moves the viewport; positive panBy([dx,dy]) = scene moves
-        // left/up. To follow the cursor we negate.
-        map.panBy([-dx, -dy], { animate: false });
-      } else if (g.kind === "rotate") {
-        const bearing = map.getBearing() - dx * 0.4;
-        const pitch = Math.max(0, Math.min(60, map.getPitch() + dy * 0.4));
-        map.jumpTo({ bearing, pitch });
-      } else {
-        // draw — recompute bbox from start→current cursor in container coords
-        const container = map.getContainer();
-        const rect = container.getBoundingClientRect();
-        const startX = g.startX - rect.left;
-        const startY = g.startY - rect.top;
-        const endX = e.clientX - rect.left;
-        const endY = e.clientY - rect.top;
-        const sw = map.unproject({
-          x: Math.min(startX, endX),
-          y: Math.max(startY, endY),
-        });
-        const ne = map.unproject({
-          x: Math.max(startX, endX),
-          y: Math.min(startY, endY),
-        });
-        updateRectLayer({ west: sw.lng, south: sw.lat, east: ne.lng, north: ne.lat });
-      }
-
-      g.lastX = e.clientX;
-      g.lastY = e.clientY;
-    },
-    [updateRectLayer],
-  );
-
-  const handleMouseUp = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
-      const g = gestureRef.current;
-      if (!g) return;
-      const map = mapRef.current;
-      if (!map) {
-        gestureRef.current = null;
+      const c = mapContainerRef.current;
+      const r = c?.getBoundingClientRect();
+      if (map && r && r.width > 0 && r.height > 0) {
+        initFrame();
+        done = true;
         return;
       }
+      timer = setTimeout(tryInit, 100);
+    };
+    timer = setTimeout(tryInit, 50);
+    return () => {
+      done = true;
+      clearTimeout(timer);
+    };
+  }, [initFrame]);
 
-      if (g.kind === "draw") {
-        const container = map.getContainer();
-        const rect = container.getBoundingClientRect();
-        const startX = g.startX - rect.left;
-        const startY = g.startY - rect.top;
-        const endX = e.clientX - rect.left;
-        const endY = e.clientY - rect.top;
-        // Require a minimum drag size to avoid accidental single-click bbox
-        if (Math.abs(endX - startX) >= 10 && Math.abs(endY - startY) >= 10) {
-          const sw = map.unproject({
-            x: Math.min(startX, endX),
-            y: Math.max(startY, endY),
-          });
-          const ne = map.unproject({
-            x: Math.max(startX, endX),
-            y: Math.min(startY, endY),
-          });
-          const newBbox: BBox = {
-            west: sw.lng,
-            south: sw.lat,
-            east: ne.lng,
-            north: ne.lat,
-          };
-          setBbox(newBbox);
-          updateRectLayer(newBbox);
-          // Auto-return to view mode so a stray click doesn't clear the bbox
-          setMode("view");
-        }
+  // ---------------------------------------------------------------------------
+  // Frame resize via the 8 corner / side handles. Pointer capture keeps the
+  // gesture alive even when the cursor leaves the small handle hit-target.
+  // ---------------------------------------------------------------------------
+  const onHandlePointerDown = useCallback(
+    (handle: HandleId) => (e: React.PointerEvent<HTMLDivElement>) => {
+      const f = frameRef.current;
+      if (!f) return;
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Some pointer types reject capture — the gesture still works without it.
       }
-
-      gestureRef.current = null;
+      resizeRef.current = { handle, startFrame: f, startX: e.clientX, startY: e.clientY };
     },
-    [updateRectLayer],
+    [],
   );
 
-  const handleContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    e.preventDefault();
-  }, []);
+  const onHandlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const r = resizeRef.current;
+      const map = mapRef.current;
+      const container = mapContainerRef.current;
+      if (!r || !map || !container) return;
+      const { width: cw, height: ch } = container.getBoundingClientRect();
+      const dx = e.clientX - r.startX;
+      const dy = e.clientY - r.startY;
+      const sf = r.startFrame;
+      const edges = HANDLES.find((hh) => hh.id === r.handle)!.edges;
 
-  const resetToNorth = useCallback(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    map.easeTo({ bearing: 0, pitch: 0, duration: 400 });
+      let left = sf.left;
+      let top = sf.top;
+      let right = sf.left + sf.width;
+      let bottom = sf.top + sf.height;
+      if (edges.left) left = sf.left + dx;
+      if (edges.right) right = sf.left + sf.width + dx;
+      if (edges.top) top = sf.top + dy;
+      if (edges.bottom) bottom = sf.top + sf.height + dy;
+
+      // Clamp inside the container.
+      left = Math.max(0, left);
+      top = Math.max(0, top);
+      right = Math.min(cw, right);
+      bottom = Math.min(ch, bottom);
+
+      // Enforce a minimum size by pushing the dragged edge back.
+      if (right - left < FRAME_MIN_PX) {
+        if (edges.left) left = right - FRAME_MIN_PX;
+        else right = left + FRAME_MIN_PX;
+      }
+      if (bottom - top < FRAME_MIN_PX) {
+        if (edges.top) top = bottom - FRAME_MIN_PX;
+        else bottom = top + FRAME_MIN_PX;
+      }
+
+      const next: Frame = { left, top, width: right - left, height: bottom - top };
+
+      // Clamp to the 2 km hard cap: shrink the dragged edge(s) back so the
+      // metric size never exceeds the cap (the anchored edge stays put). Metres
+      // are linear in pixels at a fixed zoom, so a single px-scale lands on the
+      // cap exactly — dragging outward grows the frame and then stops at 2 km.
+      const nw = map.unproject({ x: next.left, y: next.top });
+      const se = map.unproject({ x: next.left + next.width, y: next.top + next.height });
+      const m = bboxMetres({ west: nw.lng, north: nw.lat, east: se.lng, south: se.lat });
+      if (m.width > BBOX_HARD_CAP_METRES) {
+        const newW = next.width * (BBOX_HARD_CAP_METRES / m.width);
+        if (edges.left) next.left += next.width - newW;
+        next.width = newW;
+      }
+      if (m.height > BBOX_HARD_CAP_METRES) {
+        const newH = next.height * (BBOX_HARD_CAP_METRES / m.height);
+        if (edges.top) next.top += next.height - newH;
+        next.height = newH;
+      }
+
+      frameRef.current = next;
+      setFrame(next);
+      recomputeBbox();
+    },
+    [recomputeBbox],
+  );
+
+  const onHandlePointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizeRef.current) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Pointer may already be released — ignore.
+    }
+    resizeRef.current = null;
   }, []);
 
   // ---------------------------------------------------------------------------
@@ -597,7 +544,7 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
         <div>
           <h2 className="font-mono text-[11px] tracking-[2px] text-hi mb-1">IMPORT FROM MAP</h2>
           <p className="text-[10px] text-dim font-mono leading-relaxed">
-            Search for a location, then drag a rectangle on the map to select your site.
+            Search or pan to your site, then drag the frame's handles to fit your area (up to 2 km).
           </p>
         </div>
 
@@ -825,8 +772,8 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
         {/* Instructions */}
         <div className="bg-panel border border-stroke rounded-md p-3 font-mono text-[10px] text-dim leading-relaxed">
           <p className="text-accent mb-1">Controls:</p>
-          <p>Right-drag to pan · Left-drag to rotate</p>
-          <p className="mt-1">Click ⛶ to draw your site · N to reset view</p>
+          <p>Left-drag to pan · Scroll to zoom</p>
+          <p className="mt-1">Drag the frame handles to resize</p>
         </div>
 
         {/* Bbox info */}
@@ -842,7 +789,7 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
             </div>
             {bboxOverHardCap ? (
               <p className="mt-2 text-warm text-[9px]">
-                Pick a smaller area — Maquett supports up to 2 km × 2 km.
+                Make the frame smaller — Maquett supports up to 2 km × 2 km.
               </p>
             ) : bboxTooLarge && (
               <p className="mt-2 text-warm text-[9px]">
@@ -907,39 +854,60 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
       </div>
 
       {/* Map canvas */}
-      <div
-        className={`flex-1 relative ${mode === "draw" ? "cursor-crosshair" : "cursor-grab"}`}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
-        onContextMenu={handleContextMenu}
-      >
+      <div className="flex-1 relative">
         <div ref={mapContainerRef} className="w-full h-full" />
 
-        {/* Floating control cluster */}
-        <div className="absolute top-4 right-4 flex flex-col gap-2 z-10">
+        {/* Selection-frame overlay. The frame body is click-through
+            (pointer-events:none) so left-drag over it still pans the map; only
+            the handles capture pointer events to resize. */}
+        {frame && (
+          <div
+            className="absolute pointer-events-none"
+            style={{
+              left: frame.left,
+              top: frame.top,
+              width: frame.width,
+              height: frame.height,
+              border: `2px solid ${FRAME_OUTLINE}`,
+              background: `${FRAME_FILL}33`,
+              boxSizing: "border-box",
+            }}
+            role="group"
+            aria-label="2 km site selection frame"
+          >
+            {HANDLES.map((hd) => (
+              <div
+                key={hd.id}
+                onPointerDown={onHandlePointerDown(hd.id)}
+                onPointerMove={onHandlePointerMove}
+                onPointerUp={onHandlePointerUp}
+                onPointerCancel={onHandlePointerUp}
+                aria-label={`Resize ${hd.id}`}
+                className="absolute pointer-events-auto"
+                style={{
+                  ...hd.pos,
+                  width: HANDLE_SIZE,
+                  height: HANDLE_SIZE,
+                  background: "#fff",
+                  border: `1px solid ${FRAME_OUTLINE}`,
+                  cursor: hd.cursor,
+                  touchAction: "none",
+                }}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Reset the frame to a centred 2 km square. */}
+        <div className="absolute top-4 right-4 z-10">
           <button
             type="button"
-            onClick={() => setMode((m) => (m === "draw" ? "view" : "draw"))}
-            aria-label={mode === "draw" ? "Cancel draw" : "Draw site boundary"}
-            title={mode === "draw" ? "Cancel draw" : "Draw site boundary"}
-            className={`w-10 h-10 rounded-md font-mono text-base flex items-center justify-center transition-colors cursor-pointer ${
-              mode === "draw"
-                ? "bg-warm/10 border border-warm text-hi"
-                : "bg-panel border border-stroke text-dim hover:text-hi hover:border-accent"
-            }`}
+            onClick={initFrame}
+            aria-label="Reset selection frame to 2 km"
+            title="Reset frame (centre, 2 km)"
+            className="px-3 h-10 rounded-md font-mono text-[11px] flex items-center justify-center bg-panel border border-stroke text-dim hover:text-hi hover:border-accent transition-colors cursor-pointer"
           >
-            <span aria-hidden="true">⛶</span>
-          </button>
-          <button
-            type="button"
-            onClick={resetToNorth}
-            aria-label="Reset view to north"
-            title="Reset view (north up, plan view)"
-            className="w-10 h-10 rounded-md font-mono text-[11px] flex items-center justify-center bg-panel border border-stroke text-dim hover:text-hi hover:border-accent transition-colors cursor-pointer"
-          >
-            <span aria-hidden="true">N↑</span>
+            Reset frame
           </button>
         </div>
       </div>
