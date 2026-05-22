@@ -18,6 +18,8 @@ import type {
   GenerationMode,
 } from "../../geo/types";
 import { bboxMetres } from "../../geo/coordinateConvert";
+import { formatDistance, formatLatLng } from "../format";
+import { Icons } from "../icons";
 import { fetchWithTimeout, isTimeoutError } from "../../geo/httpClient";
 import { API_BASE } from "../../geo/apiBase";
 
@@ -69,14 +71,18 @@ const BBOX_WARNING_METRES = 500;
 // elevation grid scale linearly with area; >2 km × 2 km routinely tips into
 // 50 MB+ Overpass responses and exhausts the Open-Meteo elevation rate limit.
 const BBOX_HARD_CAP_METRES = 2000;
+// Sub-metre projection/FP noise can make a genuine 2 km frame (the default, or
+// one dragged to the cap) measure a hair over 2000 m; this tolerance keeps it
+// importable. The cap is a soft performance limit, so ±1 m is immaterial.
+const CAP_EPSILON_METRES = 1;
 
 // Picker palette — kept in lockstep with `theme.ts` so the basemap previews the
 // 3D-scene aesthetic. Hex literals (not the Tailwind tokens) because they flow
 // into MapLibre paint expressions / inline styles, not CSS classes.
 const BUILDING_FILL = "#f5f2ed";    // theme.terrain
 const BUILDING_OUTLINE = "#a09a90"; // theme.contour darkened for clear hairlines
-const FRAME_FILL = "#d4a574";       // theme.warm
 const FRAME_OUTLINE = "#1a1a1a";
+const FRAME_FILL = "#d4a574"; // theme.warm — faint tint marking the selection interior
 
 // Symbol-layer ids whose source-layer is `poi` or whose id starts with one of
 // these prefixes — Positron is already minimal, but the few remaining icons
@@ -86,28 +92,33 @@ const POI_LAYER_PREFIXES = ["poi", "aerodrome_label", "transit"];
 // Selection-frame overlay geometry. The frame lives in map-container pixels;
 // the 8 handles are absolutely positioned on its edges.
 type Frame = { left: number; top: number; width: number; height: number };
-type HandleId = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+type HandleId = "nw" | "ne" | "se" | "sw";
 
-const HANDLE_SIZE = 12;
+const HANDLE_SIZE = 16;
 const HANDLE_HALF = HANDLE_SIZE / 2;
 const FRAME_MIN_PX = 24;
 
-// Static handle table: where each handle sits on the frame border, its resize
-// cursor, and which screen edges it drives (consumed by the resize math).
+// Reframe button geometry — mirrors the button's `w-10` (40 px) Tailwind size
+// and the gap to the frame, so its position can be clamped fully on-screen
+// against the container's right edge when the frame is dragged far right.
+const REFRAME_BTN_PX = 40;
+const REFRAME_GAP_PX = 12;
+
+// Static handle table: where each corner handle sits on the frame border, its
+// resize cursor, and which screen edges it drives (consumed by the resize math).
+// Corner-only (ADR-055): the edge-midpoint handles were dropped — their screen
+// position (top-/left-centre) is now occupied by the dimension readouts. Each
+// corner still drives two edges, so it resizes both axes at once.
 const HANDLES: {
   id: HandleId;
   cursor: string;
-  pos: { left?: number | string; top?: number | string; right?: number; bottom?: number };
+  pos: { left?: number; top?: number; right?: number; bottom?: number };
   edges: { left?: boolean; top?: boolean; right?: boolean; bottom?: boolean };
 }[] = [
   { id: "nw", cursor: "nwse-resize", pos: { left: -HANDLE_HALF, top: -HANDLE_HALF }, edges: { left: true, top: true } },
-  { id: "n", cursor: "ns-resize", pos: { left: `calc(50% - ${HANDLE_HALF}px)`, top: -HANDLE_HALF }, edges: { top: true } },
   { id: "ne", cursor: "nesw-resize", pos: { right: -HANDLE_HALF, top: -HANDLE_HALF }, edges: { right: true, top: true } },
-  { id: "e", cursor: "ew-resize", pos: { right: -HANDLE_HALF, top: `calc(50% - ${HANDLE_HALF}px)` }, edges: { right: true } },
   { id: "se", cursor: "nwse-resize", pos: { right: -HANDLE_HALF, bottom: -HANDLE_HALF }, edges: { right: true, bottom: true } },
-  { id: "s", cursor: "ns-resize", pos: { left: `calc(50% - ${HANDLE_HALF}px)`, bottom: -HANDLE_HALF }, edges: { bottom: true } },
   { id: "sw", cursor: "nesw-resize", pos: { left: -HANDLE_HALF, bottom: -HANDLE_HALF }, edges: { left: true, bottom: true } },
-  { id: "w", cursor: "ew-resize", pos: { left: -HANDLE_HALF, top: `calc(50% - ${HANDLE_HALF}px)` }, edges: { left: true } },
 ];
 
 // Hand-written narrow surface of maplibre's `Map` — only the methods we read
@@ -169,6 +180,11 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   // which must read the latest frame without a stale closure.
   const [frame, setFrame] = useState<Frame | null>(null);
   const frameRef = useRef<Frame | null>(null);
+  // Map-container width (px). Tracked so the reframe button can be clamped
+  // on-screen when the frame is dragged to the far-right edge. Updated wherever
+  // we already measure the container (initFrame + the move/resize handlers), so
+  // no extra effect/observer is needed.
+  const [containerW, setContainerW] = useState(0);
   // The "move" listener is registered once against the concrete map; this ref
   // lets it always call the latest recompute fn.
   const recomputeBboxRef = useRef<() => void>(() => {});
@@ -176,11 +192,16 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   const resizeRef = useRef<
     { handle: HandleId; startFrame: Frame; startX: number; startY: number } | null
   >(null);
+  // Active move gesture (set on frame-body pointerdown, cleared on pointerup).
+  const moveRef = useRef<{ startFrame: Frame; startX: number; startY: number } | null>(null);
 
   // Bbox dimensions in metres for the readout
   const dims = bbox ? bboxMetres(bbox) : null;
   const bboxTooLarge = dims ? dims.width > BBOX_WARNING_METRES || dims.height > BBOX_WARNING_METRES : false;
-  const bboxOverHardCap = dims ? dims.width > BBOX_HARD_CAP_METRES || dims.height > BBOX_HARD_CAP_METRES : false;
+  const bboxOverHardCap = dims
+    ? dims.width > BBOX_HARD_CAP_METRES + CAP_EPSILON_METRES ||
+      dims.height > BBOX_HARD_CAP_METRES + CAP_EPSILON_METRES
+    : false;
 
   // ---------------------------------------------------------------------------
   // Derive the bbox from the frame's screen rectangle. Bearing is locked to 0,
@@ -209,6 +230,7 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
     if (!map || !container) return;
     const { width: w, height: h } = container.getBoundingClientRect();
     if (w === 0 || h === 0) return;
+    setContainerW(w);
     const a = map.unproject({ x: w / 2, y: h / 2 });
     const b = map.unproject({ x: w / 2 + 200, y: h / 2 });
     const metresPer200 = bboxMetres({
@@ -218,9 +240,24 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
       west: Math.min(a.lng, b.lng),
     }).width;
     const metresPerPx = metresPer200 / 200;
-    let px = metresPerPx > 0 ? (BBOX_HARD_CAP_METRES * 0.99) / metresPerPx : Math.min(w, h) * 0.6;
+    // Target the full 2 km cap so a fresh frame is 2 km × 2 km.
+    let px = metresPerPx > 0 ? BBOX_HARD_CAP_METRES / metresPerPx : Math.min(w, h) * 0.6;
     px = Math.min(px, Math.min(w, h) - 40);
     px = Math.max(px, FRAME_MIN_PX);
+    // The 200 px sample is taken at the screen centre; projection drift over the
+    // frame's height can nudge the measured size a hair past 2 km, which would
+    // disable Import. Measure the real bbox and shrink-to-fit so the default
+    // lands at exactly 2 km (never over), staying centred + square.
+    const measure = (size: number) => {
+      const left = (w - size) / 2;
+      const top = (h - size) / 2;
+      const nw = map.unproject({ x: left, y: top });
+      const se = map.unproject({ x: left + size, y: top + size });
+      return bboxMetres({ west: nw.lng, north: nw.lat, east: se.lng, south: se.lat });
+    };
+    const m = measure(px);
+    const over = Math.max(m.width, m.height) / BBOX_HARD_CAP_METRES;
+    if (over > 1) px = Math.max(FRAME_MIN_PX, px / over);
     const next: Frame = { left: (w - px) / 2, top: (h - px) / 2, width: px, height: px };
     frameRef.current = next;
     setFrame(next);
@@ -371,6 +408,7 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
       const container = mapContainerRef.current;
       if (!r || !map || !container) return;
       const { width: cw, height: ch } = container.getBoundingClientRect();
+      setContainerW(cw);
       const dx = e.clientX - r.startX;
       const dy = e.clientY - r.startY;
       const sf = r.startFrame;
@@ -436,6 +474,75 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
       // Pointer may already be released — ignore.
     }
     resizeRef.current = null;
+  }, []);
+
+  // ---------------------------------------------------------------------------
+  // Frame move via dragging the body. The body captures the pointer so the
+  // drag never reaches the map canvas underneath (which would pan); the exposed
+  // map outside the frame still pans. Corner handles `stopPropagation` on their
+  // own pointerdown, so a resize never also starts a move.
+  // ---------------------------------------------------------------------------
+  const onFramePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const f = frameRef.current;
+    if (!f) return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Some pointer types reject capture — the gesture still works without it.
+    }
+    moveRef.current = { startFrame: f, startX: e.clientX, startY: e.clientY };
+  }, []);
+
+  const onFramePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const m = moveRef.current;
+      const container = mapContainerRef.current;
+      if (!m || !container) return;
+      const { width: cw, height: ch } = container.getBoundingClientRect();
+      setContainerW(cw);
+      const dx = e.clientX - m.startX;
+      const dy = e.clientY - m.startY;
+      // Translate the frame, clamped so it can't leave the map.
+      const left = Math.max(0, Math.min(m.startFrame.left + dx, cw - m.startFrame.width));
+      const top = Math.max(0, Math.min(m.startFrame.top + dy, ch - m.startFrame.height));
+      const next: Frame = { left, top, width: m.startFrame.width, height: m.startFrame.height };
+      frameRef.current = next;
+      setFrame(next);
+      recomputeBbox();
+    },
+    [recomputeBbox],
+  );
+
+  const onFramePointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (!moveRef.current) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Pointer may already be released — ignore.
+    }
+    moveRef.current = null;
+  }, []);
+
+  // A `pointer-events:auto` frame body (needed for the move gesture) also
+  // swallows wheel events, so scroll-zoom would stop working with the cursor
+  // over the frame. Re-dispatch the wheel onto the map canvas so maplibre's
+  // scroll-zoom keeps zooming around the cursor.
+  const onFrameWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
+    const canvas = mapContainerRef.current?.querySelector("canvas");
+    if (!canvas) return;
+    canvas.dispatchEvent(
+      new WheelEvent("wheel", {
+        deltaX: e.deltaX,
+        deltaY: e.deltaY,
+        deltaZ: e.deltaZ,
+        deltaMode: e.deltaMode,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
   }, []);
 
   // ---------------------------------------------------------------------------
@@ -537,6 +644,20 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
   // ---------------------------------------------------------------------------
   // Render
   // ---------------------------------------------------------------------------
+  // Reframe button position: pinned just outside the frame's right border and
+  // vertically centred, but clamped so it never slides off the container's
+  // right edge when the frame is dragged/resized to the far right (falls back
+  // to the unclamped position until the container width is first measured).
+  const reframeTop = frame ? frame.top + frame.height / 2 : 0;
+  const reframeLeft = frame
+    ? containerW > 0
+      ? Math.min(
+          frame.left + frame.width + REFRAME_GAP_PX,
+          containerW - REFRAME_BTN_PX - 4,
+        )
+      : frame.left + frame.width + REFRAME_GAP_PX
+    : 0;
+
   return (
     <div className="fixed inset-0 z-50 flex bg-bg/95 backdrop-blur-sm">
       {/* Sidebar */}
@@ -772,8 +893,8 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
         {/* Instructions */}
         <div className="bg-panel border border-stroke rounded-md p-3 font-mono text-[10px] text-dim leading-relaxed">
           <p className="text-accent mb-1">Controls:</p>
-          <p>Left-drag to pan · Scroll to zoom</p>
-          <p className="mt-1">Drag the frame handles to resize</p>
+          <p>Left-drag map to pan · Scroll to zoom</p>
+          <p className="mt-1">Drag inside the frame to move · handles to resize</p>
         </div>
 
         {/* Bbox info */}
@@ -857,59 +978,166 @@ export function MapPicker({ onConfirm, onCancel, isImporting }: Props) {
       <div className="flex-1 relative">
         <div ref={mapContainerRef} className="w-full h-full" />
 
-        {/* Selection-frame overlay. The frame body is click-through
-            (pointer-events:none) so left-drag over it still pans the map; only
-            the handles capture pointer events to resize. */}
+        {/* Selection-frame overlay (ADR-055). Everything here is click-through
+            (pointer-events:none) so left-drag anywhere still pans the map; only
+            the corner handles capture pointer events to resize. */}
         {frame && (
-          <div
-            className="absolute pointer-events-none"
-            style={{
-              left: frame.left,
-              top: frame.top,
-              width: frame.width,
-              height: frame.height,
-              border: `2px solid ${FRAME_OUTLINE}`,
-              background: `${FRAME_FILL}33`,
-              boxSizing: "border-box",
-            }}
-            role="group"
-            aria-label="2 km site selection frame"
-          >
-            {HANDLES.map((hd) => (
-              <div
-                key={hd.id}
-                onPointerDown={onHandlePointerDown(hd.id)}
-                onPointerMove={onHandlePointerMove}
-                onPointerUp={onHandlePointerUp}
-                onPointerCancel={onHandlePointerUp}
-                aria-label={`Resize ${hd.id}`}
-                className="absolute pointer-events-auto"
-                style={{
-                  ...hd.pos,
-                  width: HANDLE_SIZE,
-                  height: HANDLE_SIZE,
-                  background: "#fff",
-                  border: `1px solid ${FRAME_OUTLINE}`,
-                  cursor: hd.cursor,
-                  touchAction: "none",
-                }}
-              />
-            ))}
-          </div>
+          <>
+            {/* Selection frame — a faint warm tint marks the chosen area (no
+                exterior dim; the basemap stays light). Drag the body to MOVE the
+                frame (re-selecting the area under it); drag a corner handle to
+                resize. The exposed map outside the frame still left-drag pans. */}
+            <div
+              className="absolute pointer-events-auto"
+              onPointerDown={onFramePointerDown}
+              onPointerMove={onFramePointerMove}
+              onPointerUp={onFramePointerUp}
+              onPointerCancel={onFramePointerUp}
+              onWheel={onFrameWheel}
+              style={{
+                left: frame.left,
+                top: frame.top,
+                width: frame.width,
+                height: frame.height,
+                border: `1px solid ${FRAME_OUTLINE}`,
+                background: `${FRAME_FILL}33`,
+                boxSizing: "border-box",
+                cursor: "move",
+                touchAction: "none",
+              }}
+              role="group"
+              aria-label="2 km site selection frame"
+            >
+              {HANDLES.map((hd) => (
+                <div
+                  key={hd.id}
+                  onPointerDown={onHandlePointerDown(hd.id)}
+                  onPointerMove={onHandlePointerMove}
+                  onPointerUp={onHandlePointerUp}
+                  onPointerCancel={onHandlePointerUp}
+                  aria-label={`Resize ${hd.id}`}
+                  className="absolute pointer-events-auto"
+                  style={{
+                    ...hd.pos,
+                    width: HANDLE_SIZE,
+                    height: HANDLE_SIZE,
+                    background: FRAME_OUTLINE,
+                    border: "2px solid #fff",
+                    borderRadius: 3,
+                    boxSizing: "border-box",
+                    cursor: hd.cursor,
+                    touchAction: "none",
+                  }}
+                />
+              ))}
+
+              {/* Width / height readouts on the OUTER side of the top + left
+                  borders. Click-through so a drag started on them still pans. */}
+              {dims && (
+                <>
+                  <div
+                    className="absolute pointer-events-none font-mono text-[11px] whitespace-nowrap"
+                    style={{
+                      left: "50%",
+                      top: 0,
+                      transform: "translate(-50%, -50%)",
+                      background: "#fff",
+                      color: FRAME_OUTLINE,
+                      border: `1px solid ${FRAME_OUTLINE}`,
+                      borderRadius: 4,
+                      padding: "1px 6px",
+                    }}
+                  >
+                    {formatDistance(dims.width)}
+                  </div>
+                  <div
+                    className="absolute pointer-events-none font-mono text-[11px] whitespace-nowrap"
+                    style={{
+                      left: 0,
+                      top: "50%",
+                      transform: "translate(-50%, -50%) rotate(180deg)",
+                      writingMode: "vertical-rl",
+                      background: "#fff",
+                      color: FRAME_OUTLINE,
+                      border: `1px solid ${FRAME_OUTLINE}`,
+                      borderRadius: 4,
+                      padding: "6px 1px",
+                    }}
+                  >
+                    {formatDistance(dims.height)}
+                  </div>
+                </>
+              )}
+
+              {/* NW + SE corner coordinate readouts (just outside the corners). */}
+              {bbox && (
+                <>
+                  <div
+                    className="absolute pointer-events-none font-mono text-[10px] whitespace-nowrap"
+                    style={{
+                      left: 0,
+                      top: 0,
+                      transform: "translateY(calc(-100% - 10px))",
+                      color: FRAME_OUTLINE,
+                      textShadow: "0 1px 2px rgba(255, 255, 255, 0.85)",
+                    }}
+                  >
+                    {formatLatLng(bbox.north, bbox.west)}
+                  </div>
+                  <div
+                    className="absolute pointer-events-none font-mono text-[10px] whitespace-nowrap"
+                    style={{
+                      right: 0,
+                      bottom: 0,
+                      transform: "translateY(calc(100% + 10px))",
+                      color: FRAME_OUTLINE,
+                      textShadow: "0 1px 2px rgba(255, 255, 255, 0.85)",
+                    }}
+                  >
+                    {formatLatLng(bbox.south, bbox.east)}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Map-centre crosshair. */}
+            <svg
+              className="absolute pointer-events-none"
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              style={{ left: "50%", top: "50%", transform: "translate(-50%, -50%)" }}
+              aria-hidden="true"
+            >
+              <path d="M8 0V16M0 8H16" stroke={FRAME_OUTLINE} strokeWidth="1" opacity="0.7" />
+            </svg>
+          </>
         )}
 
-        {/* Reset the frame to a centred 2 km square. */}
-        <div className="absolute top-4 right-4 z-10">
-          <button
-            type="button"
-            onClick={initFrame}
-            aria-label="Reset selection frame to 2 km"
-            title="Reset frame (centre, 2 km)"
-            className="px-3 h-10 rounded-md font-mono text-[11px] flex items-center justify-center bg-panel border border-stroke text-dim hover:text-hi hover:border-accent transition-colors cursor-pointer"
+        {/* Reframe — reset to a centred 2 km square. Square panel icon button
+            styled like the legacy "draw site boundary" control (⛶), anchored
+            just outside the frame's right edge and vertically centred so it
+            tracks the frame as it moves / resizes. */}
+        {frame && (
+          <div
+            className="absolute z-10"
+            style={{
+              left: reframeLeft,
+              top: reframeTop,
+              transform: "translateY(-50%)",
+            }}
           >
-            Reset frame
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={initFrame}
+              aria-label="Reframe selection to 2 km"
+              title="Reframe (centre, 2 km)"
+              className="w-10 h-10 rounded-md flex items-center justify-center bg-panel border border-stroke text-dim hover:text-hi hover:border-accent transition-colors cursor-pointer"
+            >
+              <Icons.Frame size={18} />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
